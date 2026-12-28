@@ -1,0 +1,55 @@
+# Semantics
+
+## Meaning of a program
+
+A *world* is a finite set of `input` tuples that have the declared types and
+satisfy every `given`. For a given world, the derived relations are the least
+ones closed under the rules, computed stratum by stratum. What cannot be derived
+is false: the world is closed.
+
+Functional notation is expanded into relations. `total(x) = n` is the atom
+`total(x, n)`, and a nested call introduces an intermediate variable.
+
+Proposed: an equality between two calls, such as `f(a) = g(b)`, holds only when
+both results exist and are equal.
+
+## Static conditions
+
+A program is rejected unless all of these hold.
+
+1. **Subset.** No cut, no if-then-else, no assert, no meta-call.
+2. **Types.** Every variable has one type; every constructor is declared.
+3. **Modes.** Arguments are inputs and the result is an output. Inputs of a call
+   are known before the call, and the declared direction yields plain values.
+4. **Negation.** `not p(...)` has no unbound variable, and no relation depends on
+   its own negation, directly or not (stratification).
+5. **Termination.** Every recursive call has a structurally smaller input
+   argument.
+6. **Cases.** The promise made by the result type is proved.
+
+Under conditions 3 to 5, a failed search and falsity coincide, so proofs need a
+single logical reading of each relation. This is an argument, not yet a
+mechanised theorem.
+
+## Negation compared
+
+| | Prolog | Herbrand | ASP |
+| --- | --- | --- | --- |
+| "not p" means | The search for `p` failed | `p` is false in the only model | `p` is absent from this model |
+| Models | Not a runtime notion | Exactly one | Zero, one or several |
+| Cycle through negation | Loops | Rejected | Allowed |
+
+## Arithmetic
+
+Integers are handled through constraints only. In the emitted Prolog these are
+`#=`, `#<`, `#>=` and so on. A constraint can appear before the calls that fix its
+variables. In the declared direction, each constraint must end up fully
+determined.
+
+## Known limits
+
+- **Recursion over facts is rejected**, for example reachability in a graph: the
+  data may contain a cycle. Tabling is the likely answer.
+- **Mutual recursion** is not covered by the termination rule above.
+- **Products of unknowns** make some true arithmetic laws unprovable.
+- **No dates, decimals or text** yet.

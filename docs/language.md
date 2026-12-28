@@ -1,0 +1,132 @@
+# Language
+
+Constructs marked *proposed* have not been confirmed by the project owner.
+
+## Vocabulary
+
+| Keyword | Meaning | Guarantee |
+| --- | --- | --- |
+| `type` | Possible values | Checked at compile time |
+| `fact` | Fixed data written in the program | Checked at compile time |
+| `input` | Data supplied from outside | Types checked on load |
+| `given` | Hypothesis about the inputs | Checked on load |
+| `rule` | What is derived | Termination, modes and cases checked |
+| `law` | Theorem about the program | Proved |
+| `admit law` | Theorem without a proof | **None** |
+
+## Types
+
+```
+type Person                             -- opaque identifier (proposed)
+type Kind = Food | Book | Other         -- closed enumeration
+type Line = { qty: Int, price: Int }    -- record
+```
+
+`Int` and lists `[T]` are built in. There is no user-defined parametric type.
+
+## Facts and inputs
+
+```
+fact vat(k: Kind): Int
+| vat(Food)  = 5
+| vat(Book)  = 5
+| vat(Other) = 20
+
+input order(id: OrderId, by: Person, lines: [Line])
+```
+
+`fact` cases have no name: each one identifies itself.
+
+## Rules
+
+```
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50  -> shipping(t) = 5
+
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next:  total([l, ..rest]) = l.qty * l.price + total(rest)
+
+rule buys_from(c: Person, o: OrderId)
+| direct: order(o, c, _) -> buys_from(c, o)
+```
+
+- `premises -> conclusion`. A comma means "and"; each `|` adds a case.
+- A case with no premise has no arrow.
+- Each case is named. The name appears in explanations and proofs.
+- A variable used only once is an error, unless it is written `_`.
+
+The result type states a promise, and the compiler derives the obligations:
+
+| Header | Promise |
+| --- | --- |
+| `rule f(x: A): B` | Exactly one result for every `x` |
+| `rule f(x: A): B?` | At most one result |
+| `rule r(x: A, y: B)` | Plain relation, any number of answers |
+
+The functional notation is still a relation: `f(x) = y` can be queried for `x`.
+
+## Hypotheses and laws
+
+```
+given one_segment(c, s1, s2):
+  client(c, s1), client(c, s2) -> s1 = s2
+
+law total_concat(a, b):
+  total(a ++ b) = total(a) + total(b)
+  by induction(a)
+
+admit law discount_bounded(c, d):
+  discount(c) = d -> d <= 10
+```
+
+All variables of a law are universally quantified. Without `by`, the compiler
+tries automatic proof.
+
+`given` and `law` are not interchangeable. A `given` cannot be proved, because
+nothing in the program controls the outside world; it is required of the data. A
+`law` must follow from the rules and the hypotheses. An unproved law is an error,
+never a silent assumption.
+
+### Admitted laws (proposed)
+
+1. Usable as a lemma, like `Admitted` in Rocq.
+2. Contagious: every law that depends on it is reported as such.
+3. Still tested: a counterexample on small inputs is an error.
+4. Refused in strict mode, intended for releases.
+
+## Queries
+
+```
+? total([{ qty: q, price: 10 }]) = 50      -- q = 5
+```
+
+Queries run in any direction. Only the declared direction is guaranteed to
+terminate and to give plain values; a reversed query may return a constraint
+such as "t is at most 49".
+
+## Grammar sketch (proposed)
+
+```
+program  = { decl } ;
+decl     = "type" Upper [ "=" ( variants | record ) ]
+         | "fact"  header { "|" conclusion }
+         | "input" lower "(" params ")"
+         | "rule"  header { "|" lower ":" clause }
+         | "given" lower "(" vars ")" ":" clause
+         | [ "admit" ] "law" lower "(" vars ")" ":" clause [ "by" tactic ] ;
+header   = lower "(" params ")" [ ":" type [ "?" ] ] ;
+params   = param { "," param } ;     param = lower ":" type ;
+type     = Upper | "[" type "]" ;
+variants = Upper { "|" Upper } ;
+record   = "{" params "}" ;
+clause   = [ literals "->" ] conclusion ;
+literals = literal { "," literal } ;
+literal  = [ "not" ] atom | expr cmp expr ;
+cmp      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
+tactic   = "auto" | "induction" "(" lower ")" | "split" "(" literal ")" ;
+```
+
+`admit law` takes no `by`. Expressions cover variables, integers, constructors,
+records, field access, lists, `+`, `-`, `*`, `++` and calls to functional rules.
