@@ -19,6 +19,9 @@ guiding reference, especially on removing control from the logic.
 | First order, no parametric types for now | Keeps the core small |
 | `->` for implication, `:` for the result type | `=>` is easily confused with `>=`; `-->` means a grammar rule in Prolog |
 | `fact`, `input`, `given`, `rule`, `law`, `admit law` | One word per role; `law` is always a proved statement |
+| `symbol Person` for opaque identifiers | A `type` without a definition could be a mere omission |
+| Constructors without arguments in M1, records only | The M1 example does not need more |
+| Source files end in `.herbrand` | Unambiguous |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Considered and rejected
@@ -42,19 +45,15 @@ The prototype used annotated Prolog, not the syntax described here.
 
 Blocks M1:
 
-1. **Opaque types.** Is `type Person`, with no definition, the right way to
-   declare identifiers that come from outside?
-2. **Partial results.** Should `f(a) = g(b)` require both results to exist?
-3. **Constructors with arguments**, such as `Money(10, Eur)`: in M1, or records
-   only?
-4. **File extension.**
+1. **Partial results.** Should `f(a) = g(b)` require both results to exist?
+   Proposed answer: yes, see [semantics.md](semantics.md).
 
 Later:
 
-5. **Licence.** None chosen yet.
-6. **Name.** A small "Herbrand Programming Language" already exists
+2. **Licence.** None chosen yet.
+3. **Name.** A small "Herbrand Programming Language" already exists
    (github.com/herbrand-lang). Fine for private use, to reconsider before a wide
    release.
-7. **Scopes and actions.** An action should declare the slice of state it reads
+4. **Scopes and actions.** An action should declare the slice of state it reads
    and writes, and absence should only be readable inside that slice.
    A simplified case was proved in Rocq; the general theorem is open.

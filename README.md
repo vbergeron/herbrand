@@ -5,7 +5,7 @@ A small typed logic language for business rules that you can **run, query and pr
 > Status: design stage. Nothing here is implemented yet. The syntax may still change.
 
 ```
-type Person
+symbol Person
 type Segment = Vip | Standard
 
 input client(id: Person, segment: Segment)

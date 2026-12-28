@@ -11,7 +11,12 @@ Functional notation is expanded into relations. `total(x) = n` is the atom
 `total(x, n)`, and a nested call introduces an intermediate variable.
 
 Proposed: an equality between two calls, such as `f(a) = g(b)`, holds only when
-both results exist and are equal.
+both results exist and are equal. It reads as "there is an `x` such that
+`f(a, x)` and `g(b, x)`". Two consequences:
+
+- `f(a) = f(a)` is not always true: it says that `f(a)` has a result.
+- `f(a) != g(b)` also requires both results, so it is not the negation of
+  `f(a) = g(b)`. When a result is missing, both are false.
 
 ## Static conditions
 

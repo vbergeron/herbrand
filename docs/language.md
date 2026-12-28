@@ -1,11 +1,14 @@
 # Language
 
+Source files use the extension `.herbrand`.
+
 Constructs marked *proposed* have not been confirmed by the project owner.
 
 ## Vocabulary
 
 | Keyword | Meaning | Guarantee |
 | --- | --- | --- |
+| `symbol` | Opaque identifiers from outside | Checked at compile time |
 | `type` | Possible values | Checked at compile time |
 | `fact` | Fixed data written in the program | Checked at compile time |
 | `input` | Data supplied from outside | Types checked on load |
@@ -17,10 +20,15 @@ Constructs marked *proposed* have not been confirmed by the project owner.
 ## Types
 
 ```
-type Person                             -- opaque identifier (proposed)
+symbol Person                           -- opaque identifier
 type Kind = Food | Book | Other         -- closed enumeration
 type Line = { qty: Int, price: Int }    -- record
 ```
+
+A `symbol` has no listed values: two of them can only be compared, with `=` and
+`!=`. A `type` always has a definition, so forgetting one is an error.
+
+Constructors take no arguments for now; use a record to group values.
 
 `Int` and lists `[T]` are built in. There is no user-defined parametric type.
 
@@ -110,7 +118,8 @@ such as "t is at most 49".
 
 ```
 program  = { decl } ;
-decl     = "type" Upper [ "=" ( variants | record ) ]
+decl     = "symbol" Upper
+         | "type" Upper "=" ( variants | record )
          | "fact"  header { "|" conclusion }
          | "input" lower "(" params ")"
          | "rule"  header { "|" lower ":" clause }
