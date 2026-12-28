@@ -25,6 +25,25 @@ guiding reference, especially on removing control from the logic.
 | `f(a) = g(b)` requires both results to exist | The relational reading, without a hidden negation |
 | Language before platform | Storage and reactivity are postponed |
 
+## Decided during milestone 1, to be reviewed
+
+The owner asked for these to be settled on their behalf, from the logic of the
+language. Each can still be changed.
+
+| Choice | Reason |
+| --- | --- |
+| The promises `: B` and `: B?` are proved like laws | They are what laws rely on |
+| Induction on the structure of lists, by a variable | `by induction(a)` names a variable, not a derivation |
+| A call in a law or a negation must have a result | Same reading as `f(a) = g(b)` |
+| The order of conditions has no meaning | Rules are logic; the compiler orders them |
+| Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
+| Only direct recursion on a list that gets smaller | What `semantics.md` announces, and nothing more |
+| `split` refuses nested calls | "No" would mix "another result" and "no result" |
+| A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
+| An admitted law with a counterexample is an error | Rule 3 of admitted laws |
+| Contradictory `given`s are refused | Everything would be provable |
+| `emit` and `query` need a full `check` | An unproved law is an error, never silent |
+
 ## Considered and rejected
 
 | Option | Why not |
@@ -42,9 +61,11 @@ randomly generated statements it proved 2,464, and exhaustive tests on small
 worlds found no counterexample to those. The random test did not cover induction.
 The prototype used annotated Prolog, not the syntax described here.
 
-## Open questions
+The Rust version proves the same laws, and leaves the same false ones unproved.
+On 1,000 random laws, some of them by induction, it proved about 200. A search in
+small random worlds found no counterexample to those.
 
-None blocks M1.
+## Open questions
 
 1. **`_` under `not` or in the conclusion of a law.** Rejected for now, because
    it could mean "every value" or "some value". Laws therefore cannot yet state

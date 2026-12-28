@@ -4,10 +4,24 @@
 source
   |  parse, types, modes, stratification, termination
   +--> proof search --> kernel --> report
+  +--> evaluator --> counterexamples
   +--> Prolog emitter --> SWI-Prolog
 ```
 
 Checking needs no Prolog installation. Running does.
+
+| File in `src/` | Role | Trusted |
+| --- | --- | --- |
+| `lexer`, `parser`, `types` | Source to a typed syntax tree | yes |
+| `lower`, `core` | Core language: relations and clauses only | yes |
+| `statics` | Modes, negation, termination | yes |
+| `kernel` | Checks proofs, builds theorems | yes |
+| `search`, `linear` | Finds proofs and arithmetic certificates | no |
+| `verify` | States the promises and runs the proofs | yes |
+| `eval` | Reference evaluator and counterexamples | no |
+| `prolog` | Emitter, and the printer of answers | to execute only |
+
+`emit` and `query` refuse a program that `check` does not accept.
 
 ## Emitted Prolog
 
@@ -26,20 +40,29 @@ shipping(T, 0) :- T #>= 50.
 shipping(T, 5) :- T #< 50.
 ```
 
-Laws produce no code.
+Laws produce no code. Constraints come first in a clause, because they can wait
+for their values. A negation that could meet an unknown value waits for it too:
+the answer then shows the condition, such as `not client(c, Vip)`.
+
+The names of the source are kept, except the few that Prolog reserves: `call`,
+`once`, `is` and type tests such as `integer`. These become `'h:call'` and so on.
 
 ## Diagnostics
 
 Messages are part of the language. They name the rule, the case and, when
-possible, a concrete value. Target:
+possible, a concrete value:
 
 ```
-shipping promises a result (: Int),
-but no case covers t = 50.
-  free: t > 50
-  paid: t < 50
-Add a case, or declare the result as Int?
+error: `shipping` promises a result (: Int), but no case covers t = 50
+ --> pricing.herbrand:1:6
+  |
+1 | rule shipping(t: Int): Int
+  |      ^^^^^^^^
+  help: add a case, or declare the result as Int?
 ```
+
+An unproved law is called *false* only when a counterexample was found, and *not
+proved* otherwise.
 
 ## Not in scope for now
 

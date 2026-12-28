@@ -1,6 +1,14 @@
 //! Every rejected example stays here as a test.
 
-use herbrand::check;
+use herbrand::ast::Program;
+use herbrand::diag::Diag;
+use herbrand::{parser, types};
+
+fn check(source: &str) -> Result<Program, Vec<Diag>> {
+    let program = parser::parse(source)?;
+    types::check(&program)?;
+    Ok(program)
+}
 
 const PRELUDE: &str = "symbol Person
 type Segment = Vip | Standard

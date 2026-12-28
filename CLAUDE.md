@@ -1,8 +1,8 @@
 # Herbrand
 
 Typed logic language for business rules: executable, queryable, provable.
-The parser and type checker exist; nothing is proved or executed yet. Read `docs/decisions.md` before proposing a
-design change; it records what was already considered and rejected.
+Milestone 1 works end to end. Read `docs/decisions.md` before proposing a design
+change; it records what was already considered and rejected.
 New to the project? Start with `docs/handoff.md`.
 
 ## Stack
@@ -32,6 +32,10 @@ New to the project? Start with `docs/handoff.md`.
 
 ## Current step
 
-Milestone 1 in `docs/roadmap.md`: step 1 is done, step 2 (modes, stratification,
-termination) is next. Before committing: `cargo fmt`, `cargo test` and
+Milestone 2 in `docs/roadmap.md`: port real rules. It needs the owner's rule
+base. Choices made during milestone 1 without the owner are listed in
+`docs/decisions.md` and wait for a review.
+
+The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);
+without it they are skipped, and say so. Before committing: `cargo fmt`, `cargo test` and
 `cargo clippy --all-targets`.

@@ -1,0 +1,346 @@
+//! The core language: relations defined by clauses, without any notation.
+//!
+//! The parser and `lower` produce it; the static checks, the kernel, the
+//! evaluator and the Prolog emitter all read it. `f(x) = y` is the atom
+//! `f(x, y)` here.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use crate::diag::Span;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Ty {
+    Int,
+    Named(String),
+    List(Box<Ty>),
+    /// Only used while types are being inferred.
+    Unknown(usize),
+}
+
+impl fmt::Display for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ty::Int => write!(f, "Int"),
+            Ty::Named(n) => write!(f, "{n}"),
+            Ty::List(t) => write!(f, "[{t}]"),
+            Ty::Unknown(_) => write!(f, "?"),
+        }
+    }
+}
+
+/// Constructor names of lists. They start with a lowercase letter, so they
+/// cannot clash with a constructor of the program.
+pub const NIL: &str = "nil";
+pub const CONS: &str = "cons";
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Term {
+    Var(usize),
+    Int(i128),
+    /// A constructor, a record (named after its type) or a list cell.
+    Con(String, Vec<Term>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Arith {
+    Add,
+    Sub,
+    Mul,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Expr {
+    Term(Term),
+    Bin(Arith, Box<Expr>, Box<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl Cmp {
+    pub fn negated(self) -> Cmp {
+        match self {
+            Cmp::Eq => Cmp::Ne,
+            Cmp::Ne => Cmp::Eq,
+            Cmp::Lt => Cmp::Ge,
+            Cmp::Ge => Cmp::Lt,
+            Cmp::Gt => Cmp::Le,
+            Cmp::Le => Cmp::Gt,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Lit {
+    Atom(String, Vec<Term>),
+    Not(String, Vec<Term>),
+    /// Equality of two values that are not integers.
+    Eq(Term, Term),
+    Ne(Term, Term),
+    /// Comparison of integers.
+    Cmp(Cmp, Expr, Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Var {
+    /// Empty for a variable introduced by the compiler.
+    pub name: String,
+    pub ty: Ty,
+}
+
+/// `body -> pred(head)`. Variables are indices into `vars`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clause {
+    pub name: String,
+    pub span: Span,
+    pub vars: Vec<Var>,
+    pub head: Vec<Term>,
+    pub body: Vec<Lit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Input,
+    Fact,
+    Rule,
+    /// List concatenation, one relation for each type of element.
+    Append,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Promise {
+    /// A plain relation.
+    None,
+    /// `B?`: the last argument is determined by the others.
+    AtMostOne,
+    /// `B`: and it always exists.
+    ExactlyOne,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pred {
+    pub kind: Kind,
+    pub span: Span,
+    /// Names and types of the arguments; the result, if any, comes last.
+    pub params: Vec<Var>,
+    pub promise: Promise,
+    pub clauses: Vec<Clause>,
+}
+
+impl Pred {
+    /// Number of arguments, without the result.
+    pub fn inputs(&self) -> usize {
+        self.params.len() - usize::from(self.promise != Promise::None)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeDef {
+    Symbol,
+    Enum(Vec<String>),
+    Record(Vec<(String, Ty)>),
+}
+
+/// For all `vars`, if `hyps` hold then there are `ex` such that `goals` hold.
+/// The variables of `ex` are numbered after those of `vars`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Statement {
+    pub vars: Vec<Var>,
+    pub hyps: Vec<Lit>,
+    pub ex: Vec<Var>,
+    pub goals: Vec<Lit>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tactic {
+    Auto,
+    Induction(usize),
+    Split(Lit),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Law {
+    pub name: String,
+    pub span: Span,
+    pub statement: Statement,
+    /// `None` for `admit law`.
+    pub tactic: Option<Tactic>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Program {
+    pub types: BTreeMap<String, TypeDef>,
+    pub preds: BTreeMap<String, Pred>,
+    pub givens: Vec<Law>,
+    pub laws: Vec<Law>,
+}
+
+impl Program {
+    /// The constructors of a type with the types of their arguments, or `None`
+    /// when its values cannot be listed by cases (`Int` and symbols).
+    pub fn constructors(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+        match ty {
+            Ty::Int | Ty::Unknown(_) => None,
+            Ty::List(t) => {
+                Some(vec![(NIL.into(), vec![]), (CONS.into(), vec![(**t).clone(), ty.clone()])])
+            }
+            Ty::Named(n) => match self.types.get(n)? {
+                TypeDef::Symbol => None,
+                TypeDef::Enum(cs) => Some(cs.iter().map(|c| (c.clone(), vec![])).collect()),
+                TypeDef::Record(fields) => {
+                    Some(vec![(n.clone(), fields.iter().map(|f| f.1.clone()).collect())])
+                }
+            },
+        }
+    }
+
+    /// Writes a term in the syntax of the language.
+    pub fn show(&self, t: &Term, name: &dyn Fn(usize) -> String) -> String {
+        match t {
+            Term::Var(v) => name(*v),
+            Term::Int(n) => n.to_string(),
+            Term::Con(c, _) if c == NIL => "[]".into(),
+            Term::Con(c, args) if c == CONS => {
+                let mut out = format!("[{}", self.show(&args[0], name));
+                let mut rest = &args[1];
+                loop {
+                    match rest {
+                        Term::Con(c, args) if c == CONS => {
+                            out += &format!(", {}", self.show(&args[0], name));
+                            rest = &args[1];
+                        }
+                        Term::Con(c, _) if c == NIL => return out + "]",
+                        other => return format!("{out}, ..{}]", self.show(other, name)),
+                    }
+                }
+            }
+            Term::Con(c, args) => match self.types.get(c) {
+                Some(TypeDef::Record(fields)) if fields.len() == args.len() => {
+                    let fields: Vec<_> = fields
+                        .iter()
+                        .zip(args)
+                        .map(|((f, _), a)| format!("{f}: {}", self.show(a, name)))
+                        .collect();
+                    format!("{{ {} }}", fields.join(", "))
+                }
+                _ => c.clone(),
+            },
+        }
+    }
+}
+
+// --- Traversal ---
+
+impl Term {
+    pub fn map(&self, f: &dyn Fn(usize) -> Term) -> Term {
+        match self {
+            Term::Var(v) => f(*v),
+            Term::Int(_) => self.clone(),
+            Term::Con(c, args) => Term::Con(c.clone(), args.iter().map(|a| a.map(f)).collect()),
+        }
+    }
+
+    pub fn vars(&self, out: &mut BTreeSet<usize>) {
+        match self {
+            Term::Var(v) => {
+                out.insert(*v);
+            }
+            Term::Int(_) => {}
+            Term::Con(_, args) => args.iter().for_each(|a| a.vars(out)),
+        }
+    }
+
+    /// Is `self` strictly inside `other`?
+    pub fn strictly_inside(&self, other: &Term) -> bool {
+        match other {
+            Term::Con(_, args) => args.iter().any(|a| a == self || self.strictly_inside(a)),
+            _ => false,
+        }
+    }
+}
+
+impl Expr {
+    pub fn var(v: usize) -> Expr {
+        Expr::Term(Term::Var(v))
+    }
+
+    pub fn int(n: i128) -> Expr {
+        Expr::Term(Term::Int(n))
+    }
+
+    pub fn map(&self, f: &dyn Fn(usize) -> Term) -> Expr {
+        match self {
+            Expr::Term(t) => Expr::Term(t.map(f)),
+            Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(a.map(f)), Box::new(b.map(f))),
+        }
+    }
+
+    pub fn vars(&self, out: &mut BTreeSet<usize>) {
+        match self {
+            Expr::Term(t) => t.vars(out),
+            Expr::Bin(_, a, b) => {
+                a.vars(out);
+                b.vars(out);
+            }
+        }
+    }
+}
+
+impl Lit {
+    /// The equality that suits the type of the operands.
+    pub fn equal(ty: &Ty, a: Term, b: Term) -> Lit {
+        match ty {
+            Ty::Int => Lit::Cmp(Cmp::Eq, Expr::Term(a), Expr::Term(b)),
+            _ => Lit::Eq(a, b),
+        }
+    }
+
+    pub fn negated(&self) -> Lit {
+        match self.clone() {
+            Lit::Atom(p, a) => Lit::Not(p, a),
+            Lit::Not(p, a) => Lit::Atom(p, a),
+            Lit::Eq(a, b) => Lit::Ne(a, b),
+            Lit::Ne(a, b) => Lit::Eq(a, b),
+            Lit::Cmp(op, a, b) => Lit::Cmp(op.negated(), a, b),
+        }
+    }
+
+    pub fn map(&self, f: &dyn Fn(usize) -> Term) -> Lit {
+        let all = |ts: &[Term]| ts.iter().map(|t| t.map(f)).collect();
+        match self {
+            Lit::Atom(p, a) => Lit::Atom(p.clone(), all(a)),
+            Lit::Not(p, a) => Lit::Not(p.clone(), all(a)),
+            Lit::Eq(a, b) => Lit::Eq(a.map(f), b.map(f)),
+            Lit::Ne(a, b) => Lit::Ne(a.map(f), b.map(f)),
+            Lit::Cmp(op, a, b) => Lit::Cmp(*op, a.map(f), b.map(f)),
+        }
+    }
+
+    pub fn vars(&self, out: &mut BTreeSet<usize>) {
+        match self {
+            Lit::Atom(_, a) | Lit::Not(_, a) => a.iter().for_each(|t| t.vars(out)),
+            Lit::Eq(a, b) | Lit::Ne(a, b) => {
+                a.vars(out);
+                b.vars(out);
+            }
+            Lit::Cmp(_, a, b) => {
+                a.vars(out);
+                b.vars(out);
+            }
+        }
+    }
+
+    pub fn var_set(&self) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        self.vars(&mut out);
+        out
+    }
+}

@@ -94,6 +94,10 @@ admit law discount_bounded(c, d):
 All variables of a law are universally quantified. Without `by`, the compiler
 tries automatic proof.
 
+`induction` works on a list. `split` takes a condition without nested calls. In a
+law, a call means that its result exists: `discount(c) <= 10` fails for a client
+without a discount.
+
 `given` and `law` are not interchangeable. A `given` cannot be proved, because
 nothing in the program controls the outside world; it is required of the data. A
 `law` must follow from the rules and the hypotheses. An unproved law is an error,
@@ -104,13 +108,16 @@ never a silent assumption.
 1. Usable as a lemma, like `Admitted` in Rocq.
 2. Contagious: every law that depends on it is reported as such.
 3. Still tested: a counterexample on small inputs is an error.
-4. Refused in strict mode, intended for releases.
+4. Refused in strict mode, intended for releases. *Not implemented.*
 
 ## Queries
 
 ```
 ? total([{ qty: q, price: 10 }]) = 50      -- q = 5
 ```
+
+The command is `herbrand query FILE QUERY`. A query
+is a list of conditions separated by commas.
 
 Queries run in any direction. Only the declared direction is guaranteed to
 terminate and to give plain values; a reversed query may return a constraint

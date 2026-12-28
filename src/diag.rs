@@ -2,7 +2,7 @@
 
 /// A piece of one source line. Lines and columns start at 1; columns and
 /// lengths count characters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub line: usize,
     pub col: usize,

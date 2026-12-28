@@ -26,11 +26,16 @@ A program is rejected unless all of these hold.
 2. **Types.** Every variable has one type; every constructor is declared.
 3. **Modes.** Arguments are inputs and the result is an output. Inputs of a call
    are known before the call, and the declared direction yields plain values.
+   The order of the conditions does not matter. An `input` or a `fact` can also be
+   called without its arguments, to list its tuples; so can a rule that is not
+   recursive and whose cases all start from such relations.
 4. **Negation.** `not p(...)` has no unbound variable, and no relation depends on
    its own negation, directly or not (stratification).
 5. **Termination.** Every recursive call has a structurally smaller input
    argument.
 6. **Cases.** The promise made by the result type is proved.
+7. **Hypotheses.** The premises of a `given` list the values of its variables, so
+   that it can be checked on the data.
 
 Under conditions 3 to 5, a failed search and falsity coincide, so proofs need a
 single logical reading of each relation. This is an argument, not yet a
@@ -53,6 +58,9 @@ determined.
 
 ## Known limits
 
+- **Contradictory hypotheses** would make every law provable. A program is
+  rejected when no small random world satisfies its `given`s; this is a test, not
+  a proof.
 - **Recursion over facts is rejected**, for example reachability in a graph: the
   data may contain a cycle. Tabling is the likely answer.
 - **Mutual recursion** is not covered by the termination rule above.

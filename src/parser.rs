@@ -37,6 +37,16 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
     if diags.is_empty() { Ok(Program { decls }) } else { Err(diags) }
 }
 
+/// Parses a query: conditions separated by commas.
+pub fn parse_query(source: &str) -> Result<Vec<Literal>, Vec<Diag>> {
+    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0 };
+    let query = p.comma_list(Parser::literal).map_err(|d| vec![d])?;
+    if p.peek() != &Tok::Eof {
+        return Err(vec![p.unexpected("`,` or the end of the query")]);
+    }
+    Ok(query)
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,

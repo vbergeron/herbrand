@@ -4,27 +4,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
+use crate::core::Ty;
 use crate::diag::{Diag, Span};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Ty {
-    Int,
-    Named(String),
-    List(Box<Ty>),
-    /// Not known yet; an index in `Clauses::solved`.
-    Unknown(usize),
-}
-
-impl fmt::Display for Ty {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Ty::Int => write!(f, "Int"),
-            Ty::Named(n) => write!(f, "{n}"),
-            Ty::List(t) => write!(f, "[{t}]"),
-            Ty::Unknown(_) => write!(f, "?"),
-        }
-    }
-}
 
 struct Relation {
     params: Vec<Ty>,
@@ -39,17 +20,41 @@ struct Env {
     relations: HashMap<String, Relation>,
 }
 
-pub fn check(program: &Program) -> Result<(), Vec<Diag>> {
+/// The type of each expression. Every expression owns a token of its own, so its
+/// position identifies it.
+#[derive(Default)]
+pub struct Types {
+    exprs: HashMap<Span, Ty>,
+}
+
+impl Types {
+    pub fn of(&self, e: &Expr) -> &Ty {
+        &self.exprs[&e.span]
+    }
+}
+
+pub fn check(program: &Program) -> Result<Types, Vec<Diag>> {
     let mut diags = Vec::new();
     let env = declare(program, &mut diags);
     // Without sound declarations, errors in clauses would mostly be noise.
     if !diags.is_empty() {
         return Err(diags);
     }
+    let mut types = Types::default();
     for decl in &program.decls {
-        check_decl(&env, decl, &mut diags);
+        check_decl(&env, decl, &mut types, &mut diags);
     }
-    if diags.is_empty() { Ok(()) } else { Err(diags) }
+    if diags.is_empty() { Ok(types) } else { Err(diags) }
+}
+
+/// Checks a query against a program that has already been accepted.
+pub fn check_query(program: &Program, query: &[Literal]) -> Result<Types, Vec<Diag>> {
+    let env = declare(program, &mut Vec::new());
+    let (mut types, mut diags) = (Types::default(), Vec::new());
+    let mut c = Clauses::new(&env, "query".into());
+    query.iter().for_each(|l| c.literal(l));
+    c.finish(&mut types, &mut diags);
+    if diags.is_empty() { Ok(types) } else { Err(diags) }
 }
 
 // --- Declarations ---
@@ -198,7 +203,7 @@ fn reject_infinite_records(program: &Program, env: &Env, diags: &mut Vec<Diag>) 
 
 // --- Clauses ---
 
-fn check_decl(env: &Env, decl: &Decl, diags: &mut Vec<Diag>) {
+fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) {
     match decl {
         Decl::Fact { header, cases } => {
             for case in cases {
@@ -207,7 +212,7 @@ fn check_decl(env: &Env, decl: &Decl, diags: &mut Vec<Diag>) {
                 if c.diags.is_empty() {
                     c.constant_fact(case);
                 }
-                c.finish(diags);
+                c.finish(types, diags);
             }
         }
         Decl::Rule { header, cases } => {
@@ -217,13 +222,13 @@ fn check_decl(env: &Env, decl: &Decl, diags: &mut Vec<Diag>) {
                 case.clause.premises.iter().for_each(|l| c.literal(l));
                 c.conclusion(header, &case.clause.conclusion);
                 c.used_once();
-                c.finish(diags);
+                c.finish(types, diags);
             }
         }
         Decl::Given { name, vars, clause } => {
             let mut c = Clauses::new(env, format!("given {}", name.text));
             c.statement(vars, clause);
-            c.finish(diags);
+            c.finish(types, diags);
         }
         Decl::Law { name, vars, clause, proof } => {
             let mut c = Clauses::new(env, format!("law {}", name.text));
@@ -238,7 +243,7 @@ fn check_decl(env: &Env, decl: &Decl, diags: &mut Vec<Diag>) {
                 }
                 _ => {}
             }
-            c.finish(diags);
+            c.finish(types, diags);
         }
         Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } => {}
     }
@@ -265,6 +270,7 @@ struct Clauses<'a> {
     closed: bool,
     solved: Vec<Option<Ty>>,
     pending: Vec<Pending>,
+    exprs: Vec<(Span, Ty)>,
     diags: Vec<Diag>,
 }
 
@@ -277,6 +283,7 @@ impl<'a> Clauses<'a> {
             closed: false,
             solved: vec![],
             pending: vec![],
+            exprs: vec![],
             diags: vec![],
         }
     }
@@ -489,6 +496,12 @@ impl<'a> Clauses<'a> {
     // --- Expressions ---
 
     fn expr(&mut self, e: &Expr) -> Ty {
+        let ty = self.infer(e);
+        self.exprs.push((e.span, ty.clone()));
+        ty
+    }
+
+    fn infer(&mut self, e: &Expr) -> Ty {
         match &e.kind {
             ExprKind::Int(_) => Ty::Int,
             ExprKind::Wildcard => self.fresh(),
@@ -590,7 +603,7 @@ impl<'a> Clauses<'a> {
         }
     }
 
-    fn finish(mut self, out: &mut Vec<Diag>) {
+    fn finish(mut self, types: &mut Types, out: &mut Vec<Diag>) {
         self.solve_pending();
         // After another error, a missing type is usually only a consequence.
         if self.diags.is_empty() {
@@ -603,6 +616,14 @@ impl<'a> Clauses<'a> {
             for (name, span) in unknown {
                 self.error(span, format!("the type of `{name}` cannot be determined"));
             }
+        }
+        let exprs = std::mem::take(&mut self.exprs);
+        for (span, ty) in exprs {
+            let ty = self.resolve(&ty);
+            if self.diags.is_empty() && has_unknown(&ty) {
+                self.error(span, "the type of this value cannot be determined");
+            }
+            types.exprs.insert(span, ty);
         }
         self.diags.sort_by_key(|d| (d.span.line, d.span.col));
         out.append(&mut self.diags);

@@ -6,3 +6,7 @@ publish = false
 description = "A small typed logic language for business rules"
 
 [dependencies]
+
+# The proof search is slow without optimisation.
+[profile.dev]
+opt-level = 2
