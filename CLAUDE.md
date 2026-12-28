@@ -3,6 +3,7 @@
 Typed logic language for business rules: executable, queryable, provable.
 Design stage: there is no code yet. Read `docs/decisions.md` before proposing a
 design change; it records what was already considered and rejected.
+New to the project? Start with `docs/handoff.md`.
 
 ## Stack
 
