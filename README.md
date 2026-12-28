@@ -2,7 +2,10 @@
 
 A small typed logic language for business rules that you can **run, query and prove**.
 
-> Status: design stage. Nothing here is implemented yet. The syntax may still change.
+> Status: early. Only the parser and the type checker exist: nothing is proved or
+> executed yet. The syntax may still change.
+>
+> `cargo run -- check examples/pricing.herbrand`
 
 ```
 symbol Person

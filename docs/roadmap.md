@@ -7,7 +7,7 @@ Milestone 1 is the agreed next step. The order of the later ones is proposed.
 `shipping`, `discount` and `total` written in Herbrand, proved by the Rust kernel
 and executed by SWI-Prolog.
 
-1. Parser, types and diagnostics
+1. Parser, types and diagnostics (done)
 2. Modes, stratification and termination checks
 3. Prolog emitter
 4. Kernel: cases, induction, linear arithmetic

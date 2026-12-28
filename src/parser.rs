@@ -1,0 +1,559 @@
+//! Recursive descent parser. After an error it resumes at the next declaration,
+//! so that one run reports as many independent errors as possible.
+
+use crate::ast::*;
+use crate::diag::{Diag, Span};
+use crate::lexer::{Tok, Token, lex};
+
+type Res<T> = Result<T, Diag>;
+
+/// Bounds the height of expressions, because later passes are recursive.
+const MAX_DEPTH: usize = 64;
+
+const DECL_START: &[&str] = &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
+
+pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
+    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0 };
+    let mut decls = Vec::new();
+    let mut diags = Vec::new();
+    while p.peek() != &Tok::Eof {
+        let start = p.pos;
+        match p.decl() {
+            Ok(d) => decls.push(d),
+            Err(e) => {
+                diags.push(e);
+                p.depth = 0;
+                if p.pos == start {
+                    p.pos += 1;
+                }
+                while !matches!(p.peek(), Tok::Eof)
+                    && !matches!(p.peek(), Tok::Keyword(k) if DECL_START.contains(k))
+                {
+                    p.pos += 1;
+                }
+            }
+        }
+    }
+    if diags.is_empty() { Ok(Program { decls }) } else { Err(diags) }
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+    depth: usize,
+}
+
+/// An expression with its height.
+type Sized = (Expr, usize);
+
+impl Parser {
+    fn peek(&self) -> &Tok {
+        &self.tokens[self.pos].tok
+    }
+
+    fn span(&self) -> Span {
+        self.tokens[self.pos].span
+    }
+
+    /// Consumes the current token. The final `Eof` is never consumed.
+    fn advance(&mut self) {
+        if self.peek() != &Tok::Eof {
+            self.pos += 1;
+        }
+    }
+
+    fn eat(&mut self, s: &str) -> bool {
+        let found = matches!(self.peek(), Tok::Sym(x) if *x == s);
+        if found {
+            self.advance();
+        }
+        found
+    }
+
+    fn eat_keyword(&mut self, s: &str) -> bool {
+        let found = matches!(self.peek(), Tok::Keyword(x) if *x == s);
+        if found {
+            self.advance();
+        }
+        found
+    }
+
+    fn unexpected(&self, expected: &str) -> Diag {
+        Diag::new(self.span(), format!("expected {expected}, found {}", self.peek().describe()))
+    }
+
+    fn expect(&mut self, s: &str) -> Res<()> {
+        if self.eat(s) { Ok(()) } else { Err(self.unexpected(&format!("`{s}`"))) }
+    }
+
+    fn lower(&mut self, what: &str) -> Res<Name> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Lower(text) => {
+                self.advance();
+                Ok(Name { text, span })
+            }
+            Tok::Upper(_) => Err(self
+                .unexpected(what)
+                .help("only types and constructors start with an uppercase letter")),
+            Tok::Keyword(_) => {
+                Err(self.unexpected(what).help("a keyword cannot be used as a name"))
+            }
+            _ => Err(self.unexpected(what)),
+        }
+    }
+
+    fn upper(&mut self, what: &str) -> Res<Name> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Upper(text) => {
+                self.advance();
+                Ok(Name { text, span })
+            }
+            Tok::Lower(_) => Err(self
+                .unexpected(what)
+                .help("types and constructors start with an uppercase letter")),
+            _ => Err(self.unexpected(what)),
+        }
+    }
+
+    /// One or more items separated by commas.
+    fn comma_list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Res<T>) -> Res<Vec<T>> {
+        let mut items = vec![item(self)?];
+        while self.eat(",") {
+            items.push(item(self)?);
+        }
+        Ok(items)
+    }
+
+    // --- Declarations ---
+
+    fn decl(&mut self) -> Res<Decl> {
+        let Tok::Keyword(keyword) = *self.peek() else {
+            return Err(self.unexpected("a declaration").help(
+                "a declaration starts with symbol, type, fact, input, given, rule, law or admit law",
+            ));
+        };
+        match keyword {
+            "symbol" => {
+                self.advance();
+                let name = self.upper("a type name")?;
+                if matches!(self.peek(), Tok::Sym("=")) {
+                    return Err(Diag::new(
+                        self.span(),
+                        format!("the symbol `{}` cannot have a definition", name.text),
+                    )
+                    .help(format!("write `type {} = ...` to list its values", name.text)));
+                }
+                Ok(Decl::Symbol(name))
+            }
+            "type" => {
+                self.advance();
+                let name = self.upper("a type name")?;
+                if !self.eat("=") {
+                    return Err(Diag::new(
+                        name.span,
+                        format!("the type `{}` has no definition", name.text),
+                    )
+                    .help(format!(
+                        "write `symbol {}` for identifiers that come from outside",
+                        name.text
+                    )));
+                }
+                let def = if self.eat("{") {
+                    let fields = self.comma_list(Self::param)?;
+                    self.expect("}")?;
+                    TypeDef::Record(fields)
+                } else {
+                    let mut variants = vec![self.variant()?];
+                    while self.eat("|") {
+                        variants.push(self.variant()?);
+                    }
+                    TypeDef::Variants(variants)
+                };
+                Ok(Decl::Type { name, def })
+            }
+            "input" => {
+                self.advance();
+                let name = self.lower("an input name")?;
+                let params = self.params()?;
+                if matches!(self.peek(), Tok::Sym(":")) {
+                    return Err(Diag::new(
+                        self.span(),
+                        format!("the input `{}` cannot promise a result", name.text),
+                    )
+                    .help(
+                        "add the value as a parameter, and state its uniqueness with a `given`",
+                    ));
+                }
+                Ok(Decl::Input { name, params })
+            }
+            "fact" => {
+                self.advance();
+                let header = self.header()?;
+                let mut cases = Vec::new();
+                while self.eat("|") {
+                    cases.push(self.literal()?);
+                    if matches!(self.peek(), Tok::Sym(":" | "->" | ",")) {
+                        return Err(self.unexpected("`|` or a new declaration").help(
+                            "a fact case has no name and no premise; use a `rule` for those",
+                        ));
+                    }
+                }
+                Ok(Decl::Fact { header, cases })
+            }
+            "rule" => {
+                self.advance();
+                let header = self.header()?;
+                let mut cases = Vec::new();
+                while self.eat("|") {
+                    let name = self.lower("a case name")?;
+                    if !self.eat(":") {
+                        return Err(self.unexpected("`:` after the case name").help(
+                            "each case of a rule is named: `| name: premises -> conclusion`",
+                        ));
+                    }
+                    cases.push(Case { name, clause: self.clause()? });
+                }
+                Ok(Decl::Rule { header, cases })
+            }
+            "given" => {
+                self.advance();
+                let (name, vars, clause) = self.statement()?;
+                self.no_proof("a `given` is a hypothesis: it has no proof")?;
+                Ok(Decl::Given { name, vars, clause })
+            }
+            "law" => {
+                self.advance();
+                let (name, vars, clause) = self.statement()?;
+                let proof = if self.eat_keyword("by") { self.tactic()? } else { LawProof::Auto };
+                Ok(Decl::Law { name, vars, clause, proof })
+            }
+            "admit" => {
+                self.advance();
+                if !self.eat_keyword("law") {
+                    return Err(self.unexpected("`law` after `admit`"));
+                }
+                let (name, vars, clause) = self.statement()?;
+                self.no_proof("an admitted law has no proof")?;
+                Ok(Decl::Law { name, vars, clause, proof: LawProof::Admitted })
+            }
+            _ => Err(self.unexpected("a declaration")),
+        }
+    }
+
+    fn no_proof(&self, message: &str) -> Res<()> {
+        if matches!(self.peek(), Tok::Keyword("by")) {
+            return Err(Diag::new(self.span(), message).help("remove `by`, or declare a `law`"));
+        }
+        Ok(())
+    }
+
+    fn variant(&mut self) -> Res<Name> {
+        let name = self.upper("a constructor")?;
+        if matches!(self.peek(), Tok::Sym("(")) {
+            return Err(self.constructor_args(&name));
+        }
+        Ok(name)
+    }
+
+    fn constructor_args(&self, name: &Name) -> Diag {
+        Diag::new(name.span, format!("the constructor `{}` cannot take arguments", name.text))
+            .help("group values in a record: `type T = { field: Type }`")
+    }
+
+    fn header(&mut self) -> Res<Header> {
+        let name = self.lower("a name")?;
+        let params = self.params()?;
+        let result = if self.eat(":") {
+            let ty = self.type_expr()?;
+            Some(ResultType { ty, partial: self.eat("?") })
+        } else {
+            None
+        };
+        Ok(Header { name, params, result })
+    }
+
+    fn params(&mut self) -> Res<Vec<Param>> {
+        self.expect("(")?;
+        let params = self.comma_list(Self::param)?;
+        self.expect(")")?;
+        Ok(params)
+    }
+
+    fn param(&mut self) -> Res<Param> {
+        let name = self.lower("a name")?;
+        self.expect(":")?;
+        Ok(Param { name, ty: self.type_expr()? })
+    }
+
+    fn type_expr(&mut self) -> Res<TypeExpr> {
+        if matches!(self.peek(), Tok::Sym("[")) {
+            return self.nested(|p| {
+                p.advance();
+                let item = p.type_expr()?;
+                p.expect("]")?;
+                Ok(TypeExpr::List(Box::new(item)))
+            });
+        }
+        Ok(TypeExpr::Named(self.upper("a type")?))
+    }
+
+    fn statement(&mut self) -> Res<(Name, Vec<Name>, Clause)> {
+        let name = self.lower("a name")?;
+        self.expect("(")?;
+        let vars = self.comma_list(|p| p.lower("a variable"))?;
+        self.expect(")")?;
+        self.expect(":")?;
+        Ok((name, vars, self.clause()?))
+    }
+
+    fn tactic(&mut self) -> Res<LawProof> {
+        let expected = "`auto`, `induction(variable)` or `split(condition)`";
+        let Tok::Lower(tactic) = self.peek().clone() else {
+            return Err(self.unexpected(expected));
+        };
+        match tactic.as_str() {
+            "auto" => {
+                self.advance();
+                Ok(LawProof::Auto)
+            }
+            "induction" => {
+                self.advance();
+                self.expect("(")?;
+                let var = self.lower("a variable")?;
+                self.expect(")")?;
+                Ok(LawProof::Induction(var))
+            }
+            "split" => {
+                self.advance();
+                self.expect("(")?;
+                let literal = self.literal()?;
+                self.expect(")")?;
+                Ok(LawProof::Split(Box::new(literal)))
+            }
+            _ => Err(self.unexpected(expected)),
+        }
+    }
+
+    // --- Clauses ---
+
+    fn clause(&mut self) -> Res<Clause> {
+        let mut literals = self.comma_list(Self::literal)?;
+        if self.eat("->") {
+            let conclusion = self.literal()?;
+            if matches!(self.peek(), Tok::Sym("," | "->")) {
+                return Err(self
+                    .unexpected("the end of the clause")
+                    .help("a clause has exactly one conclusion"));
+            }
+            return Ok(Clause { premises: literals, conclusion });
+        }
+        if literals.len() > 1 {
+            return Err(self.unexpected("`->` and a conclusion"));
+        }
+        Ok(Clause { premises: Vec::new(), conclusion: literals.remove(0) })
+    }
+
+    fn literal(&mut self) -> Res<Literal> {
+        if self.eat_keyword("not") {
+            let (e, _) = self.expr()?;
+            if self.cmp_op().is_some() {
+                return Err(Diag::new(self.span(), "`not` cannot be applied to a comparison")
+                    .help("use the opposite comparison, for example `!=` or `<`"));
+            }
+            return match e.kind {
+                ExprKind::Call(atom) => Ok(Literal::Not(atom)),
+                _ => Err(Diag::new(e.span, "`not` must be followed by a relation")),
+            };
+        }
+        let (left, _) = self.expr()?;
+        if let Some(op) = self.cmp_op() {
+            let op_span = self.span();
+            self.advance();
+            let (right, _) = self.expr()?;
+            if self.cmp_op().is_some() {
+                return Err(Diag::new(self.span(), "comparisons cannot be chained")
+                    .help("write two conditions separated by a comma"));
+            }
+            return Ok(Literal::Compare { op, op_span, left, right });
+        }
+        match left.kind {
+            ExprKind::Call(atom) => Ok(Literal::Atom(atom)),
+            _ => Err(self
+                .unexpected("a comparison")
+                .help("a condition is a relation such as `client(c, Vip)`, or a comparison")),
+        }
+    }
+
+    fn cmp_op(&self) -> Option<CmpOp> {
+        match self.peek() {
+            Tok::Sym("=") => Some(CmpOp::Eq),
+            Tok::Sym("!=") => Some(CmpOp::Ne),
+            Tok::Sym("<") => Some(CmpOp::Lt),
+            Tok::Sym("<=") => Some(CmpOp::Le),
+            Tok::Sym(">") => Some(CmpOp::Gt),
+            Tok::Sym(">=") => Some(CmpOp::Ge),
+            _ => None,
+        }
+    }
+
+    // --- Expressions, loosest operator first: `++`, then `+ -`, then `*` ---
+
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.depth += 1;
+        self.fits(self.depth)?;
+        let result = f(self)?;
+        self.depth -= 1;
+        Ok(result)
+    }
+
+    fn fits(&self, depth: usize) -> Res<()> {
+        if depth > MAX_DEPTH {
+            return Err(Diag::new(self.span(), "this expression is too deeply nested")
+                .help("split it with intermediate variables or rules"));
+        }
+        Ok(())
+    }
+
+    fn expr(&mut self) -> Res<Sized> {
+        self.nested(|p| p.binary(0))
+    }
+
+    fn binary(&mut self, level: usize) -> Res<Sized> {
+        const LEVELS: [&[(&str, BinOp)]; 3] = [
+            &[("++", BinOp::Concat)],
+            &[("+", BinOp::Add), ("-", BinOp::Sub)],
+            &[("*", BinOp::Mul)],
+        ];
+        if level == LEVELS.len() {
+            return self.postfix();
+        }
+        let (mut left, mut height) = self.binary(level + 1)?;
+        loop {
+            let span = self.span();
+            let Some((_, op)) = LEVELS[level].iter().find(|(s, _)| self.eat(s)) else {
+                return Ok((left, height));
+            };
+            let (right, h) = self.binary(level + 1)?;
+            height = 1 + height.max(h);
+            self.fits(height)?;
+            let kind = ExprKind::Binary(*op, Box::new(left), Box::new(right));
+            left = Expr { kind, span };
+        }
+    }
+
+    fn postfix(&mut self) -> Res<Sized> {
+        let (mut e, mut height) = self.primary()?;
+        while self.eat(".") {
+            let field = self.lower("a field name")?;
+            height += 1;
+            self.fits(height)?;
+            let span = field.span;
+            e = Expr { kind: ExprKind::Field(Box::new(e), field), span };
+        }
+        Ok((e, height))
+    }
+
+    fn args(&mut self) -> Res<(Vec<Expr>, usize)> {
+        self.expect("(")?;
+        let args = self.comma_list(Self::expr)?;
+        self.expect(")")?;
+        let height = args.iter().map(|a| a.1).max().unwrap_or(0);
+        Ok((args.into_iter().map(|a| a.0).collect(), height))
+    }
+
+    fn primary(&mut self) -> Res<Sized> {
+        let span = self.span();
+        let mut height = 0;
+        let kind = match self.peek().clone() {
+            Tok::Int(n) => {
+                self.advance();
+                ExprKind::Int(n)
+            }
+            Tok::Sym("-") => {
+                self.advance();
+                let Tok::Int(n) = *self.peek() else {
+                    return Err(self
+                        .unexpected("an integer after `-`")
+                        .help("write `0 - x` for the opposite of x"));
+                };
+                self.advance();
+                ExprKind::Int(-n)
+            }
+            Tok::Sym("_") => {
+                self.advance();
+                ExprKind::Wildcard
+            }
+            Tok::Upper(text) => {
+                self.advance();
+                if matches!(self.peek(), Tok::Sym("(")) {
+                    return Err(self.constructor_args(&Name { text, span }));
+                }
+                ExprKind::Constructor(text)
+            }
+            Tok::Lower(text) => {
+                self.advance();
+                if matches!(self.peek(), Tok::Sym("(")) {
+                    let (args, h) = self.args()?;
+                    height = h;
+                    ExprKind::Call(Atom { name: Name { text, span }, args })
+                } else {
+                    ExprKind::Var(text)
+                }
+            }
+            Tok::Sym("(") => {
+                self.advance();
+                let inner = self.expr()?;
+                self.expect(")")?;
+                return Ok(inner);
+            }
+            Tok::Sym("[") => {
+                self.advance();
+                let mut items = Vec::new();
+                let mut rest = None;
+                if !self.eat("]") {
+                    loop {
+                        if self.eat("..") {
+                            let (e, h) = self.expr()?;
+                            height = height.max(h);
+                            rest = Some(Box::new(e));
+                            if matches!(self.peek(), Tok::Sym(",")) {
+                                return Err(self
+                                    .unexpected("`]`")
+                                    .help("`..` stands for the end of the list: it comes last"));
+                            }
+                            break;
+                        }
+                        let (e, h) = self.expr()?;
+                        height = height.max(h);
+                        items.push(e);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect("]")?;
+                }
+                if items.is_empty() && rest.is_some() {
+                    return Err(Diag::new(span, "this list has no element before `..`")
+                        .help("write the variable alone, without brackets"));
+                }
+                ExprKind::List(items, rest)
+            }
+            Tok::Sym("{") => {
+                self.advance();
+                let fields = self.comma_list(|p| {
+                    let name = p.lower("a field name")?;
+                    p.expect(":")?;
+                    let (e, h) = p.expr()?;
+                    height = height.max(h);
+                    Ok((name, e))
+                })?;
+                self.expect("}")?;
+                ExprKind::Record(fields)
+            }
+            _ => return Err(self.unexpected("an expression")),
+        };
+        Ok((Expr { kind, span }, height + 1))
+    }
+}

@@ -64,6 +64,8 @@ rule buys_from(c: Person, o: OrderId)
 - A case with no premise has no arrow.
 - Each case is named. The name appears in explanations and proofs.
 - A variable used only once is an error, unless it is written `_`.
+- `_` is refused under `not` and in the conclusion of a law, where it would be
+  ambiguous (*proposed*).
 
 The result type states a promise, and the compiler derives the obligations:
 
@@ -137,5 +139,6 @@ cmp      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
 tactic   = "auto" | "induction" "(" lower ")" | "split" "(" literal ")" ;
 ```
 
-`admit law` takes no `by`. Expressions cover variables, integers, constructors,
+`admit law` takes no `by`. Expressions cover variables, integers such as `5` or
+`-5`, constructors,
 records, field access, lists, `+`, `-`, `*`, `++` and calls to functional rules.

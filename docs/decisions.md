@@ -22,6 +22,7 @@ guiding reference, especially on removing control from the logic.
 | `symbol Person` for opaque identifiers | A `type` without a definition could be a mere omission |
 | Constructors without arguments in M1, records only | The M1 example does not need more |
 | Source files end in `.herbrand` | Unambiguous |
+| `f(a) = g(b)` requires both results to exist | The relational reading, without a hidden negation |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Considered and rejected
@@ -43,13 +44,11 @@ The prototype used annotated Prolog, not the syntax described here.
 
 ## Open questions
 
-Blocks M1:
+None blocks M1.
 
-1. **Partial results.** Should `f(a) = g(b)` require both results to exist?
-   Proposed answer: yes, see [semantics.md](semantics.md).
-
-Later:
-
+1. **`_` under `not` or in the conclusion of a law.** Rejected for now, because
+   it could mean "every value" or "some value". Laws therefore cannot yet state
+   that a tuple exists. Proposed: keep rejecting until real rules need it.
 2. **Licence.** None chosen yet.
 3. **Name.** A small "Herbrand Programming Language" already exists
    (github.com/herbrand-lang). Fine for private use, to reconsider before a wide

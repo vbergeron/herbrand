@@ -1,0 +1,8 @@
+[package]
+name = "herbrand"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A small typed logic language for business rules"
+
+[dependencies]

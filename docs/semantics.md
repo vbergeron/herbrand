@@ -10,7 +10,7 @@ is false: the world is closed.
 Functional notation is expanded into relations. `total(x) = n` is the atom
 `total(x, n)`, and a nested call introduces an intermediate variable.
 
-Proposed: an equality between two calls, such as `f(a) = g(b)`, holds only when
+An equality between two calls, such as `f(a) = g(b)`, holds only when
 both results exist and are equal. It reads as "there is an `x` such that
 `f(a, x)` and `g(b, x)`". Two consequences:
 
