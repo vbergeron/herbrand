@@ -33,8 +33,7 @@ guiding reference, especially on removing control from the logic.
 
 ## Evidence so far
 
-An earlier Prolog prototype of the checker (called `kin`, not in this repository)
-accepted a pricing example, proved its 13 laws and ran it in SWI. On 11,500
+An earlier Prolog prototype of the checker, kept in `archive/kin`, accepted a pricing example, proved its 13 laws and ran it in SWI. On 11,500
 randomly generated statements it proved 2,464, and exhaustive tests on small
 worlds found no counterexample to those. The random test did not cover induction.
 The prototype used annotated Prolog, not the syntax described here.
