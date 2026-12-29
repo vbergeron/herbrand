@@ -151,7 +151,7 @@ fn fuzz(seed: u64, count: usize) {
         if start.elapsed().as_millis() > 500 {
             eprintln!("slow ({:?}): {text}", start.elapsed());
         }
-        let Some(proof) = proof else { continue };
+        let Ok(proof) = proof else { continue };
         k.clone().prove("fuzz", law.statement.clone(), &proof).expect("the kernel accepts it");
         proved += 1;
         let example = Evaluator::new(&program).counterexample(&law.statement);

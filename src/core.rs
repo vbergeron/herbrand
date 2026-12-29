@@ -235,6 +235,58 @@ impl Program {
             },
         }
     }
+
+    /// Writes a condition in the syntax of the language.
+    pub fn show_lit(&self, l: &Lit, name: &dyn Fn(usize) -> String) -> String {
+        let atom = |p: &str, args: &[Term]| {
+            let n = self.preds.get(p).map_or(args.len(), Pred::inputs);
+            let shown: Vec<String> = args.iter().map(|a| self.show(a, name)).collect();
+            let call = match (p.starts_with("++"), &shown[..n]) {
+                (true, [a, b]) => format!("{a} ++ {b}"),
+                (_, inputs) => format!("{p}({})", inputs.join(", ")),
+            };
+            match shown.get(n) {
+                Some(result) => format!("{call} = {result}"),
+                None => call,
+            }
+        };
+        match l {
+            Lit::Atom(p, args) => atom(p, args),
+            Lit::Not(p, args) => format!("not {}", atom(p, args)),
+            Lit::Eq(a, b) => format!("{} = {}", self.show(a, name), self.show(b, name)),
+            Lit::Ne(a, b) => format!("{} != {}", self.show(a, name), self.show(b, name)),
+            Lit::Cmp(op, a, b) => {
+                let op = match op {
+                    Cmp::Eq => "=",
+                    Cmp::Ne => "!=",
+                    Cmp::Lt => "<",
+                    Cmp::Le => "<=",
+                    Cmp::Gt => ">",
+                    Cmp::Ge => ">=",
+                };
+                format!(
+                    "{} {op} {}",
+                    self.show_expr(a, false, name),
+                    self.show_expr(b, false, name)
+                )
+            }
+        }
+    }
+
+    fn show_expr(&self, e: &Expr, inner: bool, name: &dyn Fn(usize) -> String) -> String {
+        match e {
+            Expr::Term(t) => self.show(t, name),
+            Expr::Bin(op, a, b) => {
+                let s = match op {
+                    Arith::Add => "+",
+                    Arith::Sub => "-",
+                    Arith::Mul => "*",
+                };
+                let (a, b) = (self.show_expr(a, true, name), self.show_expr(b, true, name));
+                if inner { format!("({a} {s} {b})") } else { format!("{a} {s} {b}") }
+            }
+        }
+    }
 }
 
 // --- Traversal ---

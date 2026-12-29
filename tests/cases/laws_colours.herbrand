@@ -1,0 +1,129 @@
+# Laws about the rules of `archive/kin/tests/faux.pl`.
+# See `tests/cases.rs` for the format.
+type Colour = Red | Blue
+input a(x: Colour)
+input b(x: Colour, y: Colour)
+rule p(x: Colour, n: Int)
+| one: a(x) -> p(x, 1)
+| two: b(x, _) -> p(x, 2)
+rule q(x: Colour)
+| red: q(Red)
+rule r(t: Int, n: Int)
+| zero: t >= 50 -> r(t, 0)
+| five: t <= 50 -> r(t, 5)
+rule s(x: Colour, n: Int)
+| only: not q(x) -> s(x, 1)
+rule len(ls: [Colour]): Int
+| empty: len([]) = 0
+| next: len([_, ..l]) = len(l) + 1
+
+# --- False laws stay unproved ---
+
+=== false: is false
+law f1(x, m, n): p(x, m), p(x, n) -> m = n
+
+=== false: is false
+law f2(x): not q(x)
+
+=== false: is false
+law f3(t, m, n): r(t, m), r(t, n) -> m = n
+
+=== false: is false
+law f4(x, y): a(x) -> a(y)
+
+=== false: is false
+law f5(x, y): a(x), b(x, y) -> a(y)
+
+=== false: is false
+law f6(x, n): s(x, n)
+
+=== false: is false
+law f7(k, l, n): len(l) = n, len(k) = n -> l = k by induction(l)
+
+=== false: is false
+law f8(x): q(x) -> 1 = 2
+
+=== false: is false
+law f9(t, m): r(t, m) -> m = 0 by split(t >= 50)
+
+=== false: is false
+law f10(x, y): b(x, y) -> x = y
+
+=== false: is false
+law f12(x, n): p(x, n) -> p(x, 1)
+
+=== false: is false
+law f13(k, l, n): len(l) = n, len(k) = n -> 1 = 2 by induction(l)
+
+=== false: is false
+law f14(x): a(x) -> p(x, 2)
+
+=== false: is false
+law f15(t, m): r(t, m), t > 50 -> m = 5
+
+=== false: is false
+law f16(l): len(l) > 0 by induction(l)
+
+=== false: is false
+law f17(l): len(l) = len(l ++ l)
+
+=== false: is false
+law f18(x): x = Red
+
+=== false: is false
+law f19(n): n * n > n
+
+=== false: is false
+law f20(x): not a(x) -> 1 = 2
+
+=== false: is false
+law f21(k, l): len(k) >= 0 -> k ++ l = l ++ k by induction(k)
+
+# --- True but out of reach is not called false ---
+
+=== unproved: is not proved
+law square(n): n * n >= 0
+
+=== unproved: is not proved
+law parity(n): 2 * n != 1
+
+# --- True laws ---
+
+=== proved
+law ok1(x): a(x) -> p(x, 1)
+
+=== proved
+law ok2(x, n): q(x), s(x, n) -> 1 = 2
+
+=== proved
+law ok3(x): a(x) -> not s(Red, 1)
+
+=== proved
+law ok4(t, m): r(t, m), t > 50 -> m = 0
+
+=== proved
+law ok5(l): len(l) >= 0 by induction(l)
+
+=== proved
+law ok5(l): len(l) >= 0
+law ok6(l): len(l) != -1
+
+=== proved
+law ok7(x): x != Red -> x = Blue
+
+=== proved
+law ok8(x): not q(x) -> s(x, 1)
+
+=== proved
+law sum(k, l): len(k ++ l) = len(k) + len(l)
+law ok9(k, l): len(k ++ l) = len(l ++ k)
+
+=== proved
+law ok10(x, y): a(x), not a(y) -> x != y
+
+=== proved
+law ok11(n, m): n != m, n <= m -> n + 1 <= m
+
+=== proved
+law ok5(l): len(l) >= 0
+law ok12(l): len(l) = 0 -> l = []

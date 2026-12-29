@@ -1,0 +1,107 @@
+# The results promised by the rules, and hypotheses.
+# See `tests/cases.rs` for the format.
+
+# --- A law can use an earlier one ---
+
+=== proved
+input mystery(x: Int)
+given small(x): mystery(x) -> x <= 3
+law smaller(x): mystery(x) -> x <= 4
+
+# --- Contradictory hypotheses are refused ---
+
+=== false: no small data satisfies
+fact f(x: Int)
+| f(1)
+given g(x): f(x) -> x = 2
+law l(x): x = 3
+
+=== proved
+type C = Red | Blue
+input i(x: C)
+fact f(x: C)
+| f(Red)
+given g(x): f(x) -> i(x)
+law l(x): f(x) -> i(x)
+
+# --- Missing and overlapping cases ---
+
+=== proved
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
+
+=== false: `shipping` promises a result (: Int), but no case covers t = 50
+rule shipping(t: Int): Int
+| free: t > 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
+
+=== false: `shipping` gives two results, 0 and 5, for t = 50
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t <= 50 -> shipping(t) = 5
+
+=== proved
+rule f(x: Int): Int?
+| a: x > 3 -> f(x) = 1
+
+# --- Facts keep their promise ---
+
+=== proved
+type Kind = Food | Book | Other
+fact vat(k: Kind): Int
+| vat(Food) = 5
+| vat(Book) = 5
+| vat(Other) = 20
+law l(k): vat(k) >= 5
+
+=== false: no case covers k = Other
+type Kind = Food | Book | Other
+fact vat(k: Kind): Int
+| vat(Food) = 5
+| vat(Book) = 5
+
+=== false: two results
+type Kind = Food | Book | Other
+fact vat(k: Kind): Int
+| vat(Food) = 5
+| vat(Book) = 5
+| vat(Other) = 20
+| vat(Food) = 6
+
+# --- Functions on lists and records ---
+
+=== proved
+type Tree = { size: Int, children: [Tree] }
+rule heads(ts: [Tree]): [Int]
+| none: heads([]) = []
+| some: heads([t, ..ts]) = [t.size, ..heads(ts)]
+rule last(ls: [Int]): Int?
+| one: last([x]) = x
+| more: last([_, y, ..r]) = last([y, ..r])
+rule zip(a: [Int], b: [Int]): [Int]
+| left: zip([], _) = []
+| right: zip([_, .._], []) = []
+| both: zip([x, ..a], [y, ..b]) = [x * y, ..zip(a, b)]
+law heads_concat(a, b): heads(a ++ b) = heads(a) ++ heads(b)
+law not_empty(x, l): last(l) = x -> l != []
+
+# --- What is not proved is not called false ---
+
+=== unproved: `f` promises a result
+rule f(n: Int): Int
+| only: n * n >= 0 -> f(n) = 1
+
+=== unproved: at most one result
+rule f(n: Int): Int?
+| one: f(_) = 1
+| two: n * n < 0 -> f(n) = 2
+
+=== false: `f` promises a result
+rule f(n: Int): Int
+| only: n > 0 -> f(n) = 1
+
+=== false: `f` gives two results
+rule f(n: Int): Int?
+| one: f(_) = 1
+| two: n > 0 -> f(n) = 2

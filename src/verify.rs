@@ -7,12 +7,15 @@ use crate::core::*;
 use crate::diag::{Diag, Severity};
 use crate::eval::Evaluator;
 use crate::kernel::Kernel;
-use crate::search;
+use crate::search::{self, Stuck};
 use crate::statics::dependency_order;
 
 /// What to do with a statement that has neither a proof nor a counterexample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    /// To ask questions: a false law is only a warning, because it does not
+    /// change what the rules compute. A false promise stays an error.
+    Explore,
     /// It is a warning. Nothing relies on it: it is not a theorem.
     Normal,
     /// It is an error, and so is an admitted law. For releases.
@@ -37,9 +40,11 @@ pub enum Status {
     Admitted,
     /// Neither proved nor refuted: see the warnings.
     Unproved,
+    /// A counterexample exists. Only in `Mode::Explore`: otherwise it is an error.
+    Refuted,
 }
 
-/// Proves every promise and every law. A false one is an error in both modes.
+/// Proves every promise and every law.
 pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     let mut kernel = Kernel::new(program.clone());
     let evaluator = Evaluator::new(&program);
@@ -62,13 +67,15 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
             continue;
         }
         let unique = uniqueness(&name, pred);
-        if !establish(&mut kernel, &format!("{name}, one result"), &unique, &Tactic::Auto) {
-            diags.push(two_results(&program, &evaluator, &name, pred, &unique));
+        if let Err(stuck) = establish(&mut kernel, &format!("{name}, one result"), &unique) {
+            let d = two_results(&program, &evaluator, &name, pred, &unique);
+            diags.push(explain(d, &program, &unique, &stuck));
         }
         if pred.promise == Promise::ExactlyOne {
             let total = totality(&name, pred);
-            if !establish(&mut kernel, &format!("{name}, a result"), &total, &Tactic::Auto) {
-                diags.push(no_result(&program, &evaluator, &name, pred, &total));
+            if let Err(stuck) = establish(&mut kernel, &format!("{name}, a result"), &total) {
+                let d = no_result(&program, &evaluator, &name, pred, &total);
+                diags.push(explain(d, &program, &total, &stuck));
             }
         }
     }
@@ -78,33 +85,40 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     }
     let mut laws = Vec::new();
     for law in &program.laws {
+        let from = diags.len();
         let status = match &law.tactic {
-            None => {
-                if let Some(c) = evaluator.counterexample(&law.statement) {
+            None => match evaluator.counterexample(&law.statement) {
+                Some(c) => {
                     let example = c.show(&program, &law.statement);
                     let message = format!("the admitted law {} is false: {example}", law.name);
                     diags.push(Diag::new(law.span, message));
+                    Status::Refuted
                 }
-                if mode == Mode::Strict {
-                    let message = format!("the law {} is admitted without a proof", law.name);
-                    diags.push(Diag::new(law.span, message).help("strict mode needs a proof"));
-                }
-                kernel.admit(law);
-                Status::Admitted
-            }
-            Some(tactic) => {
-                let proof = search::prove(&kernel, &law.statement, tactic);
-                match proof.map(|p| kernel.prove(&law.name, law.statement.clone(), &p)) {
-                    Some(Ok(id)) => Status::Proved(kernel.theorem(id).admitted().clone()),
-                    // A proof refused by the kernel is a bug of the search. The
-                    // law stays unproved.
-                    Some(Err(_)) | None => {
-                        diags.push(unproved(&program, &evaluator, law));
-                        Status::Unproved
+                None => {
+                    if mode == Mode::Strict {
+                        let message = format!("the law {} is admitted without a proof", law.name);
+                        diags.push(Diag::new(law.span, message).help("strict mode needs a proof"));
                     }
+                    kernel.admit(law);
+                    Status::Admitted
                 }
-            }
+            },
+            Some(tactic) => match search::prove(&kernel, &law.statement, tactic) {
+                Ok(proof) => {
+                    let id = kernel.prove(&law.name, law.statement.clone(), &proof).expect(REFUSED);
+                    Status::Proved(kernel.theorem(id).admitted().clone())
+                }
+                Err(stuck) => {
+                    let d = unproved(&program, &evaluator, law);
+                    let status = if d.is_error() { Status::Refuted } else { Status::Unproved };
+                    diags.push(explain(d, &program, &law.statement, &stuck));
+                    status
+                }
+            },
         };
+        if mode == Mode::Explore {
+            diags[from..].iter_mut().for_each(|d| d.severity = Severity::Warning);
+        }
         laws.push(LawReport { name: law.name.clone(), status });
     }
     if mode == Mode::Strict {
@@ -116,9 +130,44 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     Ok(Report { kernel, laws, warnings: diags })
 }
 
-fn establish(kernel: &mut Kernel, name: &str, s: &Statement, tactic: &Tactic) -> bool {
-    let Some(proof) = search::prove(kernel, s, tactic) else { return false };
-    kernel.prove(name, s.clone(), &proof).is_ok()
+/// The search builds its proofs with the steps of the kernel: a refusal is a bug.
+const REFUSED: &str = "the kernel refused a proof built by the search";
+
+fn establish(kernel: &mut Kernel, name: &str, s: &Statement) -> Result<(), Box<Stuck>> {
+    let proof = search::prove(kernel, s, &Tactic::Auto)?;
+    kernel.prove(name, s.clone(), &proof).expect(REFUSED);
+    Ok(())
+}
+
+/// Adds the situation in which the search stopped, unless the statement is false.
+fn explain(d: Diag, program: &Program, s: &Statement, stuck: &Stuck) -> Diag {
+    if d.is_error() {
+        return d;
+    }
+    let name = |v: usize| match s.vars.iter().chain(&s.ex).nth(v) {
+        Some(var) if !var.name.is_empty() => var.name.clone(),
+        _ => format!("_{v}"),
+    };
+    let show = |l: &Lit| program.show_lit(l, &name);
+    let trivial = |l: &Lit| match l {
+        Lit::Eq(a, b) => a == b,
+        Lit::Cmp(_, a, b) => a == b,
+        _ => false,
+    };
+    let mut lines = Vec::new();
+    for h in stuck.sequent.hyps().iter().filter(|h| !trivial(h)).map(show) {
+        if !lines.contains(&h) {
+            lines.push(h);
+        }
+    }
+    let goals: Vec<String> = stuck.sequent.goals().iter().map(show).collect();
+    let limit = if stuck.out_of_budget { " (out of steps)" } else { "" };
+    let known = if lines.is_empty() { "nothing".into() } else { lines.join("\n    ") };
+    let detail = format!(
+        "stuck{limit}, knowing\n    {known}\nwhen looking for\n    {}",
+        goals.join("\n    ")
+    );
+    Diag { detail: Some(detail), ..d }
 }
 
 /// Two results for the same arguments are equal.
@@ -196,7 +245,8 @@ fn unproved(program: &Program, e: &Evaluator, law: &Law) -> Diag {
         }
         None => Diag::new(law.span, format!("the law {} is not proved", law.name)).warning().help(
             "no small counterexample was found, so it may be true: try `by induction(list)` \
-             or `by split(condition)`, or prove an intermediate law first",
+             or `by split(condition)`, or prove an intermediate law first; \
+             `--explain` shows where the proof stops",
         ),
     }
 }

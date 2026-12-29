@@ -25,6 +25,7 @@ guiding reference, especially on removing control from the logic.
 | `f(a) = g(b)` requires both results to exist | The relational reading, without a hidden negation |
 | The promises `: B` and `: B?` are proved like laws | Types check the shape of a result, not that exactly one exists |
 | Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
+| `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -43,7 +44,6 @@ language. Each can still be changed.
 | A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
 | An admitted law with a counterexample is an error | Rule 3 of admitted laws |
 | Contradictory `given`s are refused | Everything would be provable |
-| `emit` and `query` refuse a false law or promise, in both modes | It is known to be wrong; running it needs a fix first |
 
 ## Considered and rejected
 

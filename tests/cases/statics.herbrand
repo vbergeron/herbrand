@@ -1,0 +1,122 @@
+# Modes, negation, termination, and the form of hypotheses and tactics.
+# See `tests/cases.rs` for the format.
+
+# --- A relation can be listed when its cases can ---
+
+=== valid
+input client(c: Int)
+rule known(c: Int)
+| a: client(c) -> known(c)
+rule f(x: Int)
+| a: known(y), y > x -> f(x)
+
+=== valid
+rule big(t: Int)
+| a: t > 50 -> big(t)
+rule f(x: Int)
+| a: big(x) -> f(x)
+
+=== error 4: `y` has no value
+rule big(t: Int)
+| a: t > 50 -> big(t)
+rule f(x: Int)
+| a: big(y), y > x -> f(x)
+
+# --- Hypotheses must be checkable on the data ---
+
+=== error 3: do not list the values of `x`
+rule f(x: Int): Int
+| a: f(x) = x
+given g(x): f(x) = x
+
+=== valid
+input i(x: Int)
+given g(x): i(x) -> x > 0
+
+# --- Modes ---
+
+=== error 2: does not give a single value to `y`
+rule f(x: Int): Int
+| a: y >= x -> f(x) = y
+
+=== error 2: does not give a single value to `y`
+rule f(x: Int): Int
+| a: x * y = 0 -> f(x) = y
+
+=== error 2: does not give a single value
+rule f(x: Int): Int
+| a: f(_) = y + y
+
+=== error 4: `y` has no value when `f` is called
+rule f(x: Int): Int
+| a: f(x) = x
+rule g(x: Int): Int
+| a: f(y) = x -> g(x) = y
+
+=== error 3: `y` has no value when `not i(...)`
+input i(x: Int)
+rule f(x: Int)
+| a: i(x), not i(y), y != x -> f(x)
+
+=== error 2: nothing gives a value to `y`
+rule f(x: Int): [Int]
+| a: f(_) = [y, y]
+
+=== valid
+input i(x: Int, y: Int)
+rule f(x: Int): Int?
+| a: z = y + 1, not i(z, z), i(x, y) -> f(x) = z
+
+=== valid
+rule f(x: Int): Int
+| a: f(x + 1) = x
+
+=== valid
+rule f(x: Int): Int?
+| a: x = 2 * y -> f(x) = y
+
+# --- Negation ---
+
+=== error 2: depends on its own negation
+rule f(x: Int)
+| a: not f(x) -> f(x)
+
+=== valid
+input i(x: Int)
+rule f(x: Int)
+| a: i(x) -> f(x)
+rule g(x: Int)
+| a: not f(x) -> g(x)
+
+# --- Tactics ---
+
+=== error 1: `x` is not a list
+law l(x): x = 1 by induction(x)
+
+=== error 3: `split` needs a simple condition
+rule f(x: Int): Int
+| a: f(x) = x
+law l(x): x = 1 by split(f(x) >= 1)
+
+# --- Termination ---
+
+=== error 1: cannot show that the recursion stops
+rule f(x: Int): Int
+| a: f(x) = f(x - 1)
+
+=== error 3: cannot show that the recursion stops
+symbol N
+input edge(a: N, b: N)
+rule path(a: N, b: N)
+| a: edge(a, b) -> path(a, b)
+| b: edge(a, c), path(c, b) -> path(a, b)
+
+=== error 1: stops
+rule f(l: [Int]): Int
+| a: f([]) = 0
+| b: f([x, ..r]) = f([x, ..r])
+
+=== valid
+rule add(a: Int, l: [Int]): Int
+| a: add(x, []) = x
+| b: add(x, [y, ..r]) = add(x + y, r)

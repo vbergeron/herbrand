@@ -19,7 +19,7 @@ Done when:
 - a set of false laws stays unproved;
 - `total` answers in both directions through SWI.
 
-All three are tests: `tests/proofs.rs` and `tests/fuzz.rs`.
+All three are tests: `tests/cases` and `tests/fuzz.rs`.
 
 ## M2. Real rules
 

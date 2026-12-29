@@ -30,7 +30,12 @@ Three outcomes are possible for a law, and for the result promised by a rule:
 | Refuted by a counterexample | error | error |
 
 `--strict` also refuses every `admit law`. An unproved statement is never used in
-another proof. `emit` and `query` run a program that has only warnings.
+another proof. `emit` runs a program that has only
+warnings. `query` also runs it when a law is false, with a warning: a law does not
+change what the rules compute. A rule that breaks its promise is always refused.
+
+`--explain` shows where a missing proof stops: what is known, and what is still
+to prove.
 
 ## Emitted Prolog
 

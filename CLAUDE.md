@@ -37,5 +37,16 @@ base. Choices made during milestone 1 without the owner are listed in
 `docs/decisions.md` and wait for a review.
 
 The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);
-without it they are skipped, and say so. Before committing: `cargo fmt`, `cargo test` and
-`cargo clippy --all-targets`.
+without it they are skipped, and say so.
+
+## Testing
+
+- `./check.sh` runs everything: format, clippy, all the tests. Use it before
+  committing. It prints only what fails, and stops after a time limit.
+- Examples live in `tests/cases/*.herbrand`, not in Rust. Add one there for each
+  bug or rejected program; `tests/cases.rs` describes the format.
+- `CASE=text cargo test --test cases` runs the examples that contain `text`.
+- Try a new example with `herbrand check --explain` before writing what you expect
+  from it. If the result is a surprise, find out why: never copy it blindly.
+- Rust tests are for what a case cannot say: wrong proofs given to the kernel,
+  random programs, comparison with SWI-Prolog.

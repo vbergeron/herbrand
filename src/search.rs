@@ -24,12 +24,22 @@ const MAX_DEPTH: usize = 6;
 /// Variables from this number on are placeholders to be found.
 const HOLE: usize = 1 << 40;
 
+/// Where a search stopped.
+#[derive(Debug, Clone)]
+pub struct Stuck {
+    /// The first situation in which nothing more could be tried.
+    pub sequent: Sequent,
+    pub out_of_budget: bool,
+}
+
 /// Looks for a proof without the admitted laws first, so that a law depends on
 /// them only when it has to.
-pub fn prove(kernel: &Kernel, statement: &Statement, tactic: &Tactic) -> Option<Proof> {
+pub fn prove(kernel: &Kernel, statement: &Statement, tactic: &Tactic) -> Result<Proof, Box<Stuck>> {
     let any_admitted = kernel.theorems().any(|(_, t)| !t.admitted().is_empty());
-    prove_with(kernel, statement, tactic, false)
-        .or_else(|| any_admitted.then(|| prove_with(kernel, statement, tactic, true))?)
+    match prove_with(kernel, statement, tactic, false) {
+        Err(_) if any_admitted => prove_with(kernel, statement, tactic, true),
+        result => result,
+    }
 }
 
 fn prove_with(
@@ -37,33 +47,33 @@ fn prove_with(
     statement: &Statement,
     tactic: &Tactic,
     admitted: bool,
-) -> Option<Proof> {
+) -> Result<Proof, Box<Stuck>> {
     let start = kernel.start(statement);
-    let attempt = |first: Option<Step>| -> Option<Proof> {
+    let attempt = |run: &dyn Fn(&mut Search) -> Option<Proof>| {
         let mut search = Search::new(kernel, admitted);
-        let Some(step) = first else {
-            return search.solve(start.clone(), State::default());
-        };
-        search.branch(&start, step, |_| State::default())
+        run(&mut search).ok_or_else(|| {
+            Box::new(Stuck {
+                out_of_budget: search.budget == 0,
+                sequent: search.stuck.unwrap_or_else(|| start.clone()),
+            })
+        })
     };
+    let induction = |v: usize| attempt(&|search| search.induction(&start, v));
     match tactic {
-        Tactic::Split(l) => attempt(Some(Step::Split(l.clone()))),
-        Tactic::Induction(v) => induction(kernel, &start, *v, admitted),
-        Tactic::Auto => attempt(None).or_else(|| {
-            let lists =
-                (0..statement.vars.len()).filter(|v| matches!(statement.vars[*v].ty, Ty::List(_)));
-            lists.into_iter().find_map(|v| induction(kernel, &start, v, admitted))
-        }),
+        Tactic::Split(l) => {
+            attempt(&|search| search.branch(&start, Step::Split(l.clone()), |_| State::default()))
+        }
+        Tactic::Induction(v) => induction(*v),
+        Tactic::Auto => {
+            let mut result = attempt(&|search| search.solve(start.clone(), State::default()));
+            for (v, var) in statement.vars.iter().enumerate() {
+                if result.is_err() && matches!(var.ty, Ty::List(_)) {
+                    result = induction(v);
+                }
+            }
+            result
+        }
     }
-}
-
-/// Induction on a list: allow the hypothesis, then look at both constructors.
-fn induction(kernel: &Kernel, start: &Sequent, v: usize, admitted: bool) -> Option<Proof> {
-    let mut search = Search::new(kernel, admitted);
-    let step = Step::Induction(v);
-    let next = start.step(kernel, &step).ok()?.remove(0);
-    let child = search.branch(&next, Step::Cases(v), |_| State::default())?;
-    Some(Proof { step, children: vec![child] })
 }
 
 /// What one branch of the search remembers.
@@ -121,6 +131,7 @@ struct Search<'a> {
     budget: usize,
     next_hole: usize,
     ideas: Vec<Idea>,
+    stuck: Option<Sequent>,
 }
 
 impl<'a> Search<'a> {
@@ -161,7 +172,16 @@ impl<'a> Search<'a> {
             budget: BUDGET,
             next_hole: HOLE,
             ideas: vec![],
+            stuck: None,
         }
+    }
+
+    /// Induction on a list: allow the hypothesis, then look at both constructors.
+    fn induction(&mut self, start: &Sequent, v: usize) -> Option<Proof> {
+        let step = Step::Induction(v);
+        let next = self.step(start, &step)?.remove(0);
+        let child = self.branch(&next, Step::Cases(v), |_| State::default())?;
+        Some(Proof { step, children: vec![child] })
     }
 
     fn step(&mut self, s: &Sequent, step: &Step) -> Option<Vec<Sequent>> {
@@ -205,7 +225,10 @@ impl<'a> Search<'a> {
         }
         // 3. Reasoning by cases.
         let ideas = std::mem::take(&mut self.ideas);
-        let (step, state) = self.choose(&mut line, state, ideas)?;
+        let Some((step, state)) = self.choose(&mut line, state, ideas) else {
+            self.stuck.get_or_insert(line.sequent);
+            return None;
+        };
         let last = self.branch(&line.sequent, step, |_| state.clone())?;
         Some(chain(line.steps, last))
     }

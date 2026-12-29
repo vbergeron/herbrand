@@ -22,11 +22,13 @@ pub struct Diag {
     pub span: Span,
     pub message: String,
     pub help: Option<String>,
+    /// Longer explanation, shown on request.
+    pub detail: Option<String>,
 }
 
 impl Diag {
     pub fn new(span: Span, message: impl Into<String>) -> Self {
-        Diag { severity: Severity::Error, span, message: message.into(), help: None }
+        Diag { severity: Severity::Error, span, message: message.into(), help: None, detail: None }
     }
 
     pub fn help(mut self, help: impl Into<String>) -> Self {
