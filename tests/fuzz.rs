@@ -9,6 +9,7 @@ use herbrand::analyse;
 use herbrand::core::*;
 use herbrand::eval::{Evaluator, Gen, Random};
 use herbrand::kernel::Kernel;
+use herbrand::verify::Mode;
 use herbrand::{check, prolog, search};
 
 const PROGRAM: &str = "
@@ -124,7 +125,9 @@ impl Writer {
 }
 
 fn fuzz(seed: u64, count: usize) {
-    let kernel_of = |source: &str| check(source).map_err(|d| d[0].message.clone()).unwrap().kernel;
+    let kernel_of = |source: &str| {
+        check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap().kernel
+    };
     let base = PROGRAM;
     let kernel: Kernel = kernel_of(base);
     let mut writer = Writer(Random(seed));
@@ -378,7 +381,7 @@ rule atom(x: Op): Op
 | b: atom(Is) = Dynamic
 rule call(x: Int): Int
 | a: call(x) = x + 1";
-    check(source).map_err(|d| d[0].message.clone()).unwrap();
+    check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap();
     for (query, answer) in [
         ("member(a, [Mod, In])", "a = Mod\na = In\n"),
         ("format(3) = x, mod(Is) = y, call(1) = z", "x = Is, y = 1, z = 2\n"),

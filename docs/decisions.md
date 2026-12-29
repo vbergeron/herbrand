@@ -23,6 +23,8 @@ guiding reference, especially on removing control from the logic.
 | Constructors without arguments in M1, records only | The M1 example does not need more |
 | Source files end in `.herbrand` | Unambiguous |
 | `f(a) = g(b)` requires both results to exist | The relational reading, without a hidden negation |
+| The promises `: B` and `: B?` are proved like laws | Types check the shape of a result, not that exactly one exists |
+| Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -32,7 +34,6 @@ language. Each can still be changed.
 
 | Choice | Reason |
 | --- | --- |
-| The promises `: B` and `: B?` are proved like laws | They are what laws rely on |
 | Induction on the structure of lists, by a variable | `by induction(a)` names a variable, not a derivation |
 | A call in a law or a negation must have a result | Same reading as `f(a) = g(b)` |
 | The order of conditions has no meaning | Rules are logic; the compiler orders them |
@@ -42,7 +43,7 @@ language. Each can still be changed.
 | A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
 | An admitted law with a counterexample is an error | Rule 3 of admitted laws |
 | Contradictory `given`s are refused | Everything would be provable |
-| `emit` and `query` need a full `check` | An unproved law is an error, never silent |
+| `emit` and `query` refuse a false law or promise, in both modes | It is known to be wrong; running it needs a fix first |
 
 ## Considered and rejected
 

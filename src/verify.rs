@@ -4,15 +4,25 @@
 use std::collections::BTreeSet;
 
 use crate::core::*;
-use crate::diag::Diag;
+use crate::diag::{Diag, Severity};
 use crate::eval::Evaluator;
 use crate::kernel::Kernel;
 use crate::search;
 use crate::statics::dependency_order;
 
+/// What to do with a statement that has neither a proof nor a counterexample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// It is a warning. Nothing relies on it: it is not a theorem.
+    Normal,
+    /// It is an error, and so is an admitted law. For releases.
+    Strict,
+}
+
 pub struct Report {
     pub kernel: Kernel,
     pub laws: Vec<LawReport>,
+    pub warnings: Vec<Diag>,
 }
 
 pub struct LawReport {
@@ -25,10 +35,12 @@ pub enum Status {
     /// With the admitted laws the proof depends on.
     Proved(BTreeSet<String>),
     Admitted,
+    /// Neither proved nor refuted: see the warnings.
+    Unproved,
 }
 
-/// Every promise and every law must hold: otherwise each failure is reported.
-pub fn verify(program: Program) -> Result<Report, Vec<Diag>> {
+/// Proves every promise and every law. A false one is an error in both modes.
+pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     let mut kernel = Kernel::new(program.clone());
     let evaluator = Evaluator::new(&program);
     let mut diags = Vec::new();
@@ -60,8 +72,8 @@ pub fn verify(program: Program) -> Result<Report, Vec<Diag>> {
             }
         }
     }
-    // A law may use the promises: without them, its failure would say little.
-    if !diags.is_empty() {
+    // A law may use the promises: when one is false, its failure would say little.
+    if diags.iter().any(Diag::is_error) {
         return Err(diags);
     }
     let mut laws = Vec::new();
@@ -72,6 +84,10 @@ pub fn verify(program: Program) -> Result<Report, Vec<Diag>> {
                     let example = c.show(&program, &law.statement);
                     let message = format!("the admitted law {} is false: {example}", law.name);
                     diags.push(Diag::new(law.span, message));
+                }
+                if mode == Mode::Strict {
+                    let message = format!("the law {} is admitted without a proof", law.name);
+                    diags.push(Diag::new(law.span, message).help("strict mode needs a proof"));
                 }
                 kernel.admit(law);
                 Status::Admitted
@@ -84,14 +100,20 @@ pub fn verify(program: Program) -> Result<Report, Vec<Diag>> {
                     // law stays unproved.
                     Some(Err(_)) | None => {
                         diags.push(unproved(&program, &evaluator, law));
-                        continue;
+                        Status::Unproved
                     }
                 }
             }
         };
         laws.push(LawReport { name: law.name.clone(), status });
     }
-    if diags.is_empty() { Ok(Report { kernel, laws }) } else { Err(diags) }
+    if mode == Mode::Strict {
+        diags.iter_mut().for_each(|d| d.severity = Severity::Error);
+    }
+    if diags.iter().any(Diag::is_error) {
+        return Err(diags);
+    }
+    Ok(Report { kernel, laws, warnings: diags })
 }
 
 fn establish(kernel: &mut Kernel, name: &str, s: &Statement, tactic: &Tactic) -> bool {
@@ -135,7 +157,8 @@ fn two_results(program: &Program, e: &Evaluator, name: &str, pred: &Pred, s: &St
     let title = title(name, pred);
     let Some(c) = e.counterexample(s) else {
         return Diag::new(pred.span, format!("cannot prove that {title} gives at most one result"))
-            .help("make the cases exclude each other, or state a `given` about the inputs");
+            .help("make the cases exclude each other, or state a `given` about the inputs")
+            .warning();
     };
     let n = pred.inputs();
     let show = |v: usize| program.show(&c.values[&v], &|_| "_".into());
@@ -158,7 +181,7 @@ fn no_result(program: &Program, e: &Evaluator, name: &str, pred: &Pred, s: &Stat
     let promise = format!("{title} promises a result (: {ty}), but");
     match e.counterexample(s) {
         Some(c) => Diag::new(pred.span, format!("{promise} no case covers {}", c.show(program, s))),
-        None => Diag::new(pred.span, format!("{promise} this could not be proved")),
+        None => Diag::new(pred.span, format!("{promise} this could not be proved")).warning(),
     }
     .help(help)
 }
@@ -171,7 +194,7 @@ fn unproved(program: &Program, e: &Evaluator, law: &Law) -> Diag {
                 if example.is_empty() { "it has no variable to blame".into() } else { example };
             Diag::new(law.span, format!("the law {} is false: {example}", law.name))
         }
-        None => Diag::new(law.span, format!("the law {} is not proved", law.name)).help(
+        None => Diag::new(law.span, format!("the law {} is not proved", law.name)).warning().help(
             "no small counterexample was found, so it may be true: try `by induction(list)` \
              or `by split(condition)`, or prove an intermediate law first",
         ),

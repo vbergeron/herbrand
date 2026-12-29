@@ -1,8 +1,14 @@
 //! True laws are proved, false laws are not. The second half matters as much as
 //! the first.
 
-use herbrand::check;
-use herbrand::verify::{Report, Status};
+use herbrand::diag::Diag;
+use herbrand::verify::{Mode, Report, Status};
+
+/// In these tests, a warning is a failure like any other.
+fn check(source: &str) -> Result<Report, Vec<Diag>> {
+    let report = herbrand::check(source, Mode::Normal)?;
+    if report.warnings.is_empty() { Ok(report) } else { Err(report.warnings) }
+}
 
 /// The rules of `archive/kin/tests/faux.pl`, in Herbrand.
 const COLOURS: &str = "
@@ -290,4 +296,67 @@ law not_empty(x, l): last(l) = x -> l != []",
     )
     .map_err(|d| d[0].message.clone())
     .unwrap();
+}
+
+// --- Normal and strict modes ---
+
+/// The errors and the warnings, in both modes.
+fn outcome(source: &str, mode: Mode) -> (usize, usize) {
+    match herbrand::check(source, mode) {
+        Ok(report) => (0, report.warnings.len()),
+        Err(diags) => {
+            let errors = diags.iter().filter(|d| d.is_error()).count();
+            (errors, diags.len() - errors)
+        }
+    }
+}
+
+#[test]
+fn what_is_not_proved_is_a_warning_or_an_error() {
+    for unproved in [
+        "law square(n): n * n >= 0",
+        // True, but the search cannot tell: no result, then two results.
+        "rule f(n: Int): Int\n| only: n * n >= 0 -> f(n) = 1",
+        "rule f(n: Int): Int?\n| one: f(_) = 1\n| two: n * n < 0 -> f(n) = 2",
+    ] {
+        herbrand::analyse(unproved).expect(unproved);
+        assert_eq!(outcome(unproved, Mode::Normal), (0, 1), "{unproved}");
+        assert_eq!(outcome(unproved, Mode::Strict), (1, 0), "{unproved}");
+    }
+    for refuted in [
+        "law l(n): n > 0",
+        "admit law l(n): n > 0",
+        "rule f(n: Int): Int\n| only: n > 0 -> f(n) = 1",
+        "rule f(n: Int): Int?\n| one: f(_) = 1\n| two: n > 0 -> f(n) = 2",
+    ] {
+        // The program itself is well formed: only the proof fails.
+        herbrand::analyse(refuted).expect(refuted);
+        assert_eq!(outcome(refuted, Mode::Normal), (1, 0), "{refuted}");
+        assert!(outcome(refuted, Mode::Strict).0 >= 1, "{refuted}");
+    }
+    let admitted = "admit law square(n): n * n >= 0";
+    assert_eq!(outcome(admitted, Mode::Normal), (0, 0));
+    assert_eq!(outcome(admitted, Mode::Strict), (1, 0));
+    let proved = include_str!("../examples/pricing.herbrand");
+    assert_eq!(outcome(proved, Mode::Strict), (0, 0));
+}
+
+/// An unproved statement must never serve as a silent assumption.
+#[test]
+fn nothing_relies_on_an_unproved_statement() {
+    let report = herbrand::check(
+        "rule f(n: Int): Int
+| only: n * n >= 0 -> f(n) = 1
+law square(n): n * n >= 0
+law uses_law(n): n * n > -1
+law uses_promise(n): f(n) = f(n)
+law independent(n): f(n) = 1 -> n * n >= 0",
+        Mode::Normal,
+    )
+    .unwrap();
+    let status: Vec<&Status> = report.laws.iter().map(|l| &l.status).collect();
+    let proved = Status::Proved(Default::default());
+    assert_eq!(status, [&Status::Unproved, &Status::Unproved, &Status::Unproved, &proved]);
+    let names: Vec<&str> = report.kernel.theorems().map(|(_, t)| t.name()).collect();
+    assert_eq!(names, ["f, one result", "independent"]);
 }

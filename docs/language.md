@@ -100,15 +100,15 @@ without a discount.
 
 `given` and `law` are not interchangeable. A `given` cannot be proved, because
 nothing in the program controls the outside world; it is required of the data. A
-`law` must follow from the rules and the hypotheses. An unproved law is an error,
-never a silent assumption.
+`law` must follow from the rules and the hypotheses. An unproved law is a warning,
+or an error with `--strict`; it is never a silent assumption.
 
 ### Admitted laws (proposed)
 
 1. Usable as a lemma, like `Admitted` in Rocq.
 2. Contagious: every law that depends on it is reported as such.
 3. Still tested: a counterexample on small inputs is an error.
-4. Refused in strict mode, intended for releases. *Not implemented.*
+4. Refused with `--strict`, intended for releases.
 
 ## Queries
 

@@ -21,7 +21,16 @@ Checking needs no Prolog installation. Running does.
 | `eval` | Reference evaluator and counterexamples | no |
 | `prolog` | Emitter, and the printer of answers | to execute only |
 
-`emit` and `query` refuse a program that `check` does not accept.
+Three outcomes are possible for a law, and for the result promised by a rule:
+
+| | Normal mode | `--strict`, for releases |
+| --- | --- | --- |
+| Proved | accepted | accepted |
+| Neither proved nor refuted | warning | error |
+| Refuted by a counterexample | error | error |
+
+`--strict` also refuses every `admit law`. An unproved statement is never used in
+another proof. `emit` and `query` run a program that has only warnings.
 
 ## Emitted Prolog
 

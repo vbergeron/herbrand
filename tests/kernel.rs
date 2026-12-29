@@ -6,6 +6,7 @@ use herbrand::core::*;
 use herbrand::kernel::arith::Used;
 use herbrand::kernel::{Evidence, Kernel, Proof, Source, Step};
 use herbrand::search;
+use herbrand::verify::Mode;
 
 const PROGRAM: &str = "
 type Colour = Red | Blue
@@ -148,7 +149,7 @@ law bad2(x): a(x) -> x = Red
 law bad3(l, k): len(l ++ k) > len(k)
 law bad4(l): len(l) <= 0
 law bad5(x): x = Red";
-    let mut kernel = herbrand::check(&format!("{PROGRAM}{good}")).unwrap().kernel;
+    let mut kernel = herbrand::check(&format!("{PROGRAM}{good}"), Mode::Normal).unwrap().kernel;
     let (_, laws) = setup(&format!("{good}{bad}"));
     for good in &laws[..3] {
         let proof = search::prove(&kernel, &good.statement, &Tactic::Auto).unwrap();

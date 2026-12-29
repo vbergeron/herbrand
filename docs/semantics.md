@@ -33,7 +33,8 @@ A program is rejected unless all of these hold.
    its own negation, directly or not (stratification).
 5. **Termination.** Every recursive call has a structurally smaller input
    argument.
-6. **Cases.** The promise made by the result type is proved.
+6. **Cases.** The promise made by the result type is not refuted. Without a proof,
+   it is a warning, or an error with `--strict`.
 7. **Hypotheses.** The premises of a `given` list the values of its variables, so
    that it can be checked on the data.
 

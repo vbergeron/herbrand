@@ -27,8 +27,8 @@ pub fn analyse(source: &str) -> Result<core::Program, Vec<Diag>> {
 }
 
 /// Checks everything, and proves the promises and the laws.
-pub fn check(source: &str) -> Result<verify::Report, Vec<Diag>> {
-    verify::verify(analyse(source)?)
+pub fn check(source: &str, mode: verify::Mode) -> Result<verify::Report, Vec<Diag>> {
+    verify::verify(analyse(source)?, mode)
 }
 
 /// The Prolog program that answers a query. The source must have passed `check`.
