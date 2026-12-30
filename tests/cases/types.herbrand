@@ -1,0 +1,141 @@
+# Names, types, and what may appear where.
+# See `tests/cases.rs` for the format.
+symbol Person
+type Segment = Vip | Standard
+type Line = { qty: Int, price: Int }
+input client(id: Person, segment: Segment)
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next: total([l, ..rest]) = l.qty * l.price + total(rest)
+
+# --- Ambiguous wildcards ---
+
+=== error 2: ambiguous under `not`
+rule f(c: Person)
+| a: client(c, Vip), not client(c, _) -> f(c)
+
+=== error 1: ambiguous in the conclusion
+law l(c): client(c, Vip) -> client(c, _)
+
+=== error 2: the result cannot be `_`
+rule f(x: Int): Int
+| a: f(1) = _
+
+# --- Name errors ---
+
+=== error 1: already declared
+symbol Person
+
+=== error 1: already declared
+type Other = Vip
+
+=== error 1: built-in
+symbol Int
+
+=== error 1: already declared
+input shipping(t: Int)
+
+=== error 1: already declared
+input i(a: Int, a: Int)
+
+=== error 3: already declared
+rule f(x: Int)
+| a: f(1)
+| a: f(2)
+
+=== error 2: already declared
+law l(t): shipping(t) = 5
+law l(t): shipping(t) = 5
+
+=== error 1: type `Order` is not declared
+input i(a: Order)
+
+=== error 1: can be built
+type Loop = { next: Loop }
+
+=== error 1: `Gold` is not declared
+law l(t): t = Gold
+
+=== error 1: `price` is not declared
+law l(t): price(t) = 3
+
+=== error 1: `u` is not declared
+law l(t): shipping(t) = u
+
+=== error 1: never used
+law l(t, u): shipping(t) = 5
+
+=== error 1: `u` is not declared
+law l(t): shipping(t) = 5 by induction(u)
+
+=== error 2: used only once
+rule f(x: Int)
+| a: client(c, Vip), x = 1 -> f(x)
+
+# --- Relations and results are not interchangeable ---
+
+=== error 1: it is not a condition
+law l(t): shipping(t)
+
+=== error 1: it has no result
+law l(c): client(c, Vip) = 3
+
+=== error 2: does not define `f`
+rule f(x: Int): Int
+| a: f(x)
+
+=== error 2: does not define `f`
+rule f(x: Int)
+| a: f(x) = x
+
+=== error 2: does not define `f`
+rule f(x: Int)
+| a: shipping(x) = x
+
+=== error 2: does not define `f`
+rule f(x: Int)
+| a: x = 1 -> not f(x)
+
+# --- Type errors ---
+
+=== error 1: expected a value of type Segment, found Int
+law l(c): client(c, 3) -> shipping(1) = 5
+
+=== error 1: expected a value of type Int, found Person
+law l(c): client(c, Vip) -> shipping(c) = 5
+
+=== error 1: cannot equal
+law l(t): shipping(t) = Vip
+
+=== error 1: expected a value of type Int, found Segment
+law l(t): Vip < t -> t = 1
+
+=== error 1: takes 1 argument, found 2
+law l(t): shipping(t, t) = 1
+
+=== error 1: cannot equal
+law l(a): a = [a]
+
+=== error 1: expected a value of type Int, found Segment
+law l(a): a = [1, Vip]
+
+=== error 1: type of `a` cannot be determined
+law l(a): a = a
+
+=== error 1: cannot tell which record
+law l(a): a.qty = 1
+
+=== error 1: no field `size`
+law l(a): total([a]) = a.size
+
+=== error 1: `price` of Line is missing
+law l(a): total([{ qty: a }]) = 1
+
+=== error 1: do not identify
+law l(a): a = { size: 1 }
+
+=== error 1: found a record
+law l(c): client(c, { qty: 1, price: 1 }) -> 1 = 1

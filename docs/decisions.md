@@ -19,7 +19,36 @@ guiding reference, especially on removing control from the logic.
 | First order, no parametric types for now | Keeps the core small |
 | `->` for implication, `:` for the result type | `=>` is easily confused with `>=`; `-->` means a grammar rule in Prolog |
 | `fact`, `input`, `given`, `rule`, `law`, `admit law` | One word per role; `law` is always a proved statement |
+| `symbol Person` for opaque identifiers | A `type` without a definition could be a mere omission |
+| Constructors without arguments in M1, records only | The M1 example does not need more |
+| Source files end in `.herbrand` | Unambiguous |
+| `f(a) = g(b)` requires both results to exist | The relational reading, without a hidden negation |
+| A call without a result makes the condition false, even under `not` | Same reading as `f(a) = g(b)` |
+| The promises `: B` and `: B?` are proved like laws | Types check the shape of a result, not that exactly one exists |
+| Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
+| `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
+| Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
+| `Nat` and `Int` are two types, both handled by constraints | A `Nat` has a lowest value, which lets a recursion count down |
+| A variable used both as an `Int` and as a `Nat` is an `Int` | A law must not silently forget the negative values |
+| Certificates can multiply constraints | Rules are full of `quantity * price`; checking a product stays simple |
 | Language before platform | Storage and reactivity are postponed |
+
+## Decided during milestone 1, to be reviewed
+
+The owner asked for these to be settled on their behalf, from the logic of the
+language. Each can still be changed.
+
+| Choice | Reason |
+| --- | --- |
+| An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
+| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
+| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
+| The order of conditions has no meaning | Rules are logic; the compiler orders them |
+| Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
+| `split` refuses nested calls | "No" would mix "another result" and "no result" |
+| A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
+| An admitted law with a counterexample is an error | Rule 3 of admitted laws |
+| Contradictory `given`s are refused | Everything would be provable |
 
 ## Considered and rejected
 
@@ -38,23 +67,19 @@ randomly generated statements it proved 2,464, and exhaustive tests on small
 worlds found no counterexample to those. The random test did not cover induction.
 The prototype used annotated Prolog, not the syntax described here.
 
+The Rust version proves the same laws, and leaves the same false ones unproved.
+On 1,000 random laws, some of them by induction, it proved about 200. A search in
+small random worlds found no counterexample to those.
+
 ## Open questions
 
-Blocks M1:
-
-1. **Opaque types.** Is `type Person`, with no definition, the right way to
-   declare identifiers that come from outside?
-2. **Partial results.** Should `f(a) = g(b)` require both results to exist?
-3. **Constructors with arguments**, such as `Money(10, Eur)`: in M1, or records
-   only?
-4. **File extension.**
-
-Later:
-
-5. **Licence.** None chosen yet.
-6. **Name.** A small "Herbrand Programming Language" already exists
+1. **`_` under `not` or in the conclusion of a law.** Rejected for now, because
+   it could mean "every value" or "some value". Laws therefore cannot yet state
+   that a tuple exists. Proposed: keep rejecting until real rules need it.
+2. **Licence.** None chosen yet.
+3. **Name.** A small "Herbrand Programming Language" already exists
    (github.com/herbrand-lang). Fine for private use, to reconsider before a wide
    release.
-7. **Scopes and actions.** An action should declare the slice of state it reads
+4. **Scopes and actions.** An action should declare the slice of state it reads
    and writes, and absence should only be readable inside that slice.
    A simplified case was proved in Rocq; the general theorem is open.

@@ -1,8 +1,8 @@
 # Roadmap
 
-Milestone 1 is the agreed next step. The order of the later ones is proposed.
+Milestone 1 is done. The order of the later ones is proposed.
 
-## M1. End to end on a small example
+## M1. End to end on a small example (done)
 
 `shipping`, `discount` and `total` written in Herbrand, proved by the Rust kernel
 and executed by SWI-Prolog.
@@ -19,6 +19,8 @@ Done when:
 - a set of false laws stays unproved;
 - `total` answers in both directions through SWI.
 
+All three are tests: `tests/cases` and `tests/fuzz.rs`.
+
 ## M2. Real rules
 
 Port 5 to 10 representative predicates from an existing cut-free Prolog rule
@@ -28,15 +30,19 @@ rejects without good reason. This is the real test of the design.
 ## M3. Loading data
 
 Check input types and `given` hypotheses on load, and report the offending
-tuples.
+tuples. Until then, `query` runs without data: only `emit` can be combined with
+facts, loaded by hand in Prolog.
 
 ## M4. Hierarchies and graphs
 
-Recursion over facts, with tabling in SWI and a matching proof rule.
+Nested values, such as a tree of categories, already work by structural recursion.
+This step is about links stored as data, `input parent(a: Node, b: Node)`:
+recursion over facts, with tabling in SWI and a matching proof rule.
 
 ## M5. Explanations and counterexamples
 
-`why`, `why-not`, and a search for small worlds that violate a law.
+`why`, `why-not`, and a search for small worlds that violate a law. A first
+version of that search exists: it explains the laws that fail.
 
 ## Later
 

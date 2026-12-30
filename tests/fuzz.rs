@@ -1,0 +1,469 @@
+//! Random statements: nothing that is proved may have a counterexample, and the
+//! emitted Prolog must agree with the reference evaluator.
+
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use herbrand::analyse;
+use herbrand::core::*;
+use herbrand::eval::{Evaluator, Gen, Random};
+use herbrand::kernel::Kernel;
+use herbrand::verify::Mode;
+use herbrand::{check, prolog, search};
+
+const PROGRAM: &str = "
+symbol Person
+type Colour = Red | Blue
+type Line = { qty: Nat, price: Int }
+type Tree = { colour: Colour, children: [Tree] }
+input a(x: Colour)
+input b(x: Colour, y: Colour)
+input owns(p: Person, x: Colour)
+input stock(x: Colour, n: Nat)
+given one_owner(p, q, x): owns(p, x), owns(q, x) -> p = q
+fact rank(x: Colour): Int
+| rank(Red) = 1
+| rank(Blue) = 2
+rule p(x: Colour, n: Int)
+| one: a(x) -> p(x, 1)
+| two: b(x, y), not a(y) -> p(x, 2)
+rule q(x: Colour)
+| red: q(Red)
+| any: b(x, x) -> q(x)
+rule r(t: Int): Int
+| low: t <= 1 -> r(t) = 0
+| high: t > 1 -> r(t) = 2 * t - 1
+rule s(x: Colour): Int?
+| one: not q(x) -> s(x) = 1
+| two: q(x), a(x) -> s(x) = 2
+rule len(ls: [Colour]): Int
+| empty: len([]) = 0
+| next: len([_, ..l]) = len(l) + 1
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next: total([l, ..rest]) = l.qty * l.price + total(rest)
+rule reds(ls: [Colour]): [Colour]
+| empty: reds([]) = []
+| keep: reds([Red, ..l]) = [Red, ..reds(l)]
+| skip: reds([Blue, ..l]) = reds(l)
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+rule prod(a: Nat, b: Int): Int
+| zero: prod(0, _) = 0
+| next: prod(a, b) = prod(a - 1, b) + b
+rule third(n: Nat): Nat
+| small: n < 3 -> third(n) = 0
+| next: third(n + 3) = third(n) + 1
+rule abs(n: Int): Nat
+| neg: n < 0 -> abs(n) = 0 - n
+| pos: abs(n) = n
+rule minus(a: Nat, b: Nat): Nat?
+| only: minus(a, b) = a - b
+rule double(n: Nat)
+| zero: double(0)
+| next: double(n - 2) -> double(n)
+rule first(n: Nat, ls: [Colour]): [Colour]
+| stop: first(0, _) = []
+| end: n > 0 -> first(n, []) = []
+| next: first(n, [x, ..l]) = [x, ..first(n - 1, l)]
+rule even(ls: [Colour])
+| empty: even([])
+| next: odd(l) -> even([_, ..l])
+rule odd(ls: [Colour])
+| next: even(l) -> odd([_, ..l])
+rule size(t: Tree): Int
+| only: size(t) = 1 + sizes(t.children)
+rule sizes(ts: [Tree]): Int
+| empty: sizes([]) = 0
+| next: sizes([t, ..rest]) = size(t) + sizes(rest)
+rule left(t: Tree): Int
+| leaf: left({ colour: _, children: [] }) = 0
+| node: left({ colour: _, children: [t, .._] }) = 1 + left(t)
+rule count(from: Int, ls: [Colour]): Int
+| empty: count(n, []) = n
+| red: count(n, [Red, ..l]) = count(n + 1, l)
+| blue: count(n, [Blue, ..l]) = count(n - 1, l)
+";
+
+/// Writes random laws over colours x, y, integers m, n, lists k, l, a tree t and
+/// lists of trees f, g.
+struct Writer(Random);
+
+impl Writer {
+    fn pick<'a>(&mut self, options: &[&'a str]) -> &'a str {
+        options[self.0.below(options.len())]
+    }
+
+    fn colour(&mut self) -> String {
+        self.pick(&["x", "x", "y", "y", "Red", "Blue"]).into()
+    }
+
+    fn list(&mut self) -> String {
+        match self.0.below(7) {
+            0 => "[]".into(),
+            1 => format!("[{}, ..l]", self.colour()),
+            2 => "k ++ l".into(),
+            3 => "reds(l)".into(),
+            4 => "k".into(),
+            _ => "l".into(),
+        }
+    }
+
+    fn forest(&mut self) -> String {
+        self.pick(&["f", "f", "g", "[]", "[t, ..f]", "f ++ g", "t.children"]).into()
+    }
+
+    fn integer(&mut self) -> String {
+        match self.0.below(23) {
+            20 => self.pick(&["m * n", "m * m", "n * n", "(m + 1) * n", "(m - 1) * m"]).into(),
+            21 => format!("n * {}", self.pick(&["sum(m)", "rank(x)", "abs(m)", "len(l)"])),
+            22 => format!("prod(m, {})", self.pick(&["n", "n + 1", "m"])),
+            15 | 16 => format!("sum({})", self.pick(&["m", "n", "m - 1", "n + 1"])),
+            17 => format!("third({})", self.pick(&["m", "n", "n + 3"])),
+            18 => format!("abs({})", self.pick(&["m", "n", "m - n"])),
+            19 => self.pick(&["minus(m, n)", "minus(n, 1)", "len(first(n, l))"]).into(),
+            10 => format!("count({}, {})", self.pick(&["m", "n", "0"]), self.list()),
+            11 => self.pick(&["left(t)", "size(t)"]).into(),
+            12 => format!("sizes({})", self.forest()),
+            13 => format!("sizes({}) + {}", self.forest(), self.pick(&["n", "1", "size(t)"])),
+            0 => format!("r({})", self.pick(&["m", "n", "0", "m + 1"])),
+            1 => format!("rank({})", self.colour()),
+            2 => format!("s({})", self.colour()),
+            3 | 4 => format!("len({})", self.list()),
+            5 => format!("{} + {}", self.pick(&["m", "n"]), self.pick(&["1", "n", "2"])),
+            _ => self.pick(&["m", "n", "0", "1", "2"]).into(),
+        }
+    }
+
+    fn literal(&mut self) -> String {
+        match self.0.below(13) {
+            11 => format!(
+                "{}({})",
+                self.pick(&["double", "not double"]),
+                self.pick(&["m", "n", "n - 1", "m + 2"])
+            ),
+            12 => format!("stock({}, {})", self.colour(), self.pick(&["m", "n", "m + 1"])),
+            9 => format!("{}({})", self.pick(&["even", "odd", "not even", "not odd"]), self.list()),
+            10 => format!("{} = {}", self.forest(), self.forest()),
+            0 => format!("a({})", self.colour()),
+            1 => format!("b({}, {})", self.colour(), self.colour()),
+            2 => format!("p({}, {})", self.colour(), self.pick(&["m", "1", "2"])),
+            3 => format!("q({})", self.colour()),
+            4 => format!("not {}({})", self.pick(&["a", "q"]), self.colour()),
+            5 => format!("{} {} {}", self.colour(), self.pick(&["=", "!="]), self.colour()),
+            6 => format!("{} = {}", self.list(), self.list()),
+            _ => {
+                let op = self.pick(&["=", "=", "!=", "<", "<=", ">", ">="]);
+                format!("{} {op} {}", self.integer(), self.integer())
+            }
+        }
+    }
+
+    fn law(&mut self, name: &str) -> String {
+        let premises: Vec<String> = (0..self.0.below(4)).map(|_| self.literal()).collect();
+        let mut body = premises.join(", ");
+        if !premises.is_empty() {
+            body += " -> ";
+        }
+        body += &self.literal();
+        let word = |v: &str| body.split(|c: char| !c.is_alphanumeric()).any(|w| w == v);
+        let mut vars: Vec<&str> =
+            ["x", "y", "m", "n", "k", "l", "t", "f", "g"].into_iter().filter(|v| word(v)).collect();
+        if vars.is_empty() {
+            // A law needs a variable.
+            vars.push("x");
+            body = if body.contains("->") {
+                format!("a(x), {body}")
+            } else {
+                format!("a(x) -> {body}")
+            };
+        }
+        let by = match self.0.below(4) {
+            0 if vars.contains(&"l") => " by induction(l)",
+            1 if vars.contains(&"f") => " by induction(f)",
+            2 if vars.contains(&"t") => " by induction(t)",
+            2 | 3
+                if body.contains("prod(m")
+                    || body.contains("sum(n)")
+                    || body.contains("double(n)") =>
+            {
+                " by induction(n)"
+            }
+            _ => "",
+        };
+        format!("law {name}({}): {body}{by}", vars.join(", "))
+    }
+}
+
+fn fuzz(seed: u64, count: usize) {
+    let kernel_of = |source: &str| {
+        check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap().kernel
+    };
+    let base = PROGRAM;
+    let kernel: Kernel = kernel_of(base);
+    let mut writer = Writer(Random(seed));
+    let (mut tried, mut proved) = (0, 0);
+    while tried < count {
+        let text = writer.law("fuzz");
+        // Some are ill-typed, for example `[] = []`.
+        let Ok(program) = analyse(&format!("{base}{text}")) else { continue };
+        tried += 1;
+        let law = &program.laws[0];
+        // The base program may lack `++` if this law is the first to use it.
+        let fresh;
+        let k = if program.preds.keys().all(|p| kernel.program().preds.contains_key(p)) {
+            &kernel
+        } else {
+            fresh = kernel_of(&format!(
+                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l)"
+            ));
+            &fresh
+        };
+        let start = std::time::Instant::now();
+        let proof = search::prove(k, &law.statement, law.tactic.as_ref().unwrap());
+        if start.elapsed().as_millis() > 500 {
+            eprintln!("slow ({:?}): {text}", start.elapsed());
+        }
+        let Ok(proof) = proof else { continue };
+        k.clone().prove("fuzz", law.statement.clone(), &proof).expect("the kernel accepts it");
+        proved += 1;
+        let example = Evaluator::new(&program).counterexample(&law.statement);
+        if let Some(c) = example {
+            panic!("UNSOUND: {text}\nfalse for {}", c.show(&program, &law.statement));
+        }
+    }
+    eprintln!("seed {seed}: {proved} proved out of {tried}");
+    assert!(proved * 20 > tried, "the test proves too little to mean anything");
+}
+
+#[test]
+fn fuzz_1() {
+    fuzz(2026, 250);
+}
+#[test]
+fn fuzz_2() {
+    fuzz(12, 250);
+}
+#[test]
+fn fuzz_3() {
+    fuzz(28, 250);
+}
+#[test]
+fn fuzz_4() {
+    fuzz(777, 250);
+}
+
+// --- Prolog against the reference evaluator ---
+
+fn has_swipl() -> bool {
+    let found = Command::new("swipl").arg("--version").stdout(Stdio::null()).status().is_ok();
+    // In CI, a missing SWI-Prolog must not look like a success.
+    assert!(found || std::env::var_os("CI").is_none(), "swipl is not installed");
+    if !found {
+        eprintln!("SKIPPED: swipl is not installed");
+    }
+    found
+}
+
+fn swipl(program: &str) -> String {
+    let mut child = Command::new("swipl")
+        .args([
+            "-q",
+            "-f",
+            "none",
+            "-g",
+            "load_files(user:program, [stream(user_input)])",
+            "-t",
+            "halt",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // In a thread: Prolog may block on its output before it has read everything.
+    let mut stdin = child.stdin.take().unwrap();
+    let text = program.to_string();
+    let writer = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
+    let errors = String::from_utf8(out.stderr).unwrap();
+    assert!(errors.is_empty(), "{errors}\n{program}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn prolog_term(t: &Term) -> String {
+    match t {
+        Term::Var(_) => unreachable!("values have no variables"),
+        Term::Int(n) => n.to_string(),
+        Term::Con(c, args) if c == CONS => {
+            format!("'[|]'({},{})", prolog_term(&args[0]), prolog_term(&args[1]))
+        }
+        Term::Con(c, _) if c == NIL => "[]".into(),
+        Term::Con(c, args) if args.is_empty() => c.to_lowercase(),
+        Term::Con(c, args) => {
+            let args: Vec<String> = args.iter().map(prolog_term).collect();
+            format!("{}({})", c.to_lowercase(), args.join(","))
+        }
+    }
+}
+
+#[test]
+fn prolog_agrees_with_the_evaluator() {
+    if !has_swipl() {
+        return;
+    }
+    let core = analyse(PROGRAM).unwrap();
+    let evaluator = Evaluator::new(&core);
+    let mut random = Random(99);
+    let numbers = [-3, -1, 0, 1, 2, 3, 7];
+    let inputs: BTreeSet<String> =
+        core.preds.iter().filter(|(_, p)| p.kind == Kind::Input).map(|(n, _)| n.clone()).collect();
+    let mut script = prolog::emit(&core) + "\n:- style_check(-singleton).\n";
+    let mut expected = Vec::new();
+    for _ in 0..150 {
+        let mut sample = Gen { program: &core, numbers: &numbers, random: &mut random, size: 3 };
+        let world = sample.world(&inputs, 2);
+        let facts: Vec<String> = world
+            .iter()
+            .flat_map(|(p, ts)| ts.iter().map(move |t| (p, t)))
+            .map(|(p, t)| {
+                format!("{p}({})", t.iter().map(prolog_term).collect::<Vec<_>>().join(","))
+            })
+            .collect();
+        for (name, pred) in core.preds.iter().filter(|(_, p)| p.kind != Kind::Append) {
+            // In the promised direction, and backwards when it is finite.
+            let listed = inputs.contains(name) || ["rank", "s", "q"].contains(&name.as_str());
+            for backwards in [false, true] {
+                if backwards && !listed {
+                    continue;
+                }
+                let args: Vec<Option<Term>> = pred
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (i < pred.inputs() && !backwards).then(|| sample.value(&v.ty, 0)))
+                    .collect();
+                if backwards && name == "s" {
+                    // Not listable: the negation waits for a value.
+                    continue;
+                }
+                let mut tuples: Vec<String> = evaluator
+                    .call(&world, name, &args)
+                    .unwrap()
+                    .iter()
+                    .map(|t| t.iter().map(prolog_term).collect::<Vec<_>>().join(","))
+                    .collect();
+                tuples.sort();
+                expected.push(tuples.join(";"));
+                let given: Vec<String> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| a.as_ref().map_or(format!("X{i}"), prolog_term))
+                    .collect();
+                script += &format!(
+                    ":- maplist(assertz, [{}]), findall(S, (G = {name}({}), call(G), G =.. [_|As], findall(A, (member(T, As), format(atom(A), '~W', [T, [ignore_ops(true), dotlists(false)]])), Bs), atomic_list_concat(Bs, ',', S)), L0), sort(L0, L), atomic_list_concat(L, ';', R), format('~w~n', [R]), {}.\n",
+                    facts.join(","),
+                    given.join(","),
+                    inputs
+                        .iter()
+                        .map(|i| format!(
+                            "retractall({i}({}))",
+                            vec!["_"; core.preds[i].params.len()].join(",")
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
+    }
+    let answers = swipl(&script);
+    let answers: Vec<&str> = answers.lines().collect();
+    assert_eq!(answers.len(), expected.len());
+    for (i, (got, want)) in answers.iter().zip(&expected).enumerate() {
+        // Lists are compared without their notation.
+        let plain = |s: &str| s.replace("'[|]'", "").replace(['[', ']', '(', ')', ',', '|'], " ");
+        let words = |s: &str| plain(s).split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert_eq!(words(got), words(want), "query {i}: {got} instead of {want}");
+    }
+}
+
+#[test]
+fn queries_run_in_both_directions() {
+    if !has_swipl() {
+        return;
+    }
+    let source = include_str!("../examples/pricing.herbrand");
+    for (query, answer) in [
+        ("total([{ qty: 2, price: 10 }, { qty: 1, price: 3 }]) = t", "t = 23\n"),
+        ("total([{ qty: q, price: 10 }]) = 50", "q = 5\n"),
+        ("total([{ qty: q, price: 10 }]) = 55", "no\n"),
+        ("shipping(t) = 0", "t >= 50\n"),
+        ("shipping(t) = 5, t > 47", "t >= 48, t <= 49\n"),
+        ("shipping(60) = 5", "no\n"),
+        ("shipping(60) = 0", "yes\n"),
+        ("l.qty = 3, total([l]) = 9", "l = { qty: 3, price: 3 }\n"),
+        ("s = [Vip, ..r], r = [Standard]", "s = [Vip, Standard], r = [Standard]\n"),
+        (
+            "a ++ b = [{ qty: 1, price: 2 }]",
+            "a = [], b = [{ qty: 1, price: 2 }]\na = [{ qty: 1, price: 2 }], b = []\n",
+        ),
+    ] {
+        let program = herbrand::query(source, query, 10).unwrap();
+        assert_eq!(swipl(&program), answer, "{query}");
+    }
+}
+
+#[test]
+fn listing_a_rule_terminates() {
+    if !has_swipl() {
+        return;
+    }
+    // Without its input, `len` would list all lists before `known` is asked.
+    let source = "type C = Red | Blue
+input known(l: [C])
+rule len(l: [C]): Int
+| empty: len([]) = 0
+| next: len([_, ..l]) = len(l) + 1
+rule short(l: [C])
+| only: len(l) = n, n < 3, known(l) -> short(l)
+rule any(n: Int)
+| only: short(l), len(l) = n -> any(n)";
+    let program = herbrand::query(source, "any(n)", 10).unwrap();
+    assert_eq!(swipl(&program), "no\n");
+}
+
+#[test]
+fn names_of_the_prolog_system_are_safe() {
+    if !has_swipl() {
+        return;
+    }
+    let source = "type Op = Is | Mod | Dynamic | In | Table | Xor
+input is(a: Op, b: Op)
+rule member(a: Op, ls: [Op])
+| here: member(a, [a, .._])
+| next: member(a, ls) -> member(a, [_, ..ls])
+rule format(x: Int): Op
+| a: x < 0 -> format(x) = Mod
+| b: x >= 0 -> format(x) = Is
+rule mod(a: Op): Int
+| a: not is(a, Mod) -> mod(a) = 1
+| b: is(a, Mod) -> mod(a) = 2
+rule atom(x: Op): Op
+| a: x != Is -> atom(x) = Mod
+| b: atom(Is) = Dynamic
+rule call(x: Int): Int
+| a: call(x) = x + 1";
+    check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap();
+    for (query, answer) in [
+        ("member(a, [Mod, In])", "a = Mod\na = In\n"),
+        ("format(3) = x, mod(Is) = y, call(1) = z", "x = Is, y = 1, z = 2\n"),
+        ("atom(z) = w", "w = Mod, z != Is\nz = Is, w = Dynamic\n"),
+        // A negation never guesses: it waits for a value.
+        ("mod(a) = 1", "not is(a, Mod)\n"),
+    ] {
+        assert_eq!(swipl(&herbrand::query(source, query, 10).unwrap()), answer, "{query}");
+    }
+}

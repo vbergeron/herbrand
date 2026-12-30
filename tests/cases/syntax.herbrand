@@ -1,0 +1,127 @@
+# Syntax, and plain values in facts.
+# See `tests/cases.rs` for the format.
+symbol Person
+type Segment = Vip | Standard
+type Line = { qty: Int, price: Int }
+input client(id: Person, segment: Segment)
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next: total([l, ..rest]) = l.qty * l.price + total(rest)
+
+# --- Accepted programs ---
+
+=== valid
+
+=== valid
+fact vat(s: Segment): Int
+| vat(Vip) = -5
+| vat(Standard) = 20
+
+=== valid
+fact basket(ls: [Line])
+| basket([{ price: 1, qty: 2 }])
+
+=== valid
+rule known(c: Person)
+| any: client(c, _) -> known(c)
+
+=== valid
+law l(q): total([{ qty: q, price: 10 }]) = 10 * q
+
+=== valid
+law l(t): shipping(t) >= 0 by split(t < 50)
+
+=== valid
+law l(a, x): a = x, total([a]) = 3 -> x.qty != 0
+
+=== valid
+law l(a, q): a = { qty: q, price: 1 } -> a.qty = q
+
+=== valid
+admit law l(t): shipping(t) <= 5
+
+=== valid
+type Tree = { size: Int, children: [Tree] }
+
+# --- Facts hold plain values ---
+
+=== error 2: only plain values
+fact f(x: Int): Int
+| f(1) = 1 + 1
+
+=== error 2: only plain values
+fact f(x: Int): Int
+| f(x) = 1
+
+=== error 2: expected `|`
+fact f(x: Int): Int
+| x > 1 -> f(1) = 1
+
+# --- Syntax errors ---
+
+=== error 1: has no definition
+type Order
+
+=== error 1: cannot have a definition
+symbol Order = A | B
+
+=== error 1: cannot take arguments
+type Money = Money(Int)
+
+=== error 1: cannot take arguments
+law l(t): t = Money(1)
+
+=== error 1: cannot promise a result
+input price(c: Person): Int
+
+=== error 2: `:` after the case name
+rule f(x: Int): Int
+| f(x) = x
+
+=== error 1: cannot be chained
+law l(t): 0 < t < 5
+
+=== error 1: cannot be applied to a comparison
+law l(t): not t = 5
+
+=== error 1: expected `->`
+law l(t): t = 1, t = 2
+
+=== error 1: expected the end of the clause
+law l(t): t = 1 -> t = 1, t = 2
+
+=== error 1: expected `auto`
+law l(t): t = 1 by magic
+
+=== error 1: has no proof
+admit law l(t): t = 1 by auto
+
+=== error 1: has no proof
+given g(t): t = 1 by auto
+
+=== error 1: an integer after `-`
+law l(t): t = -t
+
+=== error 1: no element before
+law l(t): [..t] = t
+
+=== error 1: not a valid integer
+law l(t): t = 99999999999999999999
+
+=== error 1: not a valid name
+law l(t): t = _x
+
+=== error 1: unexpected character
+law l(t): t % 2 = 0
+
+=== error 1: expected a declaration
+hello
+
+=== error 1: expected a name
+rule Shipping(t: Int)
+
+=== error 1: the end of the file
+law l(t): t =

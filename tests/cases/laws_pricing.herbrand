@@ -1,0 +1,126 @@
+# Laws about the rules of `archive/kin/remise.pl`.
+# See `tests/cases.rs` for the format.
+symbol Person
+symbol OrderId
+type Segment = Vip | Standard
+type Line = { qty: Int, price: Int }
+type Invoice = { total: Int, discount: Int, shipping: Int }
+input client(id: Person, segment: Segment)
+input order(id: OrderId, who: Person, lines: [Line])
+rule discount(c: Person): Int?
+| vip: client(c, Vip) -> discount(c) = 10
+| std: client(c, Standard), not client(c, Vip) -> discount(c) = 0
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next: total([l, ..rest]) = l.qty * l.price + total(rest)
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
+rule invoice(o: OrderId, i: Invoice)
+| only: order(o, c, ls), total(ls) = t, discount(c) = d, shipping(t) = s
+  -> invoice(o, { total: t, discount: d, shipping: s })
+
+# --- A false admitted law is an error ---
+
+=== false: the admitted law l is false: t = 5
+admit law l(t): shipping(t) = 5
+
+# --- Associativity of concatenation ---
+
+=== proved
+law assoc(a, b, c): total((a ++ b) ++ c) = total(a ++ (b ++ c))
+
+=== proved
+law sum(a, b): total(a ++ b) = total(a) + total(b)
+law swap(a, b): total(a ++ b) = total(b ++ a)
+
+# --- False laws stay unproved ---
+
+=== false: is false
+law g1(c): client(c, Vip) -> discount(c) = 0
+
+=== false: is false
+law g2(c): discount(c) = 10
+
+=== false: is false
+law g3(c): discount(c) = discount(c)
+
+=== false: is false
+law g4(c, d): discount(c) = discount(d)
+
+=== false: is false
+law g5(t): shipping(t) <= 4
+
+=== false: is false
+law g6(l): total(l) >= 0
+
+=== false: is false
+law g7(a, b): total(a ++ b) = total(a)
+
+=== false: is false
+law g8(c): not client(c, Vip) -> discount(c) = 0
+
+=== false: is false
+law g9(c): discount(c) != 3
+
+# --- Hypotheses are used and needed ---
+
+=== false: is false
+law l(c, s, t): client(c, s), client(c, t) -> s = t
+
+=== proved
+given g(c, s, t): client(c, s), client(c, t) -> s = t
+law l(c, s, t): client(c, s), client(c, t) -> s = t
+
+# --- Laws of the prototype ---
+
+=== proved
+law discount_unique(c, x, y): discount(c) = x, discount(c) = y -> x = y
+
+=== proved
+law total_unique(l, x, y): total(l) = x, total(l) = y -> x = y
+
+=== proved
+law shipping_total(t): shipping(t) = shipping(t)
+
+=== proved
+law discount_total(c): client(c, Standard) -> discount(c) = discount(c)
+
+=== proved
+law discount_total_split(c): client(c, Standard) -> discount(c) = discount(c) by split(client(c, Vip))
+
+=== proved
+law not_vip(c): discount(c) = 0 -> not client(c, Vip)
+
+=== proved
+law concat_nil(a, l): total(a) = total(a), a ++ [] = l -> l = a by induction(a)
+
+=== proved
+law concat_nil_direct(a): total(a) = total(a) -> a ++ [] = a
+
+=== proved
+law concat_assoc(a, b, c): total(a) = total(a) -> (a ++ b) ++ c = a ++ (b ++ c)
+
+=== proved
+law same_total(o, l, m, c): order(o, c, l), order(o, c, m), l = m -> total(l) = total(m)
+
+=== proved
+law shipping_bounds(t, f): shipping(t) = f -> f >= 0
+
+=== proved
+law shipping_upper(t, f): shipping(t) = f -> f <= 5
+
+=== proved
+law still_total(l): total([{ qty: 2, price: 10 }, ..l]) = 20 + total(l)
+
+=== proved
+law total_positive(q, t): total([{ qty: q, price: 10 }]) = t, q >= 1 -> t >= 10
+
+=== proved
+law total_concat(a, b): total(a ++ b) = total(a) + total(b) by induction(a)
+
+=== proved
+law total_concat_auto(a, b): total(a ++ b) = total(a) + total(b)
+
+=== proved
+law invoice_vip(o, c, l, i): order(o, c, l), client(c, Vip), i = { total: total(l), discount: 10, shipping: shipping(total(l)) } -> invoice(o, i)

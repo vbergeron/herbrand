@@ -1,6 +1,8 @@
 # Proof engine
 
-Status: proposed design. The owner has decided that proofs are done in Rust.
+Status: implemented in `src/kernel` (trusted) and `src/search.rs` (not trusted).
+The owner has decided that proofs are done in Rust; the rest is a proposal that
+works.
 
 ## Two separate parts
 
@@ -10,20 +12,24 @@ Status: proposed design. The owner has decided that proofs are done in Rust.
 A bug in the search can lose a proof. It must not be able to validate a false
 one.
 
-```rust
-enum Proof {
-    Hyp(HypId),                          // already assumed
-    Apply(RuleId, Vec<Proof>),           // use a case of a rule
-    Cases(HypId, Vec<Proof>),            // which case produced this fact?
-    Induction(HypId, Vec<Proof>),
-    Split(Lit, Box<Proof>, Box<Proof>),  // a decidable literal, or its negation
-    Linear(Vec<Coeff>),                  // arithmetic certificate
-    Lemma(LawId, Vec<Proof>),
-}
-```
+A proof is a tree of steps. `Sequent::step` is the only definition of what a step
+does: it checks the step, and returns what is left to prove. The search calls it
+to explore; `Kernel::prove` calls it again on the finished proof.
 
-This type is a sketch. `Theorem` has a private constructor in the kernel module
-and records the admitted laws it depends on.
+| Step | Meaning |
+| --- | --- |
+| `Exact` | The goal holds: witnesses, and evidence for each condition |
+| `Use` | An instance of a case, a theorem or the induction hypothesis |
+| `Unfold` | Which case produced this hypothesis? |
+| `Cases` | Which constructor built this value? |
+| `Split` | A condition, or its negation |
+| `Induction` | On a list, a recursive record or a `Nat`; always the first step |
+| `Note` | A consequence of the hypotheses, with its evidence |
+| `Let`, `Replace`, `Equate`, `Unequal` | Equalities and names |
+| `Absurd`, `Contradiction`, `Irreflexive` | The hypotheses cannot hold |
+
+`Theorem` has a private constructor in the kernel module and records the admitted
+laws it depends on. The search first tries without any admitted law.
 
 ## Logic
 
@@ -31,24 +37,41 @@ First-order logic with inductive definitions, not the full calculus of
 constructions. A rule case acts as a constructor, and case analysis asks which
 case could have produced a fact. LPTP and Abella are the main references.
 
-`Split` is sound only because accepted programs terminate, so every ground
-literal is decidable.
+`Split` is sound because an accepted program has exactly one model, where each
+condition is either true or false. The static checks guarantee it, and
+termination makes the emitted Prolog agree with that model.
+
+Induction is on the structure of a value, not on a derivation. The hypothesis is
+the whole law, and it applies only to a strictly smaller value: a part of it, or a
+smaller `Nat`.
+
+The type `Nat` has two effects in the kernel. A new variable of this type comes
+with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
+hypothesis is present for it, usually after a `Note`.
 
 ## Arithmetic certificates
 
 For `t >= 50` and `t < 50`, the search supplies coefficients and the kernel
 checks that the combination is absurd. The solver itself is not trusted.
 
+A product of unknowns such as `n * p` counts as one more unknown. To say something
+about it, a certificate can multiply constraints together: from `n >= 0` and
+`p >= 0`, `n * p >= 0`. An equality can also be multiplied by any polynomial: from
+`m = n - 1`, `m * m = n * m - m`. An inequality can only be multiplied by a number
+that is not negative, or by another inequality.
+
 ## Pitfalls to test
 
-These are easy to get wrong:
+These are easy to get wrong. `tests/kernel.rs` writes a wrong proof for each, and
+the kernel must refuse it:
 
 - **Universal variables must not be bound** while looking for a lemma instance.
   Matching goes one way only.
 - **An existence lemma gives an unknown witness**, not a value of our choice.
 - **Refuting `p(c)` for an arbitrary `c`** needs care. A case about one specific
   constant is not excluded just because `c` is unknown.
-- **The induction hypothesis applies only to strict sub-derivations.**
+- **The induction hypothesis applies only to strictly smaller values.** For a
+  `Nat`, being smaller is not enough: the value must also be a `Nat`.
 
 ## What must be trusted
 
@@ -56,5 +79,18 @@ These are easy to get wrong:
 - The Prolog emitter, SWI-Prolog and its constraint library. The kernel reasons
   about Herbrand programs, not about the Prolog produced from them.
 
-To reduce the second item, keep the emitter simple and compare SWI's answers with
-a small reference evaluator.
+`tests/fuzz.rs` reduces the second item: it compares SWI's answers with a small
+reference evaluator on random data. It also writes random laws and looks for a
+counterexample to each one that gets proved. This is evidence, not a proof.
+
+## Known limits of the search
+
+- It does not invent lemmas. `len(l) != -1` needs `len(l) >= 0` as a law before.
+- Induction is on one variable, for the whole law, without strengthening it.
+- Integers are treated as rationals: `2 * n != 1` is true but not proved.
+- Products are only tried when they involve products that already appear, and up to
+  a limit. `n * n >= 0` needs `by split(n >= 0)` when `n` is an `Int`.
+- A theorem is not applied to values that come from a long chain of theorems.
+  Otherwise a law about `q + 1` would lead to `q + 2`, and so on.
+- Some laws that count by steps of 2 are not proved, such as
+  `even(n) -> not even(n + 1)`.

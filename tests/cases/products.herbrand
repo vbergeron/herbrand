@@ -1,0 +1,76 @@
+# Products of unknowns: `quantity * price` and the like.
+# See `tests/cases.rs` for the format.
+type Line = { qty: Nat, price: Nat }
+input stock(n: Nat)
+
+=== proved
+rule total(ls: [Line]): Nat
+| none: total([]) = 0
+| some: total([l, ..rest]) = l.qty * l.price + total(rest)
+law natural(ls): total(ls) >= 0
+law one_more(q, p): total([{ qty: q + 1, price: p }]) = total([{ qty: q, price: p }]) + p
+law cheaper(q, p, r): p <= r -> total([{ qty: q, price: p }]) <= total([{ qty: q, price: r }])
+law at_least_one(q, p): q >= 1 -> total([{ qty: q, price: p }]) >= p
+law line(l): total([l]) = l.qty * l.price
+law line_natural(l, t): total([l]) = t -> l.qty * l.price >= 0
+law concat(a, b): total(a ++ b) = total(a) + total(b)
+
+=== proved
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+law gauss(n): 2 * sum(n) = n * n + n
+
+=== proved
+rule times(a: Nat, b: Nat): Nat
+| zero: times(0, _) = 0
+| next: times(a, b) = b + times(a - 1, b)
+law is_product(a, b): times(a, b) = a * b by induction(a)
+
+=== proved
+rule squares(n: Nat): Nat
+| zero: squares(0) = 0
+| next: squares(n) = n * n + squares(n - 1)
+law formula(n): 6 * squares(n) = 2 * n * n * n + 3 * n * n + n
+
+=== proved
+law square(n): n * n >= 0 by split(n >= 0)
+law expand(a, b): (a + b) * (a - b) = a * a - b * b
+law through(a, b, c): a = b + 1 -> a * c = b * c + c
+law more(a, b, c): a <= b, c >= 0 -> a * c <= b * c
+law flipped(a, b, c): a <= b, c <= 0 -> a * c >= b * c
+law bounds(a, b): a >= 2, b >= 3 -> a * b >= 6
+law three(a, b, c): stock(a), stock(b), stock(c) -> a * b * c >= 0
+
+# --- False ---
+
+=== false: the law l is false
+law l(a, b, c): a <= b -> a * c <= b * c
+
+=== false: the law l is false
+law l(a, b): a * b >= 0
+
+=== false: the law l is false
+law l(a, b): stock(a), stock(b) -> a * b >= a
+
+=== false: the law l is false
+law l(a, b): a <= 5, b <= 5 -> a * b <= 25
+
+=== false: the law l is false
+law l(a, b): a * b = 0 -> a = 0
+
+=== false: the law l is false
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+law l(n): 2 * sum(n) = n * n
+
+=== false: the law l is false
+rule discount(price: Nat, rate: Nat): Nat?
+| only: 100 * d = price * rate -> discount(price, rate) = d
+law l(p, r, d): discount(p, r) = d -> d <= p
+
+=== proved
+rule discount(price: Nat, rate: Nat): Nat?
+| only: 100 * d = price * rate -> discount(price, rate) = d
+law l(p, r, d): discount(p, r) = d, r <= 100 -> d <= p

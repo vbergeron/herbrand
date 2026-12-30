@@ -2,10 +2,11 @@
 
 A small typed logic language for business rules that you can **run, query and prove**.
 
-> Status: design stage. Nothing here is implemented yet. The syntax may still change.
+> Status: early. Milestone 1 works: the example below is proved and executed. It
+> has not met real rules yet, and the syntax may still change.
 
 ```
-type Person
+symbol Person
 type Segment = Vip | Standard
 
 input client(id: Person, segment: Segment)
@@ -35,6 +36,23 @@ well-behaved, so a rule has one plain logical meaning, and proofs can use it.
 - **Run**: rules compile to ordinary Prolog, executed by SWI-Prolog.
 - **Query**: a rule is a relation, so it can be asked in several directions.
 - **Prove**: a `law` is checked for every possible input, not a few test cases.
+
+## Try it
+
+```
+$ cargo run -- check examples/pricing.herbrand
+proved    shipping_bounded
+proved    vip_gets_ten
+proved    total_concat
+ok
+$ cargo run -- query examples/pricing.herbrand 'total([{ qty: q, price: 10 }]) = 50'
+q = 5
+$ cargo run -- query examples/pricing.herbrand 'shipping(t) = 0'
+t >= 50
+```
+
+`check` needs only Rust. `query` also needs SWI-Prolog. `emit` prints the Prolog
+program, to load in your own.
 
 ## Documentation
 

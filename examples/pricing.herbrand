@@ -1,0 +1,33 @@
+-- The M1 example: three rules, and laws that hold for every input.
+
+symbol Person
+type Segment = Vip | Standard
+type Line = { qty: Int, price: Int }
+
+input client(id: Person, segment: Segment)
+
+given one_segment(c, s1, s2):
+  client(c, s1), client(c, s2) -> s1 = s2
+
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50  -> shipping(t) = 5
+
+rule discount(c: Person): Int?
+| vip: client(c, Vip) -> discount(c) = 10
+| std: client(c, Standard), not client(c, Vip)
+       -> discount(c) = 0
+
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next:  total([l, ..rest]) = l.qty * l.price + total(rest)
+
+law shipping_bounded(t):
+  shipping(t) <= 5
+
+law vip_gets_ten(c):
+  client(c, Vip) -> discount(c) = 10
+
+law total_concat(a, b):
+  total(a ++ b) = total(a) + total(b)
+  by induction(a)

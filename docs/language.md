@@ -1,11 +1,14 @@
 # Language
 
+Source files use the extension `.herbrand`.
+
 Constructs marked *proposed* have not been confirmed by the project owner.
 
 ## Vocabulary
 
 | Keyword | Meaning | Guarantee |
 | --- | --- | --- |
+| `symbol` | Opaque identifiers from outside | Checked at compile time |
 | `type` | Possible values | Checked at compile time |
 | `fact` | Fixed data written in the program | Checked at compile time |
 | `input` | Data supplied from outside | Types checked on load |
@@ -17,12 +20,45 @@ Constructs marked *proposed* have not been confirmed by the project owner.
 ## Types
 
 ```
-type Person                             -- opaque identifier (proposed)
+symbol Person                           -- opaque identifier
 type Kind = Food | Book | Other         -- closed enumeration
 type Line = { qty: Int, price: Int }    -- record
 ```
 
-`Int` and lists `[T]` are built in. There is no user-defined parametric type.
+A `symbol` has no listed values: two of them can only be compared, with `=` and
+`!=`. A `type` always has a definition, so forgetting one is an error.
+
+Constructors take no arguments for now; use a record to group values.
+
+`Int`, `Nat` and lists `[T]` are built in. There is no user-defined parametric
+type.
+
+### `Int` and `Nat`
+
+`Int` contains all the integers, `Nat` those from 0. Both are handled by
+constraints, unlike the other types, but they are two different types.
+
+- A `Nat` can be used where an `Int` is expected.
+- An `Int` can be used where a `Nat` is expected, which adds a condition: the
+  value is at least 0. Otherwise the relation does not hold, or there is no
+  result. A written number is checked at once: `f(-1)` is an error.
+- `[Nat]` and `[Int]` are not interchangeable.
+- `a - b` is an `Int`. A rule that returns it as a `Nat` has no result when it is
+  negative, and `check` reports the missing case.
+
+A variable is a `Nat` when every relation, list or record that uses it expects a
+`Nat` there. If one of them expects an `Int`, it is an `Int`. A variable used only
+in arithmetic is an `Int`.
+
+A `Nat` lets a rule count down, because it cannot go below 0:
+
+```
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+```
+
+For `n = 0`, the case `next` does not apply: `0 - 1` is not a `Nat`.
 
 ## Facts and inputs
 
@@ -56,6 +92,8 @@ rule buys_from(c: Person, o: OrderId)
 - A case with no premise has no arrow.
 - Each case is named. The name appears in explanations and proofs.
 - A variable used only once is an error, unless it is written `_`.
+- `_` is refused under `not` and in the conclusion of a law, where it would be
+  ambiguous (*proposed*).
 
 The result type states a promise, and the compiler derives the obligations:
 
@@ -84,17 +122,23 @@ admit law discount_bounded(c, d):
 All variables of a law are universally quantified. Without `by`, the compiler
 tries automatic proof.
 
+`induction` works on a list, on a record that can contain smaller records of the
+same type, or on a `Nat`. The hypothesis holds for every such part, at any depth,
+or for every smaller `Nat`. `split` takes a condition without nested calls. In a
+law, a call means that its result exists: `discount(c) <= 10` fails for a client
+without a discount.
+
 `given` and `law` are not interchangeable. A `given` cannot be proved, because
 nothing in the program controls the outside world; it is required of the data. A
-`law` must follow from the rules and the hypotheses. An unproved law is an error,
-never a silent assumption.
+`law` must follow from the rules and the hypotheses. An unproved law is a warning,
+or an error with `--strict`; it is never a silent assumption.
 
 ### Admitted laws (proposed)
 
 1. Usable as a lemma, like `Admitted` in Rocq.
 2. Contagious: every law that depends on it is reported as such.
 3. Still tested: a counterexample on small inputs is an error.
-4. Refused in strict mode, intended for releases.
+4. Refused with `--strict`, intended for releases.
 
 ## Queries
 
@@ -102,15 +146,20 @@ never a silent assumption.
 ? total([{ qty: q, price: 10 }]) = 50      -- q = 5
 ```
 
+The command is `herbrand query FILE QUERY`. A query
+is a list of conditions separated by commas.
+
 Queries run in any direction. Only the declared direction is guaranteed to
 terminate and to give plain values; a reversed query may return a constraint
-such as "t is at most 49".
+such as "t is at most 49". It may also run
+forever after its last answer, when it looks for a list or a tree of unknown size.
 
 ## Grammar sketch (proposed)
 
 ```
 program  = { decl } ;
-decl     = "type" Upper [ "=" ( variants | record ) ]
+decl     = "symbol" Upper
+         | "type" Upper "=" ( variants | record )
          | "fact"  header { "|" conclusion }
          | "input" lower "(" params ")"
          | "rule"  header { "|" lower ":" clause }
@@ -128,5 +177,6 @@ cmp      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
 tactic   = "auto" | "induction" "(" lower ")" | "split" "(" literal ")" ;
 ```
 
-`admit law` takes no `by`. Expressions cover variables, integers, constructors,
+`admit law` takes no `by`. Expressions cover variables, integers such as `5` or
+`-5`, constructors,
 records, field access, lists, `+`, `-`, `*`, `++` and calls to functional rules.
