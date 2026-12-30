@@ -1,7 +1,10 @@
 # Types
 
 Status: the direction is **decided** by the owner. The details below, syntax
-included, are **proposed**, and nothing here is implemented unless it says so.
+included, are **proposed**, and nothing here is implemented unless it says so. The
+[specification](#specification) is precise enough to implement; its core is checked
+in Rocq, in [`formal/`](../formal/README.md). The order of the work is in
+[implementation.md](implementation.md).
 
 Decided:
 
@@ -19,7 +22,7 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 
 | Need | Today |
 | --- | --- |
-| Use a `[Nat]` where an `[Int]` is expected | Refused |
+| Use a `[Nat]` where an `[Int]` is expected | Refused, until step 2 below |
 | A choice between values: a rate or an amount | Constructors take no argument |
 | `len` for every type of list | One copy for each type |
 | "A rebate that does not exceed the price" | A law next to the type |
@@ -99,20 +102,88 @@ says so today. Proposed: for each case, prove that the conditions imply the type
 of the result. Without a proof it is a warning, or an error with `--strict`; with
 a counterexample it is an error. Here the author must write `a >= b`.
 
-### One type for another
+## One type for another
+
+LF has no subtyping, and none is added: a value would have several types, and the
+kernel would have to choose. Instead, **a value has one shape**, and a condition is
+a relation on this shape:
+
+```
+nat      : Int → Type                    evidence that n >= 0
+Nat      = Σ n : Int. nat n
+[Nat]    = Σ l : [Int]. all nat l        `all`: every element satisfies it
+```
+
+`Int`, a symbol, a record, a type with constructors and `[A]` are shapes. Going
+from `Nat` to `Int` forgets the evidence. It is erased anyway, so nothing happens
+at run time. In the other direction, the evidence is needed.
+
+### Inclusion
 
 - `T where P` is included in `T`. `Percent` is thus included in `Nat`, and `Nat` in
   `Int`.
+- `[A]` is included in `[B]` when `A` is included in `B`. This is safe because a
+  list never changes. So a `[Nat]` is accepted as an `[Int]` (**decided**).
 - Inclusion follows declarations only. It never needs a proof, so the answer is
   always yes or no. A type written `n: Int where n >= 5` is not included in `Nat`:
   declare it from `Nat`.
-- `[A]` is included in `[B]` when `A` is included in `B`.
-- In the other direction, a single value gets the condition added. A list is
-  refused: the condition would be about every element.
-- A variable of a law has the type that all its uses expect. If they differ, it has
-  the shape without conditions, as for `Int` and `Nat` today.
-- A type that no value satisfies, such as `n: Int where n > 0, n < 0`, is an error:
-  every law about it would be proved.
+- Where the inclusion goes the wrong way, the condition is added: `n >= 0` for an
+  `Int` used as a `Nat` (decided), and in the same way `all nat l` for an `[Int]`
+  used as a `[Nat]`. An `[Int]` with a negative element then gives no result, and a
+  promise `: B` reports the missing case.
+- Two different shapes never match: it is an error.
+
+Written by hand as relations, these inclusions are ordinary laws that Herbrand
+already proves. With `nats` and `percents` for "every element is ...":
+
+| Law | Today |
+| --- | --- |
+| `percents(l) -> nats(l)` | Proved |
+| `nats(l) -> total(l) >= 0` | Proved |
+| `nats(a), nats(b) -> nats(a ++ b)` | Proved |
+| `nats(l) -> percents(l)` | False: `l = [101]` |
+
+### The closest common type
+
+Each type is declared from a single other one, so two types of the same shape
+always have a closest common type. It is used wherever several types meet:
+
+| Types that meet | Result |
+| --- | --- |
+| `Nat` and `Nat` | `Nat` |
+| `Percent` and `Nat` | `Nat` |
+| `Nat` and `Int` | `Int` |
+
+- **A variable of a law** takes the closest common type of its uses. For `Int` and
+  `Nat`, it is `Int`, as already decided.
+- **A type parameter** too: appending two `[Nat]` gives a `[Nat]`, not an `[Int]`.
+
+### Reading backwards
+
+Inclusion is about values that are given to a relation. In another direction, the
+same argument is **produced**, and the relation knows nothing about the condition.
+With `total(l: [Int])`:
+
+| Query | Answer |
+| --- | --- |
+| `total([a, b]) = 1, a = 3`, elements in `Int` | `b = -2` |
+| The same, elements in `Nat` | None |
+
+So a condition stays attached to the variable, and applies to whatever gives it a
+value. It can be left out only when the value is known before the call, and comes
+from an included type.
+
+### In the kernel
+
+The kernel only knows shapes and hypotheses. It has no rule of subtyping, and no
+special knowledge of `all`: the compiler generates one relation for each type that
+needs it, and an inclusion such as `percents(l) -> nats(l)` is an ordinary law,
+proved by induction and checked like the others. Taking a list apart gives the
+condition on its first element, and the relation on the rest. See the
+[specification](#specification) below.
+
+A type that no value satisfies, such as `n: Int where n > 0, n < 0`, is an error:
+every law about it would be proved.
 
 ## Choices
 
@@ -135,6 +206,7 @@ rule len(l: [a]): Nat
 A lowercase name in the place of a type stands for any type. The only thing to do
 with a value of type `a` is to compare it with `=` or `!=`. A law about `len` is
 proved once, for a type of which nothing is known, not even that it has a value.
+In a call, `a` is the closest common type of what it receives.
 
 `type Pair(a, b)` is left out for now.
 
@@ -235,11 +307,11 @@ What this test shows:
 | Addition | Rule | Justified by |
 | --- | --- | --- |
 | Arithmetic | `arith : a <= b` when a certificate is correct; `decide (a <= b)` | The present checker, `src/kernel/arith.rs` |
-| Absence | `no (p x)` and `p x` contradict each other; `decide (p x)` gives one or the other | Stratification and termination: a search that fails means that there is no derivation |
+| Absence | `no (p x)` and `p x` contradict each other; `decide (p x)` gives one or the other | Stratification: there is exactly one model, and a relation is true or false in it. Termination is only needed for Prolog to agree with that model |
 | Laws | Case analysis and induction over data and derivations | A second level above the types, as in Twelf, where laws are not values |
 
-`decide` is a rule of the kernel, not a theorem. The static checks that justify it
-are therefore trusted, as they are today.
+`decide` is a rule of the kernel. The check of stratification that justifies it is
+therefore trusted, as it is today.
 
 ## Gain: induction on a derivation
 
@@ -259,37 +331,154 @@ Proposed: `by induction(even(n))`, where `even(n)` is a premise of the law. It i
 sound because a derivation is finite. Induction on a variable, already decided,
 stays as it is.
 
-## Pitfalls to test
+## Specification
 
-- **A condition must not be forgotten** when a value is built: the record
-  `{ price: 1, rebate: 5 }` is not a `Sale`.
-- **A list hides its elements.** The kernel may only use the condition on an
-  element after taking the list apart.
-- **The induction hypothesis on a type with a condition** applies to a smaller value
-  only if it also satisfies the condition.
-- **`decide` on an `input`** is allowed, but taking apart a fact of an `input` is
-  not: nobody knows where it comes from.
-- **`a` can be an empty type**, or a type with one value.
-- **Equality depends on the type in Prolog**: `#=` for integers, `=` for the rest.
-  A rule about `a` is used with both.
-- **The search for counterexamples** must only generate values that satisfy the
-  conditions.
+**Proposed.** This part describes the layer below the language: what the compiler
+gives to the kernel, and what the kernel accepts. Names in `code font` with a file,
+such as `Main.prove_ok`, are theorems in `formal/`.
 
-## Steps
+### Layers
 
-Each step is useful alone, and leaves the existing examples unchanged unless said.
+```
+types with conditions      written by the user
+   |  translation          each type gives a shape and literals
+relations on shapes        the only thing that the kernel knows
+   |  evidence, sequents   a proof is checked, step by step
+theorems
+```
 
-1. Inclusion of `[Nat]` in `[Int]`.
-2. `where` without calls, for records, other shapes and results. The new check on
-   results changes the answer for some programs with `?`.
-3. Constructors with a value.
-4. `reads`, for the other directions.
-5. Names for derivations in the kernel, and induction on a derivation.
-6. `where` with relations.
-7. Types as parameters.
+A type is thus never seen by the kernel. This keeps it small, and a condition is
+used in a proof like any other hypothesis.
 
-Step 5 is the only one that changes the principle of the kernel. The others extend
-it.
+### Shapes and values
+
+```
+shape  s ::= Int | A | D | [s]           A: a symbol or a type parameter
+value  v ::= integer | element of A | c(v, ..., v)
+D has constructors c(s, ..., s); [s] has `[]` and `[s, ..[s]]`
+```
+
+`Int` and `A` have no constructors. Nothing is assumed about `A`: it may have no
+value. A value has exactly the shape that its declaration gives, and a record is a
+type with one constructor.
+
+### Relations
+
+```
+literal  l ::= p(t, ...) | not p(t, ...) | t = u | t != u | e op e
+case       ::= Π x1:s1 ... xn:sn. l1, ..., lm → p(t, ...)
+statement  ::= Π x1:s1 ... xn:sn. l1, ..., lm → Σ y1:s ... yk:s. g1, ..., gj
+```
+
+`op` is one of `= != < <= > >=`, on integers. Each relation has a level: a case only
+uses relations of its level or lower, and strictly lower ones under `not`. A case
+uses no variable but its own.
+
+**Meaning.** A derivation has a height. `p(v)` has a derivation of height `h + 1`
+when a case gives it from derivations of height `h` at most. A *model* is a world,
+for the inputs, along with relations that hold exactly when a derivation exists,
+where `not p` is read in the model itself.
+
+- A program with levels has a model (`Model.model_exists`), and only one
+  (`Model.model_unique`).
+- Without levels it can have none: `p if not p` (`Model.liar_has_no_model`).
+
+### Translation of types
+
+`shape(T)` forgets conditions. `cond(T, t)` is the list of literals that say "`t` is
+a value of `T`", for a term `t` of this shape.
+
+| Type `T` | `shape(T)` | `cond(T, t)` |
+| --- | --- | --- |
+| `Int`, a symbol, a parameter | itself | nothing |
+| `n: A where P` | `shape(A)` | `cond(A, t)`, then `P` where `n` is `t` |
+| `[A]` | `[shape(A)]` | `valid_[A](t)` |
+| a declared type `D` | `D` | `valid_D(t)` |
+
+`valid_T` is a generated relation, with one case for each constructor:
+
+```
+valid_[A]([])
+valid_[A]([x, ..r])      if cond(A, x), valid_[A](r)
+valid_Sale({price, rebate})   if price >= 0, rebate >= 0, rebate <= price
+```
+
+When no condition exists anywhere in `T`, `valid_T` always holds and is not
+generated. A condition that reads a field of a value, as in `s: Sale where s.price <=
+5`, is a generated relation with one case, which takes the value apart.
+
+`translation` in `Types.v` says that this loses nothing: for each `v`,
+
+    v is a value of T   if and only if   v has shape(T) and cond(T, v) holds
+
+It asks that a condition between fields only uses these fields.
+
+**Where the literals go.**
+
+| Place | Literals |
+| --- | --- |
+| Variable of a case, parameter, result | Conditions of the case |
+| Variable of a law | Hypotheses |
+| Result of a call in the conclusion of a law, promise `: B` | Goals, next to `f(x, y)` |
+| `input p(x: T)` | A generated `given`: `p(x) -> cond(T, x)`, checked on the data |
+
+A clause thus contains the conditions of its own result. This is why `minus(2, 5)`
+has no result.
+
+**Inclusion.** `A ⊆ A`; `(A where P) ⊆ B` when `A ⊆ B`; `[A] ⊆ [B]` when `A ⊆ B`;
+nothing else. It decides without a proof, it is transitive
+(`Types.included_trans`), it never changes the shape (`Types.included_erase`), and
+each value of the first type is a value of the second one (`Types.inclusion`).
+Inside a proof, the law `valid_[A](l) -> valid_[B](l)` is generated and proved like
+any law. If it is not proved, the search is too weak; nothing false can follow.
+
+### Evidence
+
+Evidence says why a literal holds under the hypotheses `H`.
+
+| Evidence | Shows | Condition |
+| --- | --- | --- |
+| `Hyp i` | `H[i]` | It is exactly the literal |
+| `Same` | `t = t` | Both sides are the same term |
+| `Clash` | `t != u` | No value makes them equal: two constructors, two numbers, or a variable strictly inside the other side |
+| `Arithmetic c` | `a op b` | `H` with the opposite of `a op b` is absurd, by certificate `c`. For `=`, two certificates: `<` and `>` |
+
+A certificate is a sum of hypotheses, each multiplied by numbers that are not
+negative, by other hypotheses, or, for an equality, by any polynomial. It is
+accepted when the sum reduces to a contradiction such as `1 <= 0`
+(`Arith.is_absurd_ok`).
+
+### Sequents
+
+```
+Γ | H ⊢ Σ y:s. G          with, during an induction, the hypothesis IH
+```
+
+- `Γ`: the shape of each variable. The unknowns `y` are not values: no term of a
+  proof may use them. Otherwise `Σ y:A. y = y` would be proved for an empty `A`.
+- `H`: literals, each one with a mark. The mark is only useful for relations:
+
+| Mark | Meaning, during an induction on a derivation `d` |
+| --- | --- |
+| *plain* | Nothing is known |
+| *upto* | `d` itself |
+| *below* | Strictly smaller than `d` |
+
+A sequent is true when, for all values of `Γ` that satisfy `H`, there are values `y`
+that satisfy `G`, in the model.
+
+### Steps
+
+[implementation.md](implementation.md) is the plan: a target program, then six steps.
+
+1. The kernel follows the specification: shapes, marks, induction on a derivation.
+2. Any type is a shape and conditions; `Nat` is only one of them.
+3. `where` without calls.
+4. Constructors with a value.
+5. `where` with relations, and types as parameters.
+6. `reads`, for the other directions.
+
+Only the first one changes the kernel.
 
 ## Open questions
 
@@ -299,5 +488,4 @@ it.
 3. Units. A price and a quantity can already be separate records, but
    `quantity * price` must then be written with `.value`. A condition does not help:
    it takes a distinct type.
-4. Do these types answer a need of the real rules? Milestone 2 will tell. The steps
-   after the first ones should wait for it.
+4. Which of steps 4 to 6 do the real rules need first? Milestone 2 will tell.

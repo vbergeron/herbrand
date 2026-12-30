@@ -49,6 +49,9 @@ The type `Nat` has two effects in the kernel. A new variable of this type comes
 with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
 hypothesis is present for it, usually after a `Note`.
 
+The rules of the present kernel, and those to come, are proved correct on a model in
+`formal/`: see [types.md](types.md#specification).
+
 ## Arithmetic certificates
 
 For `t >= 50` and `t < 50`, the search supplies coefficients and the kernel

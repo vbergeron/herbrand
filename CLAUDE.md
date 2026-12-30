@@ -32,12 +32,14 @@ New to the project? Start with `docs/handoff.md`.
 
 ## Current step
 
-Milestone 2 in `docs/roadmap.md`: port real rules. It needs the owner's rule
-base. Choices made during milestone 1 without the owner are listed in
-`docs/decisions.md` and wait for a review.
+The type system: specified in `docs/types.md`, with its plan in
+`docs/implementation.md`. Start at the first step that is not done. Milestone 2 in
+`docs/roadmap.md`, porting real rules, comes next and needs the owner's rule base.
 
 The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);
-without it they are skipped, and say so.
+without it they are skipped, and say so. The same goes for the model of the kernel in
+`formal/`, which needs Rocq (`apt-get install coq`): a rule of the kernel changes in
+both places.
 
 ## Testing
 

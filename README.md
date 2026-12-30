@@ -61,8 +61,10 @@ program, to load in your own.
 | [docs/language.md](docs/language.md) | Syntax and meaning of each construct |
 | [docs/semantics.md](docs/semantics.md) | What a program means, and what is rejected |
 | [docs/types.md](docs/types.md) | Where the type system is going: conditions, sigma types, directions |
+| [docs/implementation.md](docs/implementation.md) | How to build it, step by step |
 | [docs/kernel.md](docs/kernel.md) | Proof engine design and what must be trusted |
 | [docs/architecture.md](docs/architecture.md) | Compiler pipeline |
+| [formal/](formal/README.md) | The rules of the kernel, proved correct in Rocq |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and exit criteria |
 | [docs/decisions.md](docs/decisions.md) | Choices made, reasons, open questions |
 

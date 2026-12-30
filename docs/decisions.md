@@ -42,16 +42,13 @@ guiding reference, especially on removing control from the logic.
 | The relation is the base of the type system, on the model of LF: see `docs/types.md` | Rules are relations; a function is one with a promise |
 | Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
 | A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
+| A `[Nat]` is accepted as an `[Int]`; not implemented yet | Nothing is lost: a value has one shape, and a condition is a relation on it. See `docs/types.md` |
 | Language before platform | Storage and reactivity are postponed |
 
-## Decided during milestone 1, to be reviewed
+## Decided during milestone 1
 
-The owner asked for these to be settled on their behalf, from the logic of the
-language. Each can still be changed.
-
-| Choice | Reason |
-| --- | --- |
-| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use. `docs/types.md` proposes to accept a `[Nat]` as an `[Int]` |
+The owner has reviewed all the choices made on their behalf. They are in the table
+above.
 
 ## Considered and rejected
 
