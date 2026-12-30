@@ -2,7 +2,7 @@
 # Checks the Coq model of the kernel. Needs coq 8.18 (`apt-get install coq`).
 set -e
 cd "$(dirname "$0")"
-for f in Syntax Model Arith Kernel Eval Soundness Main Types Examples; do
+for f in Syntax Model Arith Kernel Eval Soundness Main Types Script Examples; do
     echo "$f"
     timeout 120 coqc -q "$f.v"
 done

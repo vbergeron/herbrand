@@ -236,7 +236,11 @@ impl Parser {
             "law" => {
                 self.advance();
                 let (name, vars, clause) = self.statement()?;
-                let proof = if self.eat_keyword("by") { self.tactic()? } else { LawProof::Auto };
+                let proof = if self.eat_keyword("proof") {
+                    LawProof::Script(self.script(0)?)
+                } else {
+                    LawProof::Missing
+                };
                 Ok(Decl::Law { name, vars, clause, proof })
             }
             "admit" => {
@@ -253,8 +257,8 @@ impl Parser {
     }
 
     fn no_proof(&self, message: &str) -> Res<()> {
-        if matches!(self.peek(), Tok::Keyword("by")) {
-            return Err(Diag::new(self.span(), message).help("remove `by`, or declare a `law`"));
+        if matches!(self.peek(), Tok::Keyword("proof")) {
+            return Err(Diag::new(self.span(), message).help("remove `proof`, or declare a `law`"));
         }
         Ok(())
     }
@@ -318,32 +322,106 @@ impl Parser {
         Ok((name, vars, self.clause()?))
     }
 
-    fn tactic(&mut self) -> Res<LawProof> {
-        let expected = "`auto`, `induction(variable)` or `split(condition)`";
-        let Tok::Lower(tactic) = self.peek().clone() else {
-            return Err(self.unexpected(expected));
-        };
-        match tactic.as_str() {
-            "auto" => {
-                self.advance();
-                Ok(LawProof::Auto)
+    // --- Proofs ---
+
+    /// The tactics written to the right of the column `left`. Branches that
+    /// start in the same column belong together.
+    fn script(&mut self, left: usize) -> Res<Script> {
+        self.nested(|p| p.script_inside(left))
+    }
+
+    fn script_inside(&mut self, left: usize) -> Res<Script> {
+        let mut script = Script { tactics: vec![self.tactic()?], branches: vec![] };
+        while !matches!(self.peek(), Tok::Eof | Tok::Keyword(_) | Tok::Sym("|")) {
+            if self.tokens[self.pos - 1].span.line == self.span().line {
+                return Err(self
+                    .unexpected("the end of the line")
+                    .help("write one tactic per line"));
             }
-            "induction" => {
-                self.advance();
-                self.expect("(")?;
-                let var = self.lower("a variable")?;
-                self.expect(")")?;
-                Ok(LawProof::Induction(var))
+            if self.span().col <= left {
+                return Err(Diag::new(self.span(), "this tactic is not inside its branch")
+                    .help("write it to the right of the `|` that starts the branch"));
             }
-            "split" => {
-                self.advance();
-                self.expect("(")?;
-                let literal = self.literal()?;
-                self.expect(")")?;
-                Ok(LawProof::Split(Box::new(literal)))
-            }
-            _ => Err(self.unexpected(expected)),
+            script.tactics.push(self.tactic()?);
         }
+        let column = self.span().col;
+        let makes_cases = matches!(
+            script.tactics[script.tactics.len() - 1].kind,
+            TacticKind::Induction(_) | TacticKind::Cases(_) | TacticKind::Split(_)
+        );
+        if matches!(self.peek(), Tok::Sym("|")) && column > left && !makes_cases {
+            return Err(Diag::new(
+                self.span(),
+                "the tactic before this branch does not make cases",
+            )
+            .help("align the `|` with those of the same `induction`, `cases` or `split`"));
+        }
+        while matches!(self.peek(), Tok::Sym("|")) && self.span().col > left {
+            if self.span().col != column {
+                return Err(Diag::new(self.span(), "this branch is not aligned with the others")
+                    .help("write the `|` of the branches of one tactic in the same column"));
+            }
+            script.branches.push(self.branch()?);
+        }
+        Ok(script)
+    }
+
+    fn branch(&mut self) -> Res<Branch> {
+        let column = self.span().col;
+        self.advance();
+        let span = self.span();
+        let mut renamed = Vec::new();
+        let label = if let Tok::Lower(name) = self.peek().clone() {
+            self.advance();
+            if matches!(self.peek(), Tok::Lower(w) if w == "with") {
+                self.advance();
+                renamed = self.comma_list(|p| {
+                    let old = p.lower("a variable of the rule")?;
+                    p.expect("=")?;
+                    Ok((old, p.lower("a new name")?))
+                })?;
+            }
+            Label::Case(name)
+        } else {
+            let (shape, _) = self.primary()?;
+            if !is_shape(&shape) {
+                return Err(Diag::new(span, "this is not the name of a branch").help(
+                    "a branch is a case, `yes`, `no`, or a shape such as `Vip`, `[]`, `[x, ..r]`",
+                ));
+            }
+            Label::Shape(shape)
+        };
+        self.expect(":")?;
+        Ok(Branch { label, span, renamed, script: self.script(column)? })
+    }
+
+    fn tactic(&mut self) -> Res<Tactic> {
+        let expected = "a tactic";
+        let help = "the tactics are induction, cases, split, use, have, compute, auto and `?`";
+        let span = self.span();
+        let Tok::Lower(word) = self.peek().clone() else {
+            if self.eat("?") {
+                return Ok(Tactic { span, kind: TacticKind::Hole });
+            }
+            return Err(self.unexpected(expected).help(help));
+        };
+        let unknown = self.unexpected(expected).help(help);
+        self.advance();
+        let kind = match word.as_str() {
+            "induction" => TacticKind::Induction(self.expr()?.0),
+            "cases" => TacticKind::Cases(self.expr()?.0),
+            "split" => TacticKind::Split(self.literal()?),
+            "have" => TacticKind::Have(self.literal()?),
+            "use" => {
+                let name = self.lower("a law, a `given` or a rule")?;
+                let case = if self.eat(".") { Some(self.lower("a case name")?) } else { None };
+                TacticKind::Use { name, case, args: self.args()?.0 }
+            }
+            "compute" => TacticKind::Compute,
+            "auto" => TacticKind::Auto,
+            _ => return Err(unknown),
+        };
+        Ok(Tactic { span, kind })
     }
 
     // --- Clauses ---
@@ -565,5 +643,17 @@ impl Parser {
             _ => return Err(self.unexpected("an expression")),
         };
         Ok((Expr { kind, span }, height + 1))
+    }
+}
+
+/// One constructor, applied to names only.
+fn is_shape(e: &Expr) -> bool {
+    let name = |e: &Expr| matches!(e.kind, ExprKind::Var(_) | ExprKind::Wildcard);
+    match &e.kind {
+        ExprKind::Constructor(_) => true,
+        ExprKind::List(items, None) => items.is_empty(),
+        ExprKind::List(items, Some(rest)) => items.len() == 1 && name(&items[0]) && name(rest),
+        ExprKind::Record(fields) => fields.iter().all(|(_, e)| name(e)),
+        _ => false,
     }
 }

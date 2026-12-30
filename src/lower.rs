@@ -8,12 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::{self, BinOp, CmpOp, Decl, ExprKind, Literal};
 use crate::core::*;
-use crate::diag::{Diag, Span};
+use crate::diag::Span;
 use crate::types::Types;
 
-pub fn lower(source: &ast::Program, types: &Types) -> Result<Program, Vec<Diag>> {
+pub fn lower(source: &ast::Program, types: &Types) -> Program {
     let mut program = Program::default();
-    let mut diags = Vec::new();
     for decl in &source.decls {
         match decl {
             Decl::Symbol(n) => {
@@ -79,19 +78,17 @@ pub fn lower(source: &ast::Program, types: &Types) -> Result<Program, Vec<Diag>>
                 program.preds.get_mut(&header.name.text).unwrap().clauses = clauses;
             }
             Decl::Given { name, vars, clause } => {
-                match lw.law(name, vars, clause, &ast::LawProof::Admitted) {
-                    Ok(law) => program.givens.push(law),
-                    Err(d) => diags.push(d),
-                }
+                let law = lw.law(name, vars, clause, &ast::LawProof::Admitted);
+                program.givens.push(law);
             }
-            Decl::Law { name, vars, clause, proof } => match lw.law(name, vars, clause, proof) {
-                Ok(law) => program.laws.push(law),
-                Err(d) => diags.push(d),
-            },
+            Decl::Law { name, vars, clause, proof } => {
+                let law = lw.law(name, vars, clause, proof);
+                program.laws.push(law);
+            }
             _ => {}
         }
     }
-    if diags.is_empty() { Ok(program) } else { Err(diags) }
+    program
 }
 
 /// The conditions of a query, and their variables. May add a concatenation
@@ -447,29 +444,22 @@ impl<'a> Lowerer<'a> {
         vars: &[ast::Name],
         clause: &ast::Clause,
         proof: &ast::LawProof,
-    ) -> Result<Law, Diag> {
+    ) -> Law {
         clause.premises.iter().for_each(|p| self.literal(p));
         let mut hyps = self.out.len();
         self.in_conclusion = true;
         self.literal(&clause.conclusion);
-        let mut goals = self.out.len();
-        if let ast::LawProof::Split(l) = proof {
-            self.in_conclusion = false;
-            self.literal(l);
-            if self.out.len() != goals + 1 {
-                return Err(Diag::new(l.span(), format!("law {}: `split` needs a simple condition", name.text))
-                    .help("a condition with a call is not a yes or no question: the call may have no result"));
-            }
-        }
         let mut lits: Vec<Lit> =
             self.out.iter().map(|l| l.map(&|v| self.resolve(&Term::Var(v)))).collect();
         // A field access has replaced the record by its fields: name it again.
-        if let ast::LawProof::Induction(v) = proof
-            && let Some(id) = self.names.get(&v.text)
+        if let ast::LawProof::Script(ast::Script { tactics, .. }) = proof
+            && let ast::TacticKind::Induction(e) = &tactics[0].kind
+            && let ExprKind::Var(v) = &e.kind
+            && let Some(id) = self.names.get(v)
             && self.subst.contains_key(id)
         {
             lits.insert(0, Lit::Eq(Term::Var(*id), self.resolve(&Term::Var(*id))));
-            (hyps, goals) = (hyps + 1, goals + 1);
+            hyps += 1;
         }
         let (mut universal, mut existential) = (BTreeSet::new(), BTreeSet::new());
         for v in lits.iter().flat_map(|l| l.var_set()) {
@@ -483,37 +473,31 @@ impl<'a> Lowerer<'a> {
         let (eindex, evars) = self.renumber(&existential);
         index.extend(eindex.into_iter().map(|(v, i)| (v, i + uvars.len())));
         let lits: Vec<Lit> = lits.iter().map(|l| l.map(&|v| Term::Var(index[&v]))).collect();
-        let tactic = match proof {
-            ast::LawProof::Admitted => None,
-            ast::LawProof::Auto => Some(Tactic::Auto),
-            ast::LawProof::Split(_) => Some(Tactic::Split(lits[goals].clone())),
-            ast::LawProof::Induction(v) => {
-                let declared = vars.iter().find(|n| n.text == v.text).expect("checked by `types`");
-                let id = self.names[&declared.text];
-                if !self.program.is_inductive(&self.vars[id].var.ty) {
-                    return Err(Diag::new(
-                        v.span,
-                        format!(
-                            "law {}: no smaller value can be found inside `{}`",
-                            name.text, v.text
-                        ),
-                    )
-                    .help("induction works on lists and on recursive records; use `split` for the other types"));
-                }
-                Some(Tactic::Induction(index[&id]))
-            }
-        };
-        Ok(Law {
+        let header = vars
+            .iter()
+            .map(|n| {
+                let id = self.names[&n.text];
+                let value = match index.get(&id) {
+                    Some(i) => Term::Var(*i),
+                    None => self
+                        .resolve(&Term::Var(id))
+                        .map(&|v| Term::Var(index.get(&v).copied().unwrap_or(UNUSED + v))),
+                };
+                (n.text.clone(), value)
+            })
+            .collect();
+        Law {
             name: name.text.clone(),
             span: name.span,
             statement: Statement {
                 vars: uvars,
                 hyps: lits[..hyps].to_vec(),
                 ex: evars,
-                goals: lits[hyps..goals].to_vec(),
+                goals: lits[hyps..].to_vec(),
             },
-            tactic,
-        })
+            header,
+            proof: proof.clone(),
+        }
     }
 }
 

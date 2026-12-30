@@ -68,9 +68,6 @@ law l(t): shipping(t) = u
 === error 1: never used
 law l(t, u): shipping(t) = 5
 
-=== error 1: `u` is not declared
-law l(t): shipping(t) = 5 by induction(u)
-
 === error 2: used only once
 rule f(x: Int)
 | a: client(c, Vip), x = 1 -> f(x)

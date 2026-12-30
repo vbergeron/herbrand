@@ -16,6 +16,7 @@
 
 use std::fmt::Write;
 use std::panic::catch_unwind;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use herbrand::diag::Diag;
@@ -115,32 +116,46 @@ fn cases_give_the_expected_result() {
     let mut paths: Vec<_> =
         std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
     paths.sort();
-    let run = |path: &std::path::Path| {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let text = std::fs::read_to_string(path).unwrap();
-        let shared = text.lines().take_while(|l| !l.starts_with("===")).count();
-        let (mut count, mut failures) = (0, String::new());
-        for case in cases(&text) {
-            let example: Vec<&str> = case.source.lines().skip(case.line).collect();
-            let example = example.join("\n");
-            if ![&name, case.expected, &example].iter().any(|t| t.contains(&filter)) {
-                continue;
-            }
-            count += 1;
-            if let Some(m) = mismatch(&case) {
-                let example = example.trim_end();
-                write!(failures, "\ntests/cases/{name}:{}\n{example}\n{m}\n", case.line).unwrap();
+    let texts: Vec<(String, String)> = paths
+        .iter()
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read_to_string(p).unwrap())
+        })
+        .collect();
+    let mut jobs = Vec::new();
+    for (name, text) in &texts {
+        let all = cases(text);
+        assert!(!all.is_empty(), "{name} has no example");
+        jobs.extend(all.into_iter().map(|case| (name, case)));
+    }
+    let example = |case: &Case| {
+        let lines: Vec<&str> = case.source.lines().skip(case.line).collect();
+        lines.join("\n").trim_end().to_string()
+    };
+    jobs.retain(|(name, case)| {
+        [name, case.expected, &example(case)].iter().any(|t| t.contains(&filter))
+    });
+    let count = jobs.len();
+    // Each thread takes the next example, and the failures keep their order.
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut failures = Vec::new();
+        while let Some((name, case)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if let Some(m) = mismatch(case) {
+                let text = format!("\ntests/cases/{name}:{}\n{}\n{m}\n", case.line, example(case));
+                failures.push((*name, case.line, text));
             }
         }
-        assert!(shared < text.lines().count(), "{name} has no example");
-        (count, failures)
+        failures
     };
-    let results: Vec<(usize, String)> = std::thread::scope(|scope| {
-        let threads: Vec<_> = paths.iter().map(|p| scope.spawn(|| run(p))).collect();
-        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut failures: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
-    let count: usize = results.iter().map(|(n, _)| n).sum();
-    let failures: String = results.into_iter().map(|(_, f)| f).collect();
+    failures.sort();
+    let failures: String = failures.into_iter().map(|(_, _, text)| text).collect();
     println!("{count} examples");
     assert!(count > 0, "no example contains {filter:?}");
     assert!(failures.is_empty(), "{failures}");
@@ -153,8 +168,8 @@ fn a_wrong_expectation_is_reported() {
     let examples = [
         ("law l(n): n > 0", vec![0, 4]),
         ("law l(n): n > y", vec![1]),
-        ("law l(n): n + 0 = n", vec![0, 2]),
-        ("law square(n): n * n >= 0", vec![0, 3]),
+        ("law l(n): n + 0 = n proof auto", vec![0, 2]),
+        ("law square(n): n * n >= 0 proof ?", vec![0, 3]),
         ("admit law square(n): n * n >= 0", vec![0]),
         ("law l(n): n > 0\nlaw m(n): n > 1", vec![0]),
         ("law l(n): n > y\nlaw m(n): n > y", vec![]),

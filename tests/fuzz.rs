@@ -6,11 +6,12 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use herbrand::analyse;
+use herbrand::ast::LawProof;
 use herbrand::core::*;
 use herbrand::eval::{Evaluator, Gen, Random};
-use herbrand::kernel::Kernel;
+use herbrand::kernel::{Kernel, Measure};
 use herbrand::verify::Mode;
-use herbrand::{check, prolog, search};
+use herbrand::{check, prolog, script, search};
 
 const PROGRAM: &str = "
 symbol Person
@@ -214,20 +215,41 @@ impl Writer {
                 format!("a(x) -> {body}")
             };
         }
-        let by = match self.0.below(4) {
-            0 if vars.contains(&"l") => " by induction(l)",
-            1 if vars.contains(&"f") => " by induction(f)",
-            2 if vars.contains(&"t") => " by induction(t)",
+        let proof = match self.0.below(6) {
+            0 if vars.contains(&"l") => "induction l\n | []: auto\n | [x1, ..r1]: auto".into(),
+            1 if vars.contains(&"f") => "induction f\n | []: auto\n | [t1, ..f1]: auto".into(),
+            2 if vars.contains(&"t") => "induction t\n auto".into(),
             2 | 3
                 if body.contains("prod(m")
                     || body.contains("sum(n)")
                     || body.contains("double(n)") =>
             {
-                " by induction(n)"
+                "induction n\n auto".into()
             }
-            _ => "",
+            4 | 5 => self.script(&vars),
+            _ => "auto".to_string(),
         };
-        format!("law {name}({}): {body}{by}", vars.join(", "))
+        format!("law {name}({}): {body}\nproof {proof}", vars.join(", "))
+    }
+
+    /// A few tactics chosen without much thought: most of them do not apply.
+    fn script(&mut self, vars: &[&str]) -> String {
+        let mut out = String::new();
+        if self.0.below(3) == 0 {
+            out += &format!("induction {}\n ", self.pick(vars));
+        }
+        for _ in 0..1 + self.0.below(3) {
+            let (a, b) = (self.pick(vars), self.pick(vars));
+            out += &match self.0.below(6) {
+                0 => format!("cases {a}\n "),
+                1 => format!("split {a} = {b}\n "),
+                2 => format!("split {a} >= {}\n ", self.0.below(3)),
+                3 => format!("use fuzz({})\n ", vars.join(", ")),
+                4 => format!("have {a} >= 0\n "),
+                _ => "compute\n ".into(),
+            };
+        }
+        out + self.pick(&["auto", "compute"])
     }
 }
 
@@ -252,20 +274,22 @@ fn fuzz(seed: u64, count: usize, on_derivations: bool) {
             &kernel
         } else {
             fresh = kernel_of(&format!(
-                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l)"
+                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l) proof auto"
             ));
             &fresh
         };
         let start = std::time::Instant::now();
-        let proof = search::prove(
-            k,
-            &law.statement,
-            if on_derivations { &Tactic::Derivation(0) } else { law.tactic.as_ref().unwrap() },
-        );
+        let proof = match &law.proof {
+            _ if on_derivations => {
+                search::induction(k, &law.statement, Measure::Derivation(0), false).ok()
+            }
+            LawProof::Script(script) => script::run(k, law, script).proof,
+            _ => unreachable!("every law of this test has a proof"),
+        };
         if start.elapsed().as_millis() > 500 {
             eprintln!("slow ({:?}): {text}", start.elapsed());
         }
-        let Ok(proof) = proof else { continue };
+        let Some(proof) = proof else { continue };
         k.clone().prove("fuzz", law.statement.clone(), &proof).expect("the kernel accepts it");
         proved += 1;
         let example = Evaluator::new(&program).counterexample(&law.statement);

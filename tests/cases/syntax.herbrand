@@ -32,7 +32,11 @@ rule known(c: Person)
 law l(q): total([{ qty: q, price: 10 }]) = 10 * q
 
 === valid
-law l(t): shipping(t) >= 0 by split(t < 50)
+law l(t): shipping(t) >= 0
+proof
+  split t < 50
+  | yes: auto
+  | no: auto
 
 === valid
 law l(a, x): a = x, total([a]) = 3 -> x.qty != 0
@@ -93,14 +97,14 @@ law l(t): t = 1, t = 2
 === error 1: expected the end of the clause
 law l(t): t = 1 -> t = 1, t = 2
 
-=== error 1: expected `auto`
-law l(t): t = 1 by magic
+=== error 1: expected a tactic
+law l(t): t = 1 proof magic
 
 === error 1: has no proof
-admit law l(t): t = 1 by auto
+admit law l(t): t = 1 proof auto
 
 === error 1: has no proof
-given g(t): t = 1 by auto
+given g(t): t = 1 proof auto
 
 === error 1: an integer after `-`
 law l(t): t = -t

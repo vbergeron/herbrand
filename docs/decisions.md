@@ -33,9 +33,9 @@ guiding reference, especially on removing control from the logic.
 | The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Certificates can multiply constraints | Rules are full of `quantity * price`; checking a product stays simple |
 | An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
-| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
+| Induction on a variable, or on a premise | `induction a` follows a value, `induction even(n)` follows the rule that gave a fact |
 | Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
-| `split` refuses nested calls | "No" would mix "another result" and "no result" |
+| `split` refuses a call that may have no result | "No" would mix "another result" and "no result" |
 | A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
 | An admitted law with a counterexample is an error | Rule 3 of admitted laws |
 | Contradictory `given`s are refused | Everything would be provable. When only empty data satisfies them, it is a warning |
@@ -43,6 +43,10 @@ guiding reference, especially on removing control from the logic.
 | Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
 | A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
 | A `[Nat]` is accepted as an `[Int]`; not implemented yet | Nothing is lost: a value has one shape, and a condition is a relation on it. See `docs/types.md` |
+| An agent writes proofs with tactics, instead of a more and more complex search; see `docs/proofs.md` | It chooses ideas and lemmas better than heuristics, and the kernel checks everything |
+| A law without a proof is a warning, or an error in strict mode; the search runs on it only with `proof auto` | What is proved, and how, can be read in the file; nothing depends on a hidden heuristic |
+| Facts are named in a proof by what they say, not by a number | A proof stays readable, and valid when a premise is added |
+| `proof` replaces `by` | One way to write a proof |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1

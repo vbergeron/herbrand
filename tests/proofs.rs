@@ -52,9 +52,12 @@ fn admitted_laws_are_contagious() {
     let report = proves(
         PRICING,
         "admit law square(n): n * n >= 0
-law one(n): n * n >= 0 -> n * n > -1
-law two(n): n * n > -5, shipping(n) = 5 -> n * n + 5 >= shipping(n) by split(n >= 50)
-law three(n): shipping(n) >= 0",
+law one(n): n * n >= 0 -> n * n > -1 proof auto
+law two(n): n * n > -5, shipping(n) = 5 -> n * n + 5 >= shipping(n)
+proof
+  split n >= 50
+  | no: auto
+law three(n): shipping(n) >= 0 proof auto",
     );
     let status = |i: usize| &report.laws[i].status;
     assert_eq!(*status(0), Status::Admitted);
@@ -65,8 +68,8 @@ law three(n): shipping(n) >= 0",
     let report = proves(
         PRICING,
         "admit law few(c, d): discount(c) = d -> d >= 0
-law uses(c, d): discount(c) = d, d < 0 -> 1 = 2
-law again(c): client(c, Vip) -> discount(c) >= 10",
+law uses(c, d): discount(c) = d, d < 0 -> 1 = 2 proof auto
+law again(c): client(c, Vip) -> discount(c) >= 10 proof auto",
     );
     assert!(matches!(report.laws[2].status, Status::Proved(_)));
 }
@@ -88,6 +91,10 @@ fn outcome(source: &str, mode: Mode) -> (usize, usize) {
 fn what_is_not_proved_is_a_warning_or_an_error() {
     for unproved in [
         "law square(n): n * n >= 0",
+        "law square(n): n * n >= 0 proof auto",
+        "law square(n): n * n >= 0 proof ?",
+        // Without a proof, a law is not proved, even when it is obvious.
+        "law l(n): n + 0 = n",
         // True, but the search cannot tell: no result, then two results.
         "rule f(n: Int): Int\n| only: n * n >= 0 -> f(n) = 1",
         "rule f(n: Int): Int?\n| one: f(_) = 1\n| two: n * n < 0 -> f(n) = 2",
@@ -98,6 +105,7 @@ fn what_is_not_proved_is_a_warning_or_an_error() {
     }
     for refuted in [
         "law l(n): n > 0",
+        "law l(n): n > 0 proof auto",
         "admit law l(n): n > 0",
         "rule f(n: Int): Int\n| only: n > 0 -> f(n) = 1",
         "rule f(n: Int): Int?\n| one: f(_) = 1\n| two: n > 0 -> f(n) = 2",
@@ -120,10 +128,10 @@ fn nothing_relies_on_an_unproved_statement() {
     let report = herbrand::check(
         "rule f(n: Int): Int
 | only: n * n >= 0 -> f(n) = 1
-law square(n): n * n >= 0
-law uses_law(n): n * n > -1
-law uses_promise(n): f(n) = f(n)
-law independent(n): f(n) = 1 -> n * n >= 0",
+law square(n): n * n >= 0 proof auto
+law uses_law(n): n * n > -1 proof auto
+law uses_promise(n): f(n) = f(n) proof auto
+law independent(n): f(n) = 1 -> n * n >= 0 proof auto",
         Mode::Normal,
     )
     .unwrap();
@@ -139,7 +147,7 @@ law independent(n): f(n) = 1 -> n * n >= 0",
 fn a_query_needs_well_defined_rules_only() {
     let rule = "rule f(n: Int): Int\n| only: f(n) = n\n";
     for law in ["law l(n): f(n) > 0", "admit law l(n): f(n) > 0"] {
-        let source = format!("{rule}{law}\nlaw next(n): f(n) >= 1");
+        let source = format!("{rule}{law}\nlaw next(n): f(n) >= 1 proof auto");
         let report = herbrand::check(&source, Mode::Explore).unwrap();
         assert_eq!(report.warnings.len(), 2);
         // A false law must not prove the next one, admitted or not.
@@ -152,8 +160,8 @@ fn a_query_needs_well_defined_rules_only() {
 
 #[test]
 fn a_missing_proof_shows_where_it_stops() {
-    let source = "input i(x: Int)\nlaw l(x): i(x) -> x * x >= 0";
+    let source = "input i(x: Int)\nlaw l(x): i(x) -> x * x >= 0 proof auto";
     let report = herbrand::check(source, Mode::Normal).unwrap();
     let detail = report.warnings[0].detail.as_deref().unwrap();
-    assert_eq!(detail, "stuck, knowing\n    i(x)\nwhen looking for\n    x * x >= 0");
+    assert_eq!(detail, "facts\n  i(x)\ngoal\n  x * x >= 0");
 }

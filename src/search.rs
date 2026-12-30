@@ -14,7 +14,7 @@ use crate::linear;
 use crate::statics::{measures, recursive};
 
 /// Total number of steps for one attempt, tries included.
-const BUDGET: usize = 2_000;
+pub(crate) const BUDGET: usize = 2_000;
 /// Consequences drawn between two case analyses.
 const MAX_CONSEQUENCES: usize = 60;
 /// Theorems applied to values named by theorems, themselves applied to...
@@ -25,7 +25,7 @@ const MAX_MATCHES: usize = 500;
 const MAX_DEPTH: usize = 6;
 
 /// Variables from this number on are placeholders to be found.
-const HOLE: usize = 1 << 40;
+pub(crate) const HOLE: usize = 1 << 40;
 
 /// Where a search stopped.
 #[derive(Debug, Clone)]
@@ -37,63 +37,81 @@ pub struct Stuck {
 
 /// Looks for a proof without the admitted laws first, so that a law depends on
 /// them only when it has to.
-pub fn prove(kernel: &Kernel, statement: &Statement, tactic: &Tactic) -> Result<Proof, Box<Stuck>> {
+pub fn prove(kernel: &Kernel, statement: &Statement) -> Result<Proof, Box<Stuck>> {
+    without_admitted_first(kernel, |admitted| prove_with(kernel, statement, admitted))
+}
+
+/// The same from a point inside a proof, without a new induction.
+pub fn finish(kernel: &Kernel, sequent: &Sequent) -> Result<Proof, Box<Stuck>> {
+    without_admitted_first(kernel, |admitted| {
+        attempt(kernel, admitted, sequent, |search| search.solve(sequent.clone(), State::default()))
+    })
+}
+
+/// Induction on this measure, then the search.
+pub fn induction(
+    kernel: &Kernel,
+    statement: &Statement,
+    measure: Measure,
+    admitted: bool,
+) -> Result<Proof, Box<Stuck>> {
+    let start = kernel.start(statement);
+    attempt(kernel, admitted, &start, |search| search.induction(&start, statement, measure))
+}
+
+fn without_admitted_first(
+    kernel: &Kernel,
+    run: impl Fn(bool) -> Result<Proof, Box<Stuck>>,
+) -> Result<Proof, Box<Stuck>> {
     let any_admitted = kernel.theorems().any(|(_, t)| !t.admitted().is_empty());
-    match prove_with(kernel, statement, tactic, false) {
-        Err(_) if any_admitted => prove_with(kernel, statement, tactic, true),
+    match run(false) {
+        Err(_) if any_admitted => run(true),
         result => result,
     }
 }
 
-fn prove_with(
+fn attempt(
     kernel: &Kernel,
-    statement: &Statement,
-    tactic: &Tactic,
     admitted: bool,
+    start: &Sequent,
+    run: impl Fn(&mut Search) -> Option<Proof>,
 ) -> Result<Proof, Box<Stuck>> {
-    let start = kernel.start(statement);
-    let attempt = |run: &dyn Fn(&mut Search) -> Option<Proof>| {
-        let mut search = Search::new(kernel, admitted);
-        run(&mut search).ok_or_else(|| {
-            Box::new(Stuck {
-                out_of_budget: search.budget == 0,
-                sequent: search.stuck.unwrap_or_else(|| start.clone()),
-            })
+    let mut search = Search::new(kernel, admitted);
+    run(&mut search).ok_or_else(|| {
+        Box::new(Stuck {
+            out_of_budget: search.budget == 0,
+            sequent: search.stuck.unwrap_or_else(|| start.clone()),
         })
-    };
-    let induction = |m: Measure| attempt(&|search| search.induction(&start, statement, m));
-    let on_value = |v: usize| match statement.vars[v].ty.is_integer() {
-        true => Measure::Int(v),
-        false => Measure::Data(v),
-    };
-    match tactic {
-        Tactic::Split(l) => {
-            attempt(&|search| search.branch(&start, Step::Split(l.clone()), |_| State::default()))
-        }
-        Tactic::Induction(v) => induction(on_value(*v)),
-        Tactic::Derivation(i) => induction(Measure::Derivation(*i)),
-        Tactic::Auto => {
-            let mut result = attempt(&|search| search.solve(start.clone(), State::default()));
-            for (v, var) in statement.vars.iter().enumerate() {
-                if result.is_err() && kernel.program().is_inductive(&var.ty) {
-                    result = induction(on_value(v));
-                }
-            }
-            // For a function, induction on its argument already does the same.
-            let recursive = recursive(kernel.program());
-            let relation = |p: &String| kernel.program().preds[p].promise == Promise::None;
-            for (i, h) in statement.hyps.iter().enumerate() {
-                if result.is_err()
-                    && let Lit::Atom(p, _) = h
-                    && recursive.contains(p)
-                    && relation(p)
-                {
-                    result = induction(Measure::Derivation(i)).or(result);
-                }
-            }
-            result
+    })
+}
+
+/// The measure of an induction on this variable.
+pub fn on_value(statement: &Statement, v: usize) -> Measure {
+    if statement.vars[v].ty.is_integer() { Measure::Int(v) } else { Measure::Data(v) }
+}
+
+fn prove_with(kernel: &Kernel, statement: &Statement, admitted: bool) -> Result<Proof, Box<Stuck>> {
+    let start = kernel.start(statement);
+    let mut result =
+        attempt(kernel, admitted, &start, |search| search.solve(start.clone(), State::default()));
+    for (v, var) in statement.vars.iter().enumerate() {
+        if result.is_err() && kernel.program().is_inductive(&var.ty) {
+            result = induction(kernel, statement, on_value(statement, v), admitted);
         }
     }
+    // For a function, induction on its argument already does the same.
+    let recursive = recursive(kernel.program());
+    let relation = |p: &String| kernel.program().preds[p].promise == Promise::None;
+    for (i, h) in statement.hyps.iter().enumerate() {
+        if result.is_err()
+            && let Lit::Atom(p, _) = h
+            && recursive.contains(p)
+            && relation(p)
+        {
+            result = induction(kernel, statement, Measure::Derivation(i), admitted).or(result);
+        }
+    }
+    result
 }
 
 /// What one branch of the search remembers.
@@ -114,9 +132,9 @@ struct State {
 
 /// Steps with a single result, applied one after the other.
 #[derive(Clone)]
-struct Line {
-    sequent: Sequent,
-    steps: Vec<Step>,
+pub(crate) struct Line {
+    pub sequent: Sequent,
+    pub steps: Vec<Step>,
 }
 
 /// A case analysis that would help, after some preparation.
@@ -127,7 +145,7 @@ struct Idea {
 
 /// What remains to be established to reach a goal.
 #[derive(Clone)]
-enum Task {
+pub(crate) enum Task {
     Prove {
         lit: Lit,
         depth: usize,
@@ -141,25 +159,25 @@ enum Task {
     },
 }
 
-type Holes = HashMap<usize, Term>;
+pub(crate) type Holes = HashMap<usize, Term>;
 
-struct Search<'a> {
+pub(crate) struct Search<'a> {
     kernel: &'a Kernel,
     /// The theorems that may be used.
     theorems: Vec<TheoremId>,
     /// The theorem that says that a function always has a result.
-    totality: HashMap<String, TheoremId>,
+    pub totality: HashMap<String, TheoremId>,
     recursive: BTreeSet<String>,
     /// The argument that gets smaller, when it is a natural number.
     counters: HashMap<String, usize>,
-    budget: usize,
-    next_hole: usize,
+    pub budget: usize,
+    pub next_hole: usize,
     ideas: Vec<Idea>,
     stuck: Option<Sequent>,
 }
 
 impl<'a> Search<'a> {
-    fn new(kernel: &'a Kernel, admitted: bool) -> Self {
+    pub(crate) fn new(kernel: &'a Kernel, admitted: bool) -> Self {
         let mut total = HashMap::new();
         for (id, t) in kernel.theorems() {
             if let Some(p) = totality(t.statement()) {
@@ -225,7 +243,7 @@ impl<'a> Search<'a> {
     /// What the kernel wants to see among the hypotheses before this step: that
     /// some values are natural numbers. The error is a condition that does not
     /// follow from the hypotheses.
-    fn notes(&self, s: &Sequent, step: &Step) -> Result<Vec<Step>, Lit> {
+    pub(crate) fn notes(&self, s: &Sequent, step: &Step) -> Result<Vec<Step>, Lit> {
         let mut needed = Vec::new();
         match step {
             Step::Use { source, instance, .. } => {
@@ -255,7 +273,7 @@ impl<'a> Search<'a> {
     }
 
     /// Why the induction hypothesis applies to this instance.
-    fn order(&self, s: &Sequent, instance: &[Term]) -> Option<Vec<Evidence>> {
+    pub(crate) fn order(&self, s: &Sequent, instance: &[Term]) -> Option<Vec<Evidence>> {
         let (measure, bound) = s.induction()?;
         let Measure::Int(v) = measure else { return Some(vec![]) };
         let new = || Expr::Term(instance[v].clone());
@@ -317,7 +335,7 @@ impl<'a> Search<'a> {
         }
         // 2. The goal, or a contradiction with a negative hypothesis.
         self.ideas.clear();
-        if let Some(proof) = self.reach_goal(&line).or_else(|| self.contradict(&line)) {
+        if let Some(proof) = self.reach_goal(&line, MAX_DEPTH).or_else(|| self.contradict(&line)) {
             return Some(chain(line.steps, proof));
         }
         // 3. Reasoning by cases.
@@ -336,29 +354,10 @@ impl<'a> Search<'a> {
     // --- 1. Immediate consequences ---
 
     fn consequence(&mut self, s: &Sequent, state: &mut State) -> Option<Step> {
+        if let Some(step) = immediate(s) {
+            return Some(step);
+        }
         let hyps = s.hyps();
-        for (i, h) in hyps.iter().enumerate() {
-            match h {
-                Lit::Ne(a, b) if a == b => return Some(Step::Irreflexive(i)),
-                Lit::Eq(a, b) if a != b => return Some(Step::Equate(i)),
-                Lit::Atom(p, a) => {
-                    let opposite = Lit::Not(p.clone(), a.clone());
-                    if let Some(j) = hyps.iter().position(|h| *h == opposite) {
-                        return Some(Step::Contradiction(i, j));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(step) = hyps.iter().enumerate().find_map(|(i, h)| replacement(i, h)) {
-            return Some(step);
-        }
-        if let Some(step) = same_integer(hyps) {
-            return Some(step);
-        }
-        if let Some(c) = linear::absurd(hyps) {
-            return Some(Step::Absurd(c));
-        }
         // A hypothesis that only one case can produce, or none.
         for (i, h) in hyps.iter().enumerate() {
             if let Lit::Atom(p, args) = h
@@ -586,14 +585,11 @@ impl<'a> Search<'a> {
 
     // --- 2. Reaching the goal ---
 
-    fn reach_goal(&mut self, line: &Line) -> Option<Proof> {
+    /// With a depth of 0, the cases of the rules are not tried.
+    pub(crate) fn reach_goal(&mut self, line: &Line, depth: usize) -> Option<Proof> {
         let start = Line { sequent: line.sequent.clone(), steps: vec![] };
-        let tasks = start
-            .sequent
-            .goals()
-            .iter()
-            .map(|g| Task::Prove { lit: g.clone(), depth: MAX_DEPTH })
-            .collect();
+        let tasks =
+            start.sequent.goals().iter().map(|g| Task::Prove { lit: g.clone(), depth }).collect();
         let (line, holes) = self.achieve(start, Holes::new(), tasks)?;
         let s = &line.sequent;
         let witness: Vec<Term> =
@@ -630,7 +626,7 @@ impl<'a> Search<'a> {
 
     /// Establishes the tasks in order, trying the possibilities in turn. Fills
     /// the holes, and notes in `ideas` the case analyses that would help.
-    fn achieve(
+    pub(crate) fn achieve(
         &mut self,
         mut line: Line,
         mut holes: Holes,
@@ -949,6 +945,36 @@ impl<'a> Search<'a> {
     }
 }
 
+/// A contradiction, or an equality to apply.
+pub(crate) fn immediate(s: &Sequent) -> Option<Step> {
+    let hyps = s.hyps();
+    for (i, h) in hyps.iter().enumerate() {
+        match h {
+            Lit::Ne(a, b) if a == b => return Some(Step::Irreflexive(i)),
+            Lit::Eq(a, b) if a != b => return Some(Step::Equate(i)),
+            Lit::Atom(p, a) => {
+                let opposite = Lit::Not(p.clone(), a.clone());
+                if let Some(j) = hyps.iter().position(|h| *h == opposite) {
+                    return Some(Step::Contradiction(i, j));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(step) = hyps.iter().enumerate().find_map(|(i, h)| replacement(i, h)) {
+        return Some(step);
+    }
+    if let Some(step) = same_integer(hyps) {
+        return Some(step);
+    }
+    linear::absurd(hyps).map(Step::Absurd)
+}
+
+/// The name of the theorem that says that a function has at most one result.
+pub fn one_result(function: &str) -> String {
+    format!("{function}, one result")
+}
+
 /// The relation that always has a result, if this is what the statement says.
 fn totality(s: &Statement) -> Option<&str> {
     let ([], [Lit::Atom(p, args)], [_]) = (&s.hyps[..], &s.goals[..], &s.ex[..]) else {
@@ -991,7 +1017,7 @@ fn is_number(t: &Term) -> bool {
     matches!(t, Term::Int(_))
 }
 
-fn chain(steps: Vec<Step>, last: Proof) -> Proof {
+pub(crate) fn chain(steps: Vec<Step>, last: Proof) -> Proof {
     steps.into_iter().rev().fold(last, |p, step| Proof { step, children: vec![p] })
 }
 
@@ -1010,14 +1036,14 @@ fn replacement(i: usize, h: &Lit) -> Option<Step> {
 
 /// What the equalities of the hypotheses say about the integers: some variables
 /// are defined in terms of the others.
-struct Definitions {
+pub(crate) struct Definitions {
     values: Vec<(usize, Poly)>,
     /// All the variables of these equalities.
     met: BTreeSet<usize>,
 }
 
 impl Definitions {
-    fn new(hyps: &[Lit]) -> Option<Self> {
+    pub(crate) fn new(hyps: &[Lit]) -> Option<Self> {
         let mut out = Definitions { values: vec![], met: BTreeSet::new() };
         for h in hyps {
             let Lit::Cmp(Cmp::Eq, a, b) = h else { continue };
@@ -1041,7 +1067,7 @@ impl Definitions {
     }
 
     /// A variable that has this value.
-    fn name(&self, value: &Expr) -> Option<usize> {
+    pub(crate) fn name(&self, value: &Expr) -> Option<usize> {
         let p = self.expand(Poly::of(value)?)?;
         self.met.iter().copied().find(|v| self.expand(variable(*v)).as_ref() == Some(&p))
     }
@@ -1082,7 +1108,7 @@ fn same_integer(hyps: &[Lit]) -> Option<Step> {
 }
 
 /// Solves `a = b` for `x`, when `x` appears once, alone, with coefficient 1 or -1.
-fn isolate(a: &Expr, b: &Expr, x: usize) -> Option<Expr> {
+pub(crate) fn isolate(a: &Expr, b: &Expr, x: usize) -> Option<Expr> {
     let poly = Poly::of(a)?.add_scaled(&Poly::of(b)?, -1)?;
     let with_x: Vec<_> = poly.terms().filter(|(m, _)| m.contains(&x)).collect();
     let [(m, k)] = with_x.as_slice() else { return None };
@@ -1111,7 +1137,7 @@ fn isolate(a: &Expr, b: &Expr, x: usize) -> Option<Expr> {
 }
 
 /// Why a literal without holes holds, if this is immediate.
-fn evidence(s: &Sequent, l: &Lit) -> Option<Evidence> {
+pub(crate) fn evidence(s: &Sequent, l: &Lit) -> Option<Evidence> {
     if let Some(i) = s.hyps().iter().position(|h| h == l) {
         return Some(Evidence::Hyp(i));
     }
@@ -1130,7 +1156,7 @@ fn ground(t: &Term) -> bool {
 }
 
 /// Makes `a` and `b` equal by filling holes only.
-fn fill(a: &Term, b: &Term, holes: &mut Holes, is_hole: &dyn Fn(usize) -> bool) -> bool {
+pub(crate) fn fill(a: &Term, b: &Term, holes: &mut Holes, is_hole: &dyn Fn(usize) -> bool) -> bool {
     match (resolve(a, holes), resolve(b, holes)) {
         (a, b) if a == b => true,
         (Term::Var(v), t) | (t, Term::Var(v)) if is_hole(v) => {

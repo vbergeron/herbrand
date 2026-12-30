@@ -3,7 +3,7 @@
 ```
 source
   |  parse, types, modes, stratification, termination
-  +--> proof search --> kernel --> report
+  +--> tactics, search --> kernel --> report
   +--> evaluator --> counterexamples
   +--> Prolog emitter --> SWI-Prolog
 ```
@@ -16,6 +16,7 @@ Checking needs no Prolog installation. Running does.
 | `lower`, `core` | Core language: relations and clauses only | yes |
 | `statics` | Modes, negation, termination | yes |
 | `kernel` | Checks proofs, builds theorems | yes |
+| `script` | Turns tactics into steps of the kernel | no |
 | `search`, `linear` | Finds proofs and arithmetic certificates | no |
 | `verify` | States the promises and runs the proofs | yes |
 | `eval` | Reference evaluator and counterexamples | no |
@@ -26,7 +27,8 @@ Three outcomes are possible for a law, and for the result promised by a rule:
 | | Normal mode | `--strict`, for releases |
 | --- | --- | --- |
 | Proved | accepted | accepted |
-| Neither proved nor refuted | warning | error |
+| Neither proved nor refuted, or without a proof | warning | error |
+| Proved, with a part of the proof that is not needed | warning | error |
 | Refuted by a counterexample | error | error |
 
 `--strict` also refuses every `admit law`. An unproved statement is never used in
@@ -35,7 +37,7 @@ warnings. `query` also runs it when a law is false, with a warning: a law does n
 change what the rules compute. A rule that breaks its promise is always refused.
 
 `--explain` shows where a missing proof stops: what is known, and what is still
-to prove.
+to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs.md).
 
 ## Emitted Prolog
 

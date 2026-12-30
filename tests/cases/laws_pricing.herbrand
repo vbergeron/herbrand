@@ -28,99 +28,111 @@ admit law l(t): shipping(t) = 5
 # --- Associativity of concatenation ---
 
 === proved
-law assoc(a, b, c): total((a ++ b) ++ c) = total(a ++ (b ++ c))
+law assoc(a, b, c): total((a ++ b) ++ c) = total(a ++ (b ++ c)) proof auto
 
 === proved
-law sum(a, b): total(a ++ b) = total(a) + total(b)
-law swap(a, b): total(a ++ b) = total(b ++ a)
+law sum(a, b): total(a ++ b) = total(a) + total(b) proof auto
+law swap(a, b): total(a ++ b) = total(b ++ a) proof auto
 
 # --- False laws stay unproved ---
 
 === false: is false
-law g1(c): client(c, Vip) -> discount(c) = 0
+law g1(c): client(c, Vip) -> discount(c) = 0 proof auto
 
 === false: is false
-law g2(c): discount(c) = 10
+law g2(c): discount(c) = 10 proof auto
 
 === false: is false
-law g3(c): discount(c) = discount(c)
+law g3(c): discount(c) = discount(c) proof auto
 
 === false: is false
-law g4(c, d): discount(c) = discount(d)
+law g4(c, d): discount(c) = discount(d) proof auto
 
 === false: is false
-law g5(t): shipping(t) <= 4
+law g5(t): shipping(t) <= 4 proof auto
 
 === false: is false
-law g6(l): total(l) >= 0
+law g6(l): total(l) >= 0 proof auto
 
 === false: is false
-law g7(a, b): total(a ++ b) = total(a)
+law g7(a, b): total(a ++ b) = total(a) proof auto
 
 === false: is false
-law g8(c): not client(c, Vip) -> discount(c) = 0
+law g8(c): not client(c, Vip) -> discount(c) = 0 proof auto
 
 === false: is false
-law g9(c): discount(c) != 3
+law g9(c): discount(c) != 3 proof auto
 
 # --- Hypotheses are used and needed ---
 
 === false: is false
-law l(c, s, t): client(c, s), client(c, t) -> s = t
+law l(c, s, t): client(c, s), client(c, t) -> s = t proof auto
 
 === proved
 given g(c, s, t): client(c, s), client(c, t) -> s = t
-law l(c, s, t): client(c, s), client(c, t) -> s = t
+law l(c, s, t): client(c, s), client(c, t) -> s = t proof auto
 
 # --- Laws of the prototype ---
 
 === proved
-law discount_unique(c, x, y): discount(c) = x, discount(c) = y -> x = y
+law discount_unique(c, x, y): discount(c) = x, discount(c) = y -> x = y proof auto
 
 === proved
-law total_unique(l, x, y): total(l) = x, total(l) = y -> x = y
+law total_unique(l, x, y): total(l) = x, total(l) = y -> x = y proof auto
 
 === proved
-law shipping_total(t): shipping(t) = shipping(t)
+law shipping_total(t): shipping(t) = shipping(t) proof auto
 
 === proved
-law discount_total(c): client(c, Standard) -> discount(c) = discount(c)
+law discount_total(c): client(c, Standard) -> discount(c) = discount(c) proof auto
 
 === proved
-law discount_total_split(c): client(c, Standard) -> discount(c) = discount(c) by split(client(c, Vip))
+law discount_total_split(c): client(c, Standard) -> discount(c) = discount(c)
+proof
+  split client(c, Vip)
+  | yes: auto
+  | no: auto
 
 === proved
-law not_vip(c): discount(c) = 0 -> not client(c, Vip)
+law not_vip(c): discount(c) = 0 -> not client(c, Vip) proof auto
 
 === proved
-law concat_nil(a, l): total(a) = total(a), a ++ [] = l -> l = a by induction(a)
+law concat_nil(a, l): total(a) = total(a), a ++ [] = l -> l = a
+proof
+  induction a
+  | []: auto
+  | [x, ..r]: auto
 
 === proved
-law concat_nil_direct(a): total(a) = total(a) -> a ++ [] = a
+law concat_nil_direct(a): total(a) = total(a) -> a ++ [] = a proof auto
 
 === proved
-law concat_assoc(a, b, c): total(a) = total(a) -> (a ++ b) ++ c = a ++ (b ++ c)
+law concat_assoc(a, b, c): total(a) = total(a) -> (a ++ b) ++ c = a ++ (b ++ c) proof auto
 
 === proved
-law same_total(o, l, m, c): order(o, c, l), order(o, c, m), l = m -> total(l) = total(m)
+law same_total(o, l, m, c): order(o, c, l), order(o, c, m), l = m -> total(l) = total(m) proof auto
 
 === proved
-law shipping_bounds(t, f): shipping(t) = f -> f >= 0
+law shipping_bounds(t, f): shipping(t) = f -> f >= 0 proof auto
 
 === proved
-law shipping_upper(t, f): shipping(t) = f -> f <= 5
+law shipping_upper(t, f): shipping(t) = f -> f <= 5 proof auto
 
 === proved
-law still_total(l): total([{ qty: 2, price: 10 }, ..l]) = 20 + total(l)
+law still_total(l): total([{ qty: 2, price: 10 }, ..l]) = 20 + total(l) proof auto
 
 === proved
-law total_positive(q, t): total([{ qty: q, price: 10 }]) = t, q >= 1 -> t >= 10
+law total_positive(q, t): total([{ qty: q, price: 10 }]) = t, q >= 1 -> t >= 10 proof auto
 
 === proved
-law total_concat(a, b): total(a ++ b) = total(a) + total(b) by induction(a)
+law total_concat(a, b): total(a ++ b) = total(a) + total(b)
+proof
+  induction a
+  | []: auto
+  | [x, ..r]: auto
 
 === proved
-law total_concat_auto(a, b): total(a ++ b) = total(a) + total(b)
+law total_concat_auto(a, b): total(a ++ b) = total(a) + total(b) proof auto
 
 === proved
-law invoice_vip(o, c, l, i): order(o, c, l), client(c, Vip), i = { total: total(l), discount: 10, shipping: shipping(total(l)) } -> invoice(o, i)
+law invoice_vip(o, c, l, i): order(o, c, l), client(c, Vip), i = { total: total(l), discount: 10, shipping: shipping(total(l)) } -> invoice(o, i) proof auto

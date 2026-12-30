@@ -1,0 +1,394 @@
+# Proofs written with tactics.
+
+symbol Person
+type Segment = Vip | Standard | Other
+type Line = { qty: Int, price: Int }
+type Tree = { size: Nat, children: [Tree] }
+input client(id: Person, segment: Segment)
+given one_segment(c, s, t): client(c, s), client(c, t) -> s = t
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: n >= 1 -> sum(n) = n + sum(n - 1)
+rule shipping(t: Int): Int
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
+rule discount(c: Person): Int?
+| vip: client(c, Vip) -> discount(c) = 10
+| std: client(c, Standard), not client(c, Vip) -> discount(c) = 0
+rule total(ls: [Line]): Int
+| empty: total([]) = 0
+| next: total([l, ..rest]) = l.qty * l.price + total(rest)
+rule prefix(a: [Line], b: [Line])
+| none: prefix([], _)
+| next: prefix(a, b) -> prefix([x, ..a], [x, ..b])
+rule weight(t: Tree): Nat
+| only: weight(t) = t.size
+rule rate(s: Segment): Int
+| vip: rate(Vip) = 20
+| rest: s != Vip -> rate(s) = 0
+
+# --- Accepted ---
+
+=== proved
+law alternate(n): even(n) -> not even(n + 1)
+proof
+  induction even(n)
+  | zero:
+    split even(1)
+    cases even(1)
+  | next:
+    use alternate(n - 2)
+    split even(n + 1)
+    cases even(n + 1)
+
+# The search does not find this one.
+=== proved
+law difference(a, b): even(a), even(a + b), b >= 0 -> even(b)
+proof
+  induction even(a)
+  | next:
+    cases even(a + b)
+    use difference(a - 2, b)
+
+=== proved
+law shipping_bounded(t): shipping(t) <= 5
+proof
+  split t >= 50
+  | yes: compute
+  | no: compute
+
+=== proved
+law by_the_rule(t): shipping(t) <= 5
+proof
+  cases shipping(t)
+
+=== proved
+law total_concat(a, b): total(a ++ b) = total(a) + total(b)
+proof
+  induction a
+  | []: compute
+  | [x, ..r]:
+    use total_concat(r, b)
+    compute
+
+# On an integer there is no branch: the hypothesis is about all the smaller ones.
+=== proved
+law gauss(n): 2 * sum(n) = n * n + n
+proof
+  induction n
+  split n = 0
+  | yes: compute
+  | no:
+    use gauss(n - 1)
+    compute
+
+=== proved
+law trans(a, b, c): prefix(a, b), prefix(b, c) -> prefix(a, c)
+proof
+  induction a
+  | []: use prefix.none([], c)
+  | [x, ..r]:
+    cases prefix([x, ..r], b)
+    | next with b = s:
+      cases prefix([x, ..s], c)
+      | next with b = t:
+        use trans(r, s, t)
+        use prefix.next([x, ..r], [x, ..t])
+
+=== unproved: the case `next` has a variable `b`, already used
+law trans(a, b, c): prefix(a, b), prefix(b, c) -> prefix(a, c)
+proof
+  induction a
+  | []: use prefix.none([], c)
+  | [x, ..r]:
+    cases prefix([x, ..r], b)
+    auto
+
+=== proved
+law two_more(n): even(n) -> even(n + 2)
+proof
+  use even.next(n + 2)
+
+# A case of a rule, with the condition that it needs.
+=== proved
+law ten(c): client(c, Vip) -> discount(c) = 10
+proof
+  use discount.vip(c)
+
+=== proved
+law one_line(q, p): q >= 1, p >= 0 -> total([{ qty: q, price: p }]) >= p
+proof
+  compute
+
+=== proved
+law sixteen(a, b, c, d): a >= 2, b >= 2, c >= 2, d >= 2 -> a * b * c * d >= 16
+proof
+  have a * b >= 4
+
+# A law about the fields of a record, used on a whole record.
+=== proved
+law of_line(l): total([l]) = l.qty * l.price
+proof
+  compute
+law of_vip(l): l.qty = 2 -> total([l]) = 2 * l.price
+proof
+  use of_line(l)
+
+=== proved
+law known(s): rate(s) <= 20
+proof
+  cases s
+  | Vip: compute
+  | Standard: compute
+  | Other: compute
+
+=== proved
+law inside(t): weight(t) = t.size
+proof
+  compute
+
+# --- Without a proof ---
+
+=== unproved: the law l has no proof
+law l(t): t = t + 0
+
+=== false: the law l is false
+law l(t): shipping(t) = 5
+
+=== false: the law l is false
+law l(t): shipping(t) = 5
+proof
+  ?
+
+# --- Unfinished ---
+
+=== unproved: left to write
+law l(n): shipping(n) <= 5
+proof ?
+
+=== unproved: the branch `no` is missing
+law l(t): shipping(t) <= 5
+proof
+  split t >= 50
+  | yes: compute
+
+=== unproved: this branch is not finished
+law l(n): even(n) -> even(n + 2)
+proof
+  have n >= 0
+
+# --- Wrong use of a law ---
+
+=== unproved: `even(n)` is not smaller than the premise of the induction
+law alternate(n): even(n) -> not even(n + 1)
+proof
+  induction even(n)
+  | zero:
+    split even(1)
+    cases even(1)
+  | next: use alternate(n)
+
+=== unproved: `[x, ..r]` is not a part of `[x, ..r]`
+law l(a, b): total(a ++ b) = total(a) + total(b)
+proof
+  induction a
+  | []: compute
+  | [x, ..r]: use l([x, ..r], b)
+
+=== unproved: at least 0 and less than `n`
+law l(n): shipping(n) <= 5
+proof
+  induction n
+  use l(n)
+
+=== unproved: `n - 1` is at least 0 and less than `n`
+law l(n): shipping(n) <= 5
+proof
+  induction n
+  use l(n - 1)
+
+=== unproved: `l` is used in its own proof
+law l(n): shipping(n) <= 5
+proof
+  use l(n)
+
+=== unproved: `discount.vip` needs `client(c, Vip)`
+law l(c): client(c, Standard) -> discount(c) = discount(c)
+proof
+  use discount.vip(c)
+
+=== unproved: `even.next` needs `n >= 2`
+law l(n): even(n) -> even(n + 2)
+proof
+  use even.next(n)
+
+=== unproved: there is no law or `given` called `other`
+law l(n): even(n) -> even(n + 2)
+proof
+  use other(n)
+
+=== unproved: the rule `even` has no case `last`
+law l(n): even(n) -> even(n + 2)
+proof
+  use even.last(n)
+
+=== unproved: takes 1 values, found 2
+law l(n): even(n) -> even(n + 2)
+proof
+  use even.next(n, n)
+
+# --- Wrong tactics ---
+
+=== unproved: `even(n + 1)` is not among the facts
+law l(n): even(n) -> not even(n + 1)
+proof
+  cases even(n + 1)
+
+=== unproved: how an input is produced
+law l(c, s): client(c, s), client(c, Vip), s != Standard -> s != Other
+proof
+  cases client(c, s)
+
+=== unproved: cannot show `t <= 5`
+law l(t): shipping(t) <= 5
+proof
+  have t <= 5
+
+=== unproved: `have` takes a comparison
+law l(n): even(n) -> even(n + 2)
+proof
+  have even(n)
+
+=== unproved: finds nothing that leaves a single case
+law l(n): even(n) -> even(n + 2)
+proof
+  compute
+
+=== unproved: must be the first tactic
+law l(n): even(n) -> even(n + 2)
+proof
+  split n = 0
+  | yes: induction n
+  | no: use even.next(n + 2)
+
+=== unproved: not a premise of the law
+law l(n): even(n) -> even(n + 2)
+proof
+  induction sum(n)
+
+=== unproved: no smaller value can be found inside `c`
+law l(c): client(c, Vip) -> discount(c) = 10
+proof
+  induction c
+
+=== unproved: `z` is not known here
+law l(n): even(n) -> even(n + 2)
+proof
+  split z = 0
+
+=== unproved: expected a value of type Int, found Segment
+law l(n): even(n) -> even(n + 2)
+proof
+  split n = Vip
+
+=== unproved: `discount(c)` may have no result
+law l(c): client(c, Vip) -> discount(c) = 10
+proof
+  split discount(c) >= 1
+
+=== unproved: `split` takes a condition without `not`
+law l(n): even(n) -> even(n + 2)
+proof
+  split not even(n)
+
+# --- Wrong branches ---
+
+=== unproved: there is no case `last` here
+law l(n): even(n) -> even(n + 2)
+proof
+  cases even(n)
+  | zero:
+    use even.zero(0)
+    use even.next(2)
+  | next: use even.next(n + 2)
+  | last: compute
+
+=== unproved: the branch `next` is written twice
+law l(n): even(n) -> even(n + 2)
+proof
+  split n = 7
+  | yes: use even.next(9)
+  | no:
+    cases even(n)
+    | zero: use even.next(2)
+    | next: use even.next(n + 2)
+    | next: use even.next(n + 2)
+
+=== unproved: the name `b` is taken
+law l(a, b): total(a ++ b) = total(a) + total(b)
+proof
+  induction a
+  | []: auto
+  | [b, ..r]: auto
+
+=== unproved: induction on an integer has no branch
+law l(n): shipping(n) <= 5
+proof
+  induction n
+  | yes: compute
+
+# --- Proved, with something to remove ---
+
+=== unproved: nothing is left to prove here
+law l(n): n >= 3 -> n >= 2
+proof
+  split n = 4
+
+=== unproved: the branch `no` closes by itself
+law l(t): t >= 10 -> shipping(t) <= 5
+proof
+  split t >= 5
+  | yes: auto
+  | no: auto
+
+# --- Form ---
+
+=== error 3: expected a tactic, found `magic`
+law l(t): t = 1
+proof
+  magic
+
+=== error 3: expected the end of the line
+law l(t): t = 1
+proof
+  compute compute
+
+=== error 5: does not make cases
+law l(t): t = 1
+proof
+  split t = 1
+  | yes: auto
+   | no: auto
+
+=== error 5: not aligned
+law l(t): t = 1
+proof
+  split t = 1
+    | yes: auto
+  | no: auto
+
+=== error 5: not inside its branch
+law l(t): t = 1
+proof
+  split t = 1
+  | yes: auto
+  auto
+
+=== error 4: not the name of a branch
+law l(t): t = 1
+proof
+  split t = 1
+  | [1, ..r]: auto

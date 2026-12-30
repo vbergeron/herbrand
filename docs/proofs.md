@@ -1,0 +1,177 @@
+# Writing proofs
+
+Status: **decided** by the owner, and implemented, except the proofs of promises. The
+core is checked in Rocq, in [`formal/Script.v`](../formal/Script.v).
+
+- An agent writes proofs with tactics, instead of a search that keeps growing.
+- **A law without a proof is a warning, or an error with `--strict`.** The search never
+  runs on a law by itself: one writes `proof auto`.
+- Every command checks the proofs: `check`, `prove`, `emit` and `query`.
+
+## Why
+
+An agent is good at what the search does badly: choosing an idea, and stating the law
+that is missing. It may be wrong as often as it likes, since the kernel checks every
+step. In exchange, a proof must be written, readable, and quick to check again.
+
+The search proves `even(n) -> not even(n + 1)` with more than 100 steps, by
+trying small numbers one after the other. The idea takes 8 lines:
+
+```
+law alternate(n): even(n) -> not even(n + 1)
+proof
+  induction even(n)
+  | zero:
+    split even(1)
+    cases even(1)
+  | next:
+    use alternate(n - 2)
+    split even(n + 1)
+    cases even(n + 1)
+```
+
+## Tactics
+
+| Tactic | Effect |
+| --- | --- |
+| `induction a`, `induction even(n)` | First line only. On a variable or on a premise; one branch for each constructor or case. On an integer there is no branch: the law can be used for any smaller value from 0 |
+| `cases a`, `cases even(n)` | How was this value built? Which case gave this fact? |
+| `split t >= 50` | Two branches, `yes` and `no` |
+| `use name(x, y)` | An instance of a law, a `given`, a case (`shipping.free(t)`), or the law itself under induction |
+| `have x <= y` | A consequence of the facts, by arithmetic. Anything harder is a separate law |
+| `compute` | Opens the calls that only one case can answer |
+| `auto` | The search, on what is left. As the only tactic, it also tries the possible inductions |
+| `?` | Not finished: shows what is left |
+
+Four rules replace the rest:
+
+1. **Facts are named by what they say**, never by a number: `cases even(n)`, not
+   `cases H3`. The result of a call is written as the call. Two integers are the same
+   when arithmetic shows it.
+2. **A branch that closes by itself is not written.** It closes when the goal is among
+   the facts, when facts contradict each other, or by arithmetic. In `alternate`,
+   `split even(1)` leaves one branch, so the script continues on the next line.
+3. **The other branches are named**, after the cases of the rule or the constructor.
+   A branch that is missing or unknown is an error. Adding a case to a rule thus points
+   to the proofs that must consider it.
+4. **Equalities are applied at once**, and a value such as `n - 2` needs no name.
+
+A branch where nothing is left, or lines after the end of a proof, are reported: remove
+them.
+
+New variables take the names of the rule, or of the pattern: `| [x, ..r]:`. If a name
+is taken, the branch must rename it: `| next with b = s:`. It need not when the value can
+be written another way, such as `n - 2`.
+
+`use` a case with the arguments of the rule, not its variables: `use even.next(n + 2)`
+gives `even(n + 2)`.
+
+One tactic per line. The `|` of the branches of one tactic are in the same column, and
+what belongs to a branch is on its right.
+
+The search does not find this one:
+
+```
+law difference(a, b): even(a), even(a + b), b >= 0 -> even(b)
+proof
+  induction even(a)
+  | next:
+    cases even(a + b)
+    use difference(a - 2, b)
+```
+
+Two more examples:
+
+```
+law shipping_bounded(t): shipping(t) <= 5
+proof
+  split t >= 50
+  | yes: compute
+  | no: compute
+
+law total_concat(a, b): total(a ++ b) = total(a) + total(b)
+proof
+  induction a
+  | []: compute
+  | [x, ..r]:
+    use total_concat(r, b)
+    compute
+```
+
+## What stays automatic
+
+- **Arithmetic.** Nobody wants to write that `t >= 50` and `t < 50` contradict each
+  other. The solver gives a certificate, and the kernel checks it.
+- **Counterexamples.** A law that is not proved is tested on small data. If it is false,
+  only that is reported: no agent should work on a false law.
+- **The promises of the rules**, tried by the search.
+
+`auto` receives no new heuristics, and can shrink later.
+
+## The loop of an agent
+
+There is no session to keep open. The agent edits the file and runs:
+
+```
+$ herbrand prove rules.herbrand alternate
+warning: the law alternate: `even(n)` is not smaller than the premise of the induction
+  --> rules.herbrand:12:9
+   |
+12 |     use alternate(n)
+   |         ^^^^^^^^^
+   help: smaller: `even(n - 2)`
+
+facts
+  n >= 0
+  even(n)
+  n - 2 >= 0
+  n >= 2
+  even(n - 2)      (smaller)
+goal
+  not even(n + 1)
+
+UNPROVED  alternate
+```
+
+- All the branches are reported at once, each with its first error or its `?`.
+- A message says what is missing: the premise that is not among the facts, or the
+  branch that is not covered.
+- A law that is not proved is never used by another.
+- The command succeeds only when the law is proved. `--json` gives the same content.
+- `check --explain` shows the same thing for all the laws.
+
+## Promises
+
+`rule total(ls: [Line]): Int` states two laws: there is a result, and only one. The search
+tries them. *Not implemented yet*: when it fails, the proof is written after the rule: `proof total: exists` or `proof total: unique`, then tactics.
+
+## What Rocq says
+
+A tactic is translated to a step of the kernel, so it can add no trust. `Script.v`
+proves four things about this translation:
+
+| Property | Theorem | Consequence |
+| --- | --- | --- |
+| A finished script proves a true law, even if the solver is wrong | `script_ok` | Neither the tactics nor the solver are trusted |
+| Closing every `?` closes the proof | `enough` | What the agent sees is all that is left |
+| A finished script stays finished when facts are added | `robust` | One more premise in a law does not break its proof |
+| Whatever the kernel accepts has a script | `complete` | Naming facts by what they say loses nothing |
+
+The last two assume a solver that finds a certificate whenever there is one. The real
+one has limits: then `have` helps it. They also impose one rule on the implementation:
+**when the same fact is known twice, take the smaller derivation**, or an induction
+that is allowed would be refused.
+
+`Examples.v` runs `alternate` as such a script. Its steps are smaller than the ones
+above: rule 2, rule 4, `compute`, names and syntax are not modelled. A mistake there
+can refuse a good proof, not accept a bad one.
+
+## Steps
+
+1. `proof` blocks, the tactics, and `herbrand prove`. **Done**: `src/script.rs`, with
+   the examples in `tests/cases/scripts.herbrand` and random scripts in `tests/fuzz.rs`.
+2. **Next**: proofs of promises, as above.
+3. An agent proves laws about real rules. What it struggles with decides what comes
+   next: a tactic, a message, or a type.
+
+The kernel did not change.

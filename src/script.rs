@@ -1,0 +1,1008 @@
+//! Runs the proofs written with tactics.
+//!
+//! Each tactic becomes steps of the kernel, which checks them again at the end:
+//! a mistake here can only lose a proof. After each tactic, equalities are
+//! applied, and a branch is closed when its goal or a contradiction is among the
+//! facts, up to linear arithmetic.
+
+mod terms;
+mod view;
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+use crate::ast::{self, Branch, ExprKind, Label, Script, Tactic, TacticKind};
+use crate::core::*;
+use crate::diag::{Diag, Span};
+use crate::kernel::*;
+use crate::linear;
+use crate::search::*;
+
+/// Facts opened by one `compute`.
+const MAX_OPENED: usize = 50;
+
+type Res<T> = Result<T, Diag>;
+
+pub struct Outcome {
+    /// `None` when there are problems.
+    pub proof: Option<Proof>,
+    /// What prevents the proof, at most one for each branch.
+    pub problems: Vec<Diag>,
+    /// Parts of the script that are not needed.
+    pub superfluous: Vec<Diag>,
+}
+
+pub fn run(kernel: &Kernel, law: &Law, script: &Script) -> Outcome {
+    let search = Search::new(kernel, true);
+    let mut r = Runner { kernel, law, search, problems: vec![], superfluous: vec![] };
+    let proof = r.start(script);
+    let proof = if r.problems.is_empty() { proof } else { None };
+    Outcome { proof, problems: r.problems, superfluous: r.superfluous }
+}
+
+/// A step above a point of the proof, with the proofs of its other branches.
+struct Frame {
+    step: Step,
+    before: Vec<Proof>,
+    after: Vec<Proof>,
+}
+
+/// One point of a proof under construction.
+struct Node {
+    sequent: Sequent,
+    /// The steps since the last branches.
+    frames: Vec<Frame>,
+    names: BTreeMap<String, Term>,
+    /// The variables brought by the last case analysis, not named yet.
+    fresh: Vec<(String, Term)>,
+    /// The facts that `compute` has opened.
+    opened: HashSet<usize>,
+}
+
+impl Node {
+    fn close(self, last: Proof) -> Proof {
+        self.frames.into_iter().rev().fold(last, |p, f| {
+            let children = f.before.into_iter().chain([p]).chain(f.after).collect();
+            Proof { step: f.step, children }
+        })
+    }
+
+    fn known(&self, v: usize) -> bool {
+        self.sequent.var_type(v).is_some()
+    }
+}
+
+enum State {
+    Closed(Proof),
+    Open(Node),
+}
+
+/// The name of a case, its new variables, and the values that it gives.
+type Case = (String, Vec<(String, Term)>, HashMap<usize, Term>);
+
+/// One result of a case analysis.
+struct Child {
+    /// The name of its branch, as an example.
+    label: String,
+    state: State,
+}
+
+struct Runner<'a> {
+    kernel: &'a Kernel,
+    law: &'a Law,
+    search: Search<'a>,
+    problems: Vec<Diag>,
+    superfluous: Vec<Diag>,
+}
+
+impl<'a> Runner<'a> {
+    fn program(&self) -> &'a Program {
+        self.kernel.program()
+    }
+
+    fn start(&mut self, script: &Script) -> Option<Proof> {
+        let statement = &self.law.statement;
+        let node = Node {
+            sequent: self.kernel.start(statement),
+            frames: vec![],
+            names: self.law.header.iter().cloned().collect(),
+            fresh: vec![],
+            opened: HashSet::new(),
+        };
+        let first = &script.tactics[0];
+        match &first.kind {
+            TacticKind::Auto => match prove(self.kernel, statement) {
+                Ok(proof) => {
+                    self.not_needed(script, 1);
+                    Some(proof)
+                }
+                Err(_) => {
+                    let state = self.settle(node);
+                    let node = self.open(state)?;
+                    self.problem(&node, Diag::new(first.span, "`auto` does not find a proof").help(
+                        "write the first tactic yourself: `induction`, `cases`, `split` or `use`",
+                    ))
+                }
+            },
+            TacticKind::Induction(e) => {
+                let names = node.names.clone();
+                match self.induction(node, e) {
+                    Ok((node, step, children)) => self.go_on(node, step, children, script, 0),
+                    Err(d) => {
+                        let sequent = self.kernel.start(statement);
+                        let (frames, fresh, opened) = (vec![], vec![], HashSet::new());
+                        let node = Node { sequent, frames, names, fresh, opened };
+                        self.problem(&node, d)
+                    }
+                }
+            }
+            kind => match self.settle(node) {
+                State::Closed(proof) => {
+                    // Something must be written.
+                    self.not_needed(script, usize::from(matches!(kind, TacticKind::Compute)));
+                    Some(proof)
+                }
+                State::Open(node) => self.run(node, script, 0, first.span),
+            },
+        }
+    }
+
+    fn open(&mut self, state: State) -> Option<Node> {
+        match state {
+            State::Open(node) => Some(node),
+            State::Closed(_) => None,
+        }
+    }
+
+    fn problem<T>(&mut self, node: &Node, d: Diag) -> Option<T> {
+        self.problems.push(Diag { detail: Some(self.show(node)), ..d });
+        None
+    }
+
+    fn not_needed(&mut self, script: &Script, from: usize) {
+        let span = script.tactics.get(from).map(|t| t.span);
+        if let Some(span) = span.or_else(|| script.branches.first().map(|b| b.span)) {
+            let d = Diag::new(span, "nothing is left to prove here");
+            self.superfluous.push(d.help("remove the rest of this branch"));
+        }
+    }
+
+    // --- Structure of a script ---
+
+    /// Runs the tactics from the number `i`.
+    fn run(&mut self, node: Node, script: &Script, i: usize, last: Span) -> Option<Proof> {
+        let Some(tactic) = script.tactics.get(i) else {
+            if let Some(b) = script.branches.first() {
+                return self.problem(
+                    &node,
+                    Diag::new(b.span, "the last tactic does not make cases: there is no branch"),
+                );
+            }
+            return self.problem(&node, Diag::new(last, "this branch is not finished"));
+        };
+        let copy = |n: &Node| Node {
+            sequent: n.sequent.clone(),
+            frames: vec![],
+            names: n.names.clone(),
+            fresh: vec![],
+            opened: HashSet::new(),
+        };
+        let before = copy(&node);
+        match self.apply_tactic(node, tactic) {
+            Ok(Applied::Done(proof)) => {
+                self.not_needed(script, i + 1);
+                Some(proof)
+            }
+            Ok(Applied::One(node)) => self.run(node, script, i + 1, tactic.span),
+            Ok(Applied::Cases(node, step, children)) => self.go_on(node, step, children, script, i),
+            Err(d) => self.problem(&before, d),
+        }
+    }
+
+    /// After the tactic number `i`, which made these cases.
+    fn go_on(
+        &mut self,
+        node: Node,
+        step: Step,
+        children: Vec<Child>,
+        script: &Script,
+        i: usize,
+    ) -> Option<Proof> {
+        let span = script.tactics[i].span;
+        let last = i + 1 == script.tactics.len();
+        let open = children.iter().filter(|c| matches!(c.state, State::Open(_))).count();
+        if last && !script.branches.is_empty() {
+            return self.branches(node, step, children, script, span);
+        }
+        if open == 0 {
+            self.not_needed(script, i + 1);
+        }
+        let labels: Vec<String> = children
+            .iter()
+            .filter(|c| matches!(c.state, State::Open(_)))
+            .map(|c| format!("`| {}:`", c.label))
+            .collect();
+        let mut proofs = Vec::new();
+        for c in children {
+            let proof = match c.state {
+                State::Closed(proof) => Some(proof),
+                State::Open(mut child) if open == 1 => {
+                    let named = self.name_fresh(&mut child, &c.label, None, &[], span);
+                    match named {
+                        Err(d) if !last => self.problem(&child, d),
+                        _ => {
+                            self.name_rest(&mut child);
+                            self.run(child, script, i + 1, span)
+                        }
+                    }
+                }
+                State::Open(mut child) => {
+                    let _ = self.name_fresh(&mut child, &c.label, None, &[], span);
+                    self.name_rest(&mut child);
+                    let message = format!("the branch `{}` is missing", c.label);
+                    let help = format!("write one branch for each case: {}", labels.join(", "));
+                    self.problem(&child, Diag::new(span, message).help(help))
+                }
+            };
+            proofs.extend(proof);
+        }
+        self.problems.is_empty().then(|| node.close(Proof { step, children: proofs }))
+    }
+
+    fn branches(
+        &mut self,
+        node: Node,
+        step: Step,
+        children: Vec<Child>,
+        script: &Script,
+        span: Span,
+    ) -> Option<Proof> {
+        if matches!(step, Step::Induction(_)) {
+            let d = Diag::new(script.branches[0].span, "induction on an integer has no branch");
+            let help = "the law can be used at once for smaller values; make cases with `split`";
+            let node = children.into_iter().find_map(|c| self.open(c.state)).unwrap_or(node);
+            return self.problem(&node, d.help(help));
+        }
+        let cases = self.labels(&node, &step);
+        let mut used = HashSet::new();
+        for b in &script.branches {
+            let label = self.label(b);
+            if !cases.contains(&label) {
+                let list: Vec<String> = cases.iter().map(|c| format!("`{c}`")).collect();
+                let d = Diag::new(b.span, format!("there is no case `{label}` here"));
+                let help = format!("the cases are {}", list.join(", "));
+                self.problem::<()>(&node, d.help(help));
+            } else if !used.insert(label.clone()) {
+                let message = format!("the branch `{label}` is written twice");
+                self.problem::<()>(&node, Diag::new(b.span, message));
+            } else if !children
+                .iter()
+                .any(|c| c.label == label && matches!(c.state, State::Open(_)))
+            {
+                let d = Diag::new(b.span, format!("the branch `{label}` closes by itself"));
+                self.superfluous.push(d.help("remove it"));
+            }
+        }
+        let mut proofs = Vec::new();
+        for c in children {
+            let mut child = match c.state {
+                State::Closed(proof) => {
+                    proofs.push(proof);
+                    continue;
+                }
+                State::Open(child) => child,
+            };
+            let branch = script.branches.iter().find(|b| self.label(b) == c.label);
+            let Some(b) = branch else {
+                let _ = self.name_fresh(&mut child, &c.label, None, &[], span);
+                self.name_rest(&mut child);
+                let message = format!("the branch `{}` is missing", c.label);
+                self.problem::<()>(&child, Diag::new(span, message));
+                continue;
+            };
+            let named = self.name_fresh(&mut child, &c.label, Some(b), &b.renamed, b.span);
+            self.name_rest(&mut child);
+            proofs.extend(match named {
+                Err(d) => self.problem(&child, d),
+                Ok(()) => self.run(child, &b.script, 0, b.span),
+            });
+        }
+        self.problems.is_empty().then(|| node.close(Proof { step, children: proofs }))
+    }
+
+    /// The branch of a case, written in one way.
+    fn label(&self, b: &Branch) -> String {
+        match &b.label {
+            Label::Case(name) => name.clone(),
+            Label::Shape(e) => match &e.kind {
+                ExprKind::Constructor(c) => c.clone(),
+                ExprKind::List(items, _) if items.is_empty() => "[]".into(),
+                ExprKind::List(..) => "[x, ..r]".into(),
+                ExprKind::Record(fields) => {
+                    let mut names: Vec<&str> = fields.iter().map(|f| f.0.text.as_str()).collect();
+                    names.sort();
+                    format!("{{ {} }}", names.join(", "))
+                }
+                _ => unreachable!("checked by the parser"),
+            },
+        }
+    }
+
+    fn shape(&self, constructor: &str) -> String {
+        match (constructor, self.program().types.get(constructor)) {
+            (NIL, _) => "[]".into(),
+            (CONS, _) => "[x, ..r]".into(),
+            (_, Some(TypeDef::Record(fields))) => {
+                let mut names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+                names.sort();
+                format!("{{ {} }}", names.join(", "))
+            }
+            _ => constructor.into(),
+        }
+    }
+
+    /// All the cases that this step looks at, even those that are impossible.
+    fn labels(&self, node: &Node, step: &Step) -> Vec<String> {
+        match step {
+            Step::Split(_) => vec!["yes".into(), "no".into()],
+            Step::Cases(v) => {
+                let ty = node.sequent.var_type(*v);
+                let constructors = ty.and_then(|ty| self.program().constructors(ty));
+                constructors.unwrap_or_default().iter().map(|c| self.shape(&c.0)).collect()
+            }
+            Step::Unfold(h) => match &node.sequent.hyps()[*h] {
+                Lit::Atom(p, _) => {
+                    self.program().preds[p].clauses.iter().map(|c| c.name.clone()).collect()
+                }
+                _ => vec![],
+            },
+            _ => vec![],
+        }
+    }
+
+    // --- Steps of the kernel ---
+
+    /// The branches of a step, where the names follow the values.
+    fn apply(&self, node: &Node, step: &Step) -> Result<Vec<(String, Node)>, &'static str> {
+        let s = &node.sequent;
+        let start = s.var_count();
+        let mut cases: Vec<Case> = Vec::new();
+        match step {
+            Step::Unfold(h) => {
+                let Some(Lit::Atom(p, args)) = s.hyps().get(*h) else { return Err("not a fact") };
+                for c in &self.program().preds[p].clauses {
+                    let f = |v: usize| Term::Var(start + v);
+                    let mut found = HashMap::new();
+                    if args.iter().zip(&c.head).all(|(a, t)| unify(a, &t.map(&f), &mut found)) {
+                        let vars = c.vars.iter().enumerate();
+                        let fresh = vars.map(|(i, v)| (v.name.clone(), f(i))).collect();
+                        cases.push((c.name.clone(), fresh, found));
+                    }
+                }
+            }
+            Step::Cases(v) => {
+                let ty = s.var_type(*v).ok_or("unknown variable")?;
+                for (c, args) in self.program().constructors(ty).unwrap_or_default() {
+                    let vars: Vec<Term> = (0..args.len()).map(|i| Term::Var(start + i)).collect();
+                    let names = match self.program().types.get(&c) {
+                        Some(TypeDef::Record(fs)) => fs.iter().map(|f| f.0.clone()).collect(),
+                        _ => vec![String::new(); args.len()],
+                    };
+                    let fresh = names.into_iter().zip(vars.clone()).collect();
+                    let value = HashMap::from([(*v, Term::Con(c.clone(), vars))]);
+                    cases.push((self.shape(&c), fresh, value));
+                }
+            }
+            Step::Split(_) => {
+                cases = ["yes", "no"].map(|l| (l.into(), vec![], HashMap::new())).into();
+            }
+            Step::Equate(h) => {
+                let Some(Lit::Eq(a, b)) = s.hyps().get(*h) else { return Err("not an equality") };
+                let mut found = HashMap::new();
+                unify(a, b, &mut found);
+                cases.push((String::new(), vec![], found));
+            }
+            Step::Replace { var, value, .. } => {
+                let value = HashMap::from([(*var, value.clone())]);
+                cases.push((String::new(), vec![], value));
+            }
+            _ => cases.push((String::new(), vec![], HashMap::new())),
+        }
+        let left = s.step(self.kernel, step)?;
+        let mut out = Vec::new();
+        for (sequent, (label, fresh, values)) in left.into_iter().zip(cases) {
+            let f = |t: &Term| resolve(t, &values);
+            let names = node.names.iter().map(|(n, t)| (n.clone(), f(t))).collect();
+            let old = node.fresh.iter().cloned();
+            let fresh = old.chain(fresh).map(|(n, t)| (n, f(&t))).collect();
+            let opened = node.opened.clone();
+            out.push((label, Node { sequent, frames: vec![], names, fresh, opened }));
+        }
+        Ok(out)
+    }
+
+    /// Applies a step that leaves a single case.
+    fn push(&self, node: &mut Node, step: Step) -> Result<(), &'static str> {
+        let mut left = self.apply(node, &step)?;
+        if left.len() != 1 {
+            return Err("this step was expected to leave one case");
+        }
+        let mut next = left.remove(0).1;
+        next.frames = std::mem::take(&mut node.frames);
+        next.frames.push(Frame { step, before: vec![], after: vec![] });
+        *node = next;
+        Ok(())
+    }
+
+    /// The same, after what the kernel wants to know about natural numbers.
+    fn push_noted(&self, node: &mut Node, step: Step, span: Span) -> Res<()> {
+        let notes = self.search.notes(&node.sequent, &step).map_err(|l| {
+            Diag::new(span, format!("cannot show {}", self.quote(node, &l)))
+                .help("show it first with `have`, or reason by cases with `split`")
+        })?;
+        for step in notes.into_iter().chain([step]) {
+            self.push(node, step).map_err(|m| Diag::new(span, m))?;
+        }
+        Ok(())
+    }
+
+    /// Applies the equalities, then closes the branch if nothing is missing.
+    fn settle(&mut self, mut node: Node) -> State {
+        // Each round removes a variable or closes the branch.
+        for _ in 0..BUDGET {
+            let next = immediate(&node.sequent).or_else(|| self.same_result(&node));
+            let Some(step) = next else {
+                if self.strict(&mut node) {
+                    continue;
+                }
+                break;
+            };
+            if node.sequent.step(self.kernel, &step).is_ok_and(|left| left.is_empty()) {
+                return State::Closed(node.close(Proof { step, children: vec![] }));
+            }
+            if self.push_noted(&mut node, step, self.law.span).is_err() {
+                break;
+            }
+        }
+        self.search.budget = BUDGET;
+        let line = Line { sequent: node.sequent.clone(), steps: vec![] };
+        match self.search.reach_goal(&line, 0) {
+            Some(proof) => State::Closed(node.close(proof)),
+            None => State::Open(node),
+        }
+    }
+
+    /// From `a <= b` and `a != b`, adds `a < b`.
+    fn strict(&self, node: &mut Node) -> bool {
+        let hyps = node.sequent.hyps();
+        for (h, l) in hyps.iter().enumerate() {
+            let Lit::Cmp(Cmp::Ne, a, b) = l else { continue };
+            let holds = |op| linear::entails(hyps, &Lit::Cmp(op, a.clone(), b.clone())).is_some();
+            let kept = match (holds(Cmp::Le), holds(Cmp::Ge)) {
+                (true, false) if !holds(Cmp::Lt) => 0,
+                (false, true) if !holds(Cmp::Gt) => 1,
+                _ => continue,
+            };
+            let step = Step::Unequal(h);
+            let Ok(mut left) = node.sequent.step(self.kernel, &step) else { continue };
+            let other = left.remove(1 - kept);
+            let Some(c) = linear::absurd(other.hyps()) else { continue };
+            let closed = vec![Proof { step: Step::Absurd(c), children: vec![] }];
+            let (before, after) = if kept == 1 { (closed, vec![]) } else { (vec![], closed) };
+            node.sequent = left.remove(0);
+            node.frames.push(Frame { step, before, after });
+            return true;
+        }
+        false
+    }
+
+    /// A call has one result: two names for it are equal.
+    fn same_result(&self, node: &Node) -> Option<Step> {
+        let hyps = node.sequent.hyps();
+        for (i, h) in hyps.iter().enumerate() {
+            let Lit::Atom(p, a) = h else { continue };
+            let pred = &self.program().preds[p];
+            if pred.promise == Promise::None {
+                continue;
+            }
+            let n = pred.inputs();
+            for (j, other) in hyps.iter().enumerate().skip(i + 1) {
+                let Lit::Atom(q, b) = other else { continue };
+                if p != q || a[..n] != b[..n] || a[n] == b[n] {
+                    continue;
+                }
+                let equal = Lit::equal(&pred.params[n].ty, a[n].clone(), b[n].clone());
+                let name = one_result(p);
+                let theorem = self.kernel.theorems().find(|(_, t)| t.name() == name);
+                if let Some((id, _)) = theorem
+                    && !hyps.contains(&equal)
+                {
+                    let instance = a.iter().cloned().chain([b[n].clone()]).collect();
+                    let evidence = vec![Evidence::Hyp(i), Evidence::Hyp(j)];
+                    return Some(Step::Use { source: Source::Theorem(id), instance, evidence });
+                }
+            }
+        }
+        None
+    }
+
+    fn fork(&mut self, node: &Node, step: &Step, span: Span) -> Res<Vec<Child>> {
+        let left = self.apply(node, step).map_err(|m| Diag::new(span, m))?;
+        Ok(left
+            .into_iter()
+            .map(|(label, child)| Child { label, state: self.settle(child) })
+            .collect())
+    }
+
+    // --- Tactics ---
+
+    fn apply_tactic(&mut self, mut node: Node, tactic: &Tactic) -> Res<Applied> {
+        let span = tactic.span;
+        let step = match &tactic.kind {
+            TacticKind::Hole => {
+                return Err(Diag::new(span, "this part of the proof is left to write"));
+            }
+            TacticKind::Induction(_) => {
+                return Err(Diag::new(span, "`induction` must be the first tactic")
+                    .help("prove what is needed here in a separate law"));
+            }
+            TacticKind::Auto => {
+                return match finish(self.kernel, &node.sequent) {
+                    Ok(proof) => Ok(Applied::Done(node.close(proof))),
+                    Err(_) => Err(Diag::new(span, "`auto` does not find a proof")),
+                };
+            }
+            TacticKind::Compute => return self.compute(node, span),
+            TacticKind::Use { name, case, args } => {
+                self.use_law(&mut node, name, case.as_ref(), args)?;
+                return Ok(self.one(node));
+            }
+            TacticKind::Have(l) => {
+                self.open_fields_of(&mut node, l)?;
+                let lit = self.literal(&mut node, l)?;
+                if !matches!(lit, Lit::Cmp(..)) {
+                    return Err(Diag::new(l.span(), "`have` takes a comparison of integers")
+                        .help("state anything else as a separate law, then `use` it"));
+                }
+                let Some(evidence) = linear::entails(node.sequent.hyps(), &lit) else {
+                    let message = format!("cannot show {}", self.quote(&node, &lit));
+                    return Err(Diag::new(l.span(), message).help(
+                        "only arithmetic on the facts is tried; prove it as a separate law",
+                    ));
+                };
+                self.push(&mut node, Step::Note(lit, evidence)).map_err(|m| Diag::new(span, m))?;
+                return Ok(self.one(node));
+            }
+            TacticKind::Split(l) => {
+                if let ast::Literal::Not(a) = l {
+                    return Err(Diag::new(a.name.span, "`split` takes a condition without `not`")
+                        .help("the branch `no` is the one where the condition is false"));
+                }
+                self.open_fields_of(&mut node, l)?;
+                let lit = self.literal(&mut node, l)?;
+                let step = Step::Split(lit);
+                let notes = self.search.notes(&node.sequent, &step).map_err(|l| {
+                    Diag::new(span, format!("cannot show {}", self.quote(&node, &l)))
+                })?;
+                for note in notes {
+                    self.push(&mut node, note).map_err(|m| Diag::new(span, m))?;
+                }
+                step
+            }
+            TacticKind::Cases(e) => self.cases(&mut node, e)?,
+        };
+        let children = self.fork(&node, &step, span)?;
+        Ok(Applied::Cases(node, step, children))
+    }
+
+    fn one(&mut self, node: Node) -> Applied {
+        match self.settle(node) {
+            State::Closed(proof) => Applied::Done(proof),
+            State::Open(mut node) => {
+                self.name_rest(&mut node);
+                Applied::One(node)
+            }
+        }
+    }
+
+    /// The case analysis on a variable or on a fact.
+    fn cases(&mut self, node: &mut Node, e: &ast::Expr) -> Res<Step> {
+        if let Some(h) = self.fact(node, e)? {
+            return Ok(Step::Unfold(h));
+        }
+        self.open_fields(node, e)?;
+        let (t, ty) = self.term(node, e, None)?;
+        let shown = self.show_term(node, &t);
+        match t {
+            Term::Var(v) if self.program().constructors(&ty).is_some() => Ok(Step::Cases(v)),
+            Term::Con(..) => Err(Diag::new(e.span, format!("the value is already known: {shown}"))),
+            _ => Err(Diag::new(e.span, format!("the values of type {ty} have no cases"))
+                .help("use `split` with a condition")),
+        }
+    }
+
+    /// The number of a fact written as a call, or `None` for something else.
+    fn fact(&mut self, node: &mut Node, e: &ast::Expr) -> Res<Option<usize>> {
+        let is_call =
+            matches!(e.kind, ExprKind::Call(_) | ExprKind::Binary(ast::BinOp::Concat, ..));
+        if !is_call {
+            return Ok(None);
+        }
+        self.open_fields(node, e)?;
+        let (p, args) = self.call(node, e, None)?;
+        let pred = &self.program().preds[&p];
+        if pred.kind == Kind::Input {
+            return Err(Diag::new(e.span, "nothing is known about how an input is produced"));
+        }
+        if pred.promise != Promise::None {
+            self.result(node, &p, &args, e.span)?;
+        }
+        let same =
+            |h: &Lit| matches!(h, Lit::Atom(q, given) if *q == p && given.starts_with(&args));
+        // The smallest derivation, so that the induction hypothesis applies to it.
+        let mut found: Vec<usize> = Vec::new();
+        found.extend((0..node.sequent.hyps().len()).filter(|i| same(&node.sequent.hyps()[*i])));
+        found.sort_by_key(|i| !node.sequent.is_below(*i));
+        match found.first() {
+            Some(h) => Ok(Some(*h)),
+            None => {
+                let shown = self.quote(node, &Lit::Atom(p, args));
+                Err(Diag::new(e.span, format!("{shown} is not among the facts"))
+                    .help("`split` on it gives a branch where it holds"))
+            }
+        }
+    }
+
+    fn induction(&mut self, mut node: Node, e: &ast::Expr) -> Res<(Node, Step, Vec<Child>)> {
+        let (measure, next) = match &e.kind {
+            ExprKind::Var(name) => {
+                let (t, ty) = self.term(&mut node, e, None)?;
+                let Term::Var(v) = t else { unreachable!("kept as a variable by `lower`") };
+                if !ty.is_integer() && !self.program().is_inductive(&ty) {
+                    let message = format!("no smaller value can be found inside `{name}`");
+                    return Err(Diag::new(e.span, message).help(
+                        "induction works on integers, lists, recursive records, and on a premise; \
+                         use `cases` or `split` for the rest",
+                    ));
+                }
+                let next = if ty.is_integer() { None } else { Some(Step::Cases(v)) };
+                (on_value(&self.law.statement, v), next)
+            }
+            _ => {
+                let h = self.fact(&mut node, e)?;
+                let premises = self.law.statement.hyps.len();
+                let first = node.sequent.hyps().len() - premises;
+                match h {
+                    Some(h) if node.frames.is_empty() && h >= first => {
+                        (Measure::Derivation(h - first), Some(Step::Unfold(h)))
+                    }
+                    _ => {
+                        return Err(Diag::new(e.span, "this is not a premise of the law")
+                            .help("induction works on a variable, or on a premise"));
+                    }
+                }
+            }
+        };
+        let step = Step::Induction(measure);
+        self.push(&mut node, step.clone()).map_err(|m| Diag::new(e.span, m))?;
+        if let Some(step) = next {
+            let children = self.fork(&node, &step, e.span)?;
+            return Ok((node, step, children));
+        }
+        // On an integer there are no cases: go on in the same branch.
+        node.frames.pop();
+        let above = Node {
+            sequent: self.kernel.start(&self.law.statement),
+            frames: vec![],
+            names: BTreeMap::new(),
+            fresh: vec![],
+            opened: HashSet::new(),
+        };
+        let state = self.settle(node);
+        Ok((above, step, vec![Child { label: String::new(), state }]))
+    }
+
+    /// Adds the conclusion of a law, a `given`, a case, or of the law itself.
+    fn use_law(
+        &mut self,
+        node: &mut Node,
+        name: &ast::Name,
+        case: Option<&ast::Name>,
+        args: &[ast::Expr],
+    ) -> Res<()> {
+        for e in args {
+            self.open_fields(node, e)?;
+        }
+        let program = self.program();
+        let shown = match case {
+            Some(c) => format!("{}.{}", name.text, c.text),
+            None => name.text.clone(),
+        };
+        let (source, header) = self.source(node, name, case)?;
+        let statement =
+            self.kernel.statement(&source, &node.sequent).map_err(|m| Diag::new(name.span, m))?;
+        if args.len() != header.len() {
+            let message = format!("`{shown}` takes {} values, found {}", header.len(), args.len());
+            return Err(Diag::new(name.span, message));
+        }
+        let base = self.search.next_hole;
+        self.search.next_hole += statement.vars.len();
+        let hole = |v: usize| if v < UNUSED { Term::Var(base + v) } else { Term::Var(HOLE + v) };
+        let param = |i: usize| match &source {
+            Source::Clause(p, _) => Some(program.preds[p].params[i].ty.clone()),
+            _ => None,
+        };
+        let type_of = |t: &Term| match t {
+            Term::Var(v) => statement.vars.get(*v).map(|v| v.ty.clone()),
+            Term::Con(c, _) if program.types.contains_key(c) => Some(Ty::Named(c.clone())),
+            _ => None,
+        };
+        // A record given to a law about its fields must be opened first.
+        let holes = 'again: loop {
+            let mut holes = HashMap::new();
+            for (i, (h, e)) in header.iter().zip(args).enumerate() {
+                let (t, ty) = self.term(node, e, param(i).or(type_of(h)).as_ref())?;
+                if let (Term::Con(c, _), Term::Var(v)) = (h, &t)
+                    && program.types.contains_key(c)
+                    && program.constructors(&ty).is_some_and(|cs| cs.len() == 1)
+                {
+                    self.push(node, Step::Cases(*v)).map_err(|m| Diag::new(e.span, m))?;
+                    continue 'again;
+                }
+                if !fill(&h.map(&hole), &t, &mut holes, &|v| v >= UNUSED) {
+                    let value = self.show_term(node, &t);
+                    return Err(Diag::new(
+                        e.span,
+                        format!("`{shown}` does not apply to the value {value}"),
+                    )
+                    .help("find how this value is built with `cases` first"));
+                }
+            }
+            break holes;
+        };
+        let needed: Vec<Lit> = statement.hyps.iter().map(|h| h.map(&hole)).collect();
+        // The premises, looked for in order: the first one that fails is reported.
+        let mut found = None;
+        for n in 0..=needed.len() {
+            let depth = 0;
+            let tasks = needed[..n].iter().map(|l| Task::Prove { lit: l.clone(), depth });
+            let line = Line { sequent: node.sequent.clone(), steps: vec![] };
+            self.search.budget = BUDGET;
+            let tasks: VecDeque<Task> = tasks.collect();
+            let Some(result) = self.search.achieve(line, holes.clone(), tasks) else {
+                let (_, holes) = found.unwrap_or_else(|| unreachable!("no premise, no failure"));
+                let missing = needed[n - 1].map(&|v| resolve(&Term::Var(v), &holes));
+                let mut with = needed[..n - 1].to_vec();
+                with.iter_mut().for_each(|l| *l = l.map(&|v| resolve(&Term::Var(v), &holes)));
+                let missing = self.quote_with(node, &missing, &with);
+                return Err(Diag::new(name.span, format!("`{shown}` needs {missing}"))
+                    .help("it does not follow from the facts: prove it first, or `split` on it"));
+            };
+            found = Some(result);
+        }
+        let (line, holes): (Line, _) = found.expect("tried at least once");
+        for step in line.steps {
+            self.push(node, step).map_err(|m| Diag::new(name.span, m))?;
+        }
+        let f = |v: usize| resolve(&hole(v), &holes);
+        let instance: Vec<Term> = (0..statement.vars.len()).map(f).collect();
+        let unknown = instance.iter().position(|t| {
+            let mut vars = Default::default();
+            t.vars(&mut vars);
+            vars.iter().any(|v| *v >= UNUSED)
+        });
+        if let Some(i) = unknown {
+            let v = &statement.vars[i].name;
+            let message = format!("`{shown}`: the value of `{v}` cannot be found");
+            return Err(Diag::new(name.span, message));
+        }
+        let mut evidence = Vec::new();
+        for h in &statement.hyps {
+            match crate::search::evidence(&node.sequent, &h.map(&f)) {
+                Some(e) => evidence.push(e),
+                None => return Err(Diag::new(name.span, format!("`{shown}` does not apply"))),
+            }
+        }
+        let mut source = source;
+        if let Source::Induction(order) = &mut source {
+            *order = self.smaller(node, name.span, &statement, &instance, &mut evidence)?;
+        }
+        self.push_noted(node, Step::Use { source, instance, evidence }, name.span)
+    }
+
+    /// Why the induction hypothesis applies.
+    fn smaller(
+        &self,
+        node: &Node,
+        span: Span,
+        statement: &Statement,
+        instance: &[Term],
+        evidence: &mut [Evidence],
+    ) -> Res<Vec<Evidence>> {
+        let s = &node.sequent;
+        let (measure, bound) = s.induction().expect("checked by `source`");
+        let refuse = |message: String| Diag::new(span, message);
+        match measure {
+            Measure::Int(v) => self.search.order(s, instance).ok_or_else(|| {
+                let value = self.show_term(node, &instance[v]);
+                let bound = self.show_term(node, bound);
+                refuse(format!("cannot show that {value} is at least 0 and less than {bound}"))
+                    .help("the law can only be used on smaller values in its own proof")
+            }),
+            Measure::Data(v) if instance[v].strictly_inside(bound) => Ok(vec![]),
+            Measure::Data(v) => {
+                let value = self.show_term(node, &instance[v]);
+                let bound = self.show_term(node, bound);
+                Err(refuse(format!("{value} is not a part of {bound}"))
+                    .help("the law can only be used on smaller values in its own proof"))
+            }
+            Measure::Derivation(i) => {
+                let f = |v: usize| instance[v].clone();
+                let l = statement.hyps[i].map(&f);
+                let hyps = || s.hyps().iter().enumerate().filter(|(i, _)| s.is_below(*i));
+                if let Some((h, _)) = hyps().find(|(_, h)| **h == l) {
+                    evidence[i] = Evidence::Hyp(h);
+                    return Ok(vec![]);
+                }
+                let list: Vec<String> = hyps().map(|(_, h)| self.quote(node, h)).collect();
+                let d = refuse(format!(
+                    "{} is not smaller than the premise of the induction",
+                    self.quote(node, &l)
+                ));
+                Err(match list.is_empty() {
+                    true => d.help("nothing smaller is known here"),
+                    false => d.help(format!("smaller: {}", list.join(", "))),
+                })
+            }
+        }
+    }
+
+    /// What `use` names, with the values that it expects.
+    fn source(
+        &self,
+        node: &Node,
+        name: &ast::Name,
+        case: Option<&ast::Name>,
+    ) -> Res<(Source, Vec<Term>)> {
+        let program = self.program();
+        let text = &name.text;
+        if let Some(case) = case {
+            let Some(pred) = program.preds.get(text).filter(|p| p.kind == Kind::Rule) else {
+                return Err(Diag::new(name.span, format!("there is no rule `{text}`")));
+            };
+            let Some(i) = pred.clauses.iter().position(|c| c.name == case.text) else {
+                let message = format!("the rule `{text}` has no case `{}`", case.text);
+                let all: Vec<String> =
+                    pred.clauses.iter().map(|c| format!("`{}`", c.name)).collect();
+                let help = format!("its cases are {}", all.join(", "));
+                return Err(Diag::new(case.span, message).help(help));
+            };
+            let header = pred.clauses[i].head[..pred.inputs()].to_vec();
+            return Ok((Source::Clause(text.clone(), i), header));
+        }
+        let Some(law) = program.givens.iter().chain(&program.laws).find(|l| l.name == *text) else {
+            let d = Diag::new(name.span, format!("there is no law or `given` called `{text}`"));
+            return Err(match program.preds.get(text) {
+                Some(p) if p.kind == Kind::Rule => {
+                    d.help(format!("to apply a case of the rule, write `{text}.case(...)`"))
+                }
+                _ => d,
+            });
+        };
+        let header = law.header.iter().map(|(_, t)| t.clone()).collect();
+        if *text == self.law.name {
+            if node.sequent.induction().is_none() {
+                return Err(Diag::new(name.span, format!("`{text}` is used in its own proof"))
+                    .help("this is allowed after `induction`, on smaller values"));
+            }
+            return Ok((Source::Induction(vec![]), header));
+        }
+        match self.kernel.theorems().find(|(_, t)| t.name() == text) {
+            Some((id, _)) => Ok((Source::Theorem(id), header)),
+            None => Err(Diag::new(name.span, format!("`{text}` is not proved at this point"))
+                .help("a law can use those that are proved before it in the file")),
+        }
+    }
+
+    /// Opens the calls and the facts that leave one case.
+    fn compute(&mut self, mut node: Node, span: Span) -> Res<Applied> {
+        let mut changed = false;
+        'rounds: for _ in 0..MAX_OPENED {
+            if self.name_goal_call(&mut node) {
+                // The name of a sum opens nothing.
+                changed |= matches!(node.frames.last(), Some(f) if !matches!(f.step, Step::Let(_)));
+                match self.settle(node) {
+                    State::Closed(proof) => return Ok(Applied::Done(proof)),
+                    State::Open(next) => node = next,
+                }
+                continue;
+            }
+            for h in 0..node.sequent.hyps().len() {
+                let Lit::Atom(p, _) = &node.sequent.hyps()[h] else { continue };
+                if self.program().preds[p].kind == Kind::Input || node.opened.contains(&h) {
+                    continue;
+                }
+                let step = Step::Unfold(h);
+                let children = self.fork(&node, &step, span)?;
+                let open = children.iter().filter(|c| matches!(c.state, State::Open(_))).count();
+                if open > 1 {
+                    continue;
+                }
+                let (mut before, mut after, mut next) = (vec![], vec![], None);
+                for c in children {
+                    match c.state {
+                        State::Open(child) => next = Some(child),
+                        State::Closed(p) if next.is_none() => before.push(p),
+                        State::Closed(p) => after.push(p),
+                    }
+                }
+                let Some(mut next) = next else {
+                    let last = Proof { step, children: before };
+                    return Ok(Applied::Done(node.close(last)));
+                };
+                node.frames.push(Frame { step, before, after });
+                node.frames.append(&mut next.frames);
+                next.frames = node.frames;
+                next.opened.insert(h);
+                node = next;
+                changed = true;
+                continue 'rounds;
+            }
+            break;
+        }
+        if !changed {
+            return Err(Diag::new(span, "`compute` finds nothing that leaves a single case")
+                .help("choose a case first, with `cases` or `split`"));
+        }
+        // Names of the rules are taken when they are free.
+        for (name, t) in std::mem::take(&mut node.fresh) {
+            if !name.is_empty() && !node.names.contains_key(&name) {
+                node.names.insert(name, t);
+            }
+        }
+        self.name_rest(&mut node);
+        Ok(Applied::One(node))
+    }
+
+    /// Names the result of a call of the goal whose arguments are known.
+    fn name_goal_call(&self, node: &mut Node) -> bool {
+        let mut holes = HashMap::new();
+        for g in node.sequent.goals().to_vec() {
+            let g = g.map(&|v| resolve(&Term::Var(v), &holes));
+            let open: Vec<usize> = g.var_set().into_iter().filter(|v| !node.known(*v)).collect();
+            match &g {
+                Lit::Atom(p, args) if self.program().preds[p].promise != Promise::None => {
+                    let Some((Term::Var(result), inputs)) = args.split_last() else { continue };
+                    if open != [*result] {
+                        continue;
+                    }
+                    let before = node.frames.len();
+                    let span = self.law.span;
+                    let Ok(value) = self.result(node, p, inputs, span) else { continue };
+                    if node.frames.len() > before {
+                        return true;
+                    }
+                    holes.insert(*result, value);
+                }
+                Lit::Cmp(Cmp::Eq, a, b) if open.len() == 1 => {
+                    let Some(value) = isolate(a, b, open[0]) else { continue };
+                    let before = node.frames.len();
+                    let Ok(value) = self.integer_value(node, value, self.law.span) else {
+                        continue;
+                    };
+                    if node.frames.len() > before {
+                        return true;
+                    }
+                    holes.insert(open[0], value);
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+enum Applied {
+    Done(Proof),
+    One(Node),
+    Cases(Node, Step, Vec<Child>),
+}

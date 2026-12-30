@@ -6,7 +6,7 @@
 === proved
 input mystery(x: Int)
 given small(x): mystery(x) -> x <= 3
-law smaller(x): mystery(x) -> x <= 4
+law smaller(x): mystery(x) -> x <= 4 proof auto
 
 # --- Contradictory hypotheses are refused ---
 
@@ -14,7 +14,7 @@ law smaller(x): mystery(x) -> x <= 4
 fact f(x: Int)
 | f(1)
 given g(x): f(x) -> x = 2
-law l(x): x = 3
+law l(x): x = 3 proof auto
 
 === proved
 type C = Red | Blue
@@ -22,7 +22,7 @@ input i(x: C)
 fact f(x: C)
 | f(Red)
 given g(x): f(x) -> i(x)
-law l(x): f(x) -> i(x)
+law l(x): f(x) -> i(x) proof auto
 
 # Without any client, both hypotheses hold: they do not contradict each other. But
 # any law about clients would be proved.
@@ -30,7 +30,7 @@ law l(x): f(x) -> i(x)
 input client(c: Int, zone: Int)
 given a(c, z): client(c, z) -> z = 1
 given b(c, z): client(c, z) -> z = 2
-law any(c, z): client(c, z) -> c = 42
+law any(c, z): client(c, z) -> c = 42 proof auto
 
 === unproved: the hypotheses do not allow any data in `stock`
 input stock(n: Nat)
@@ -50,7 +50,7 @@ given c(n): old(n) -> n > 2
 input client(c: Int, zone: Int)
 given a(c, z): client(c, z) -> z >= 1
 given b(c, z): client(c, z) -> z <= 1
-law one(c, z): client(c, z) -> z = 1
+law one(c, z): client(c, z) -> z = 1 proof auto
 
 # --- Missing and overlapping cases ---
 
@@ -81,7 +81,7 @@ fact vat(k: Kind): Int
 | vat(Food) = 5
 | vat(Book) = 5
 | vat(Other) = 20
-law l(k): vat(k) >= 5
+law l(k): vat(k) >= 5 proof auto
 
 === false: no case covers k = Other
 type Kind = Food | Book | Other
@@ -111,8 +111,8 @@ rule zip(a: [Int], b: [Int]): [Int]
 | left: zip([], _) = []
 | right: zip([_, .._], []) = []
 | both: zip([x, ..a], [y, ..b]) = [x * y, ..zip(a, b)]
-law heads_concat(a, b): heads(a ++ b) = heads(a) ++ heads(b)
-law not_empty(x, l): last(l) = x -> l != []
+law heads_concat(a, b): heads(a ++ b) = heads(a) ++ heads(b) proof auto
+law not_empty(x, l): last(l) = x -> l != [] proof auto
 
 # --- What is not proved is not called false ---
 

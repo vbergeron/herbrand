@@ -20,110 +20,134 @@ rule len(ls: [Colour]): Int
 # --- False laws stay unproved ---
 
 === false: is false
-law f1(x, m, n): p(x, m), p(x, n) -> m = n
+law f1(x, m, n): p(x, m), p(x, n) -> m = n proof auto
 
 === false: is false
-law f2(x): not q(x)
+law f2(x): not q(x) proof auto
 
 === false: is false
-law f3(t, m, n): r(t, m), r(t, n) -> m = n
+law f3(t, m, n): r(t, m), r(t, n) -> m = n proof auto
 
 === false: is false
-law f4(x, y): a(x) -> a(y)
+law f4(x, y): a(x) -> a(y) proof auto
 
 === false: is false
-law f5(x, y): a(x), b(x, y) -> a(y)
+law f5(x, y): a(x), b(x, y) -> a(y) proof auto
 
 === false: is false
-law f6(x, n): s(x, n)
+law f6(x, n): s(x, n) proof auto
 
 === false: is false
-law f7(k, l, n): len(l) = n, len(k) = n -> l = k by induction(l)
+law f7(k, l, n): len(l) = n, len(k) = n -> l = k
+proof
+  induction l
+  | []: auto
+  | [x, ..r]: auto
 
 === false: is false
-law f8(x): q(x) -> 1 = 2
+law f8(x): q(x) -> 1 = 2 proof auto
 
 === false: is false
-law f9(t, m): r(t, m) -> m = 0 by split(t >= 50)
+law f9(t, m): r(t, m) -> m = 0
+proof
+  split t >= 50
+  | yes: auto
+  | no: auto
 
 === false: is false
-law f10(x, y): b(x, y) -> x = y
+law f10(x, y): b(x, y) -> x = y proof auto
 
 === false: is false
-law f12(x, n): p(x, n) -> p(x, 1)
+law f12(x, n): p(x, n) -> p(x, 1) proof auto
 
 === false: is false
-law f13(k, l, n): len(l) = n, len(k) = n -> 1 = 2 by induction(l)
+law f13(k, l, n): len(l) = n, len(k) = n -> 1 = 2
+proof
+  induction l
+  | []: auto
+  | [x, ..r]: auto
 
 === false: is false
-law f14(x): a(x) -> p(x, 2)
+law f14(x): a(x) -> p(x, 2) proof auto
 
 === false: is false
-law f15(t, m): r(t, m), t > 50 -> m = 5
+law f15(t, m): r(t, m), t > 50 -> m = 5 proof auto
 
 === false: is false
-law f16(l): len(l) > 0 by induction(l)
+law f16(l): len(l) > 0
+proof
+  induction l
+  | []: auto
+  | [x, ..r]: auto
 
 === false: is false
-law f17(l): len(l) = len(l ++ l)
+law f17(l): len(l) = len(l ++ l) proof auto
 
 === false: is false
-law f18(x): x = Red
+law f18(x): x = Red proof auto
 
 === false: is false
-law f19(n): n * n > n
+law f19(n): n * n > n proof auto
 
 === false: is false
-law f20(x): not a(x) -> 1 = 2
+law f20(x): not a(x) -> 1 = 2 proof auto
 
 === false: is false
-law f21(k, l): len(k) >= 0 -> k ++ l = l ++ k by induction(k)
+law f21(k, l): len(k) >= 0 -> k ++ l = l ++ k
+proof
+  induction k
+  | []: auto
+  | [x, ..r]: auto
 
 # --- True but out of reach is not called false ---
 
-=== unproved: is not proved
-law square(n): n * n >= 0
+=== unproved: `auto` does not find a proof
+law square(n): n * n >= 0 proof auto
 
-=== unproved: is not proved
-law parity(n): 2 * n != 1
+=== unproved: `auto` does not find a proof
+law parity(n): 2 * n != 1 proof auto
 
 # --- True laws ---
 
 === proved
-law ok1(x): a(x) -> p(x, 1)
+law ok1(x): a(x) -> p(x, 1) proof auto
 
 === proved
-law ok2(x, n): q(x), s(x, n) -> 1 = 2
+law ok2(x, n): q(x), s(x, n) -> 1 = 2 proof auto
 
 === proved
-law ok3(x): a(x) -> not s(Red, 1)
+law ok3(x): a(x) -> not s(Red, 1) proof auto
 
 === proved
-law ok4(t, m): r(t, m), t > 50 -> m = 0
-
-=== proved
-law ok5(l): len(l) >= 0 by induction(l)
+law ok4(t, m): r(t, m), t > 50 -> m = 0 proof auto
 
 === proved
 law ok5(l): len(l) >= 0
-law ok6(l): len(l) != -1
+proof
+  induction l
+  | []: auto
+  | [x, ..r]: auto
 
 === proved
-law ok7(x): x != Red -> x = Blue
+law ok5(l): len(l) >= 0 proof auto
+law ok6(l): len(l) != -1 proof auto
 
 === proved
-law ok8(x): not q(x) -> s(x, 1)
+law ok7(x): x != Red -> x = Blue proof auto
 
 === proved
-law sum(k, l): len(k ++ l) = len(k) + len(l)
-law ok9(k, l): len(k ++ l) = len(l ++ k)
+law ok8(x): not q(x) -> s(x, 1) proof auto
 
 === proved
-law ok10(x, y): a(x), not a(y) -> x != y
+law sum(k, l): len(k ++ l) = len(k) + len(l) proof auto
+law ok9(k, l): len(k ++ l) = len(l ++ k) proof auto
 
 === proved
-law ok11(n, m): n != m, n <= m -> n + 1 <= m
+law ok10(x, y): a(x), not a(y) -> x != y proof auto
 
 === proved
-law ok5(l): len(l) >= 0
-law ok12(l): len(l) = 0 -> l = []
+law ok11(n, m): n != m, n <= m -> n + 1 <= m proof auto
+
+=== proved
+law ok5(l): len(l) >= 0 proof auto
+law ok12(l): len(l) = 0 -> l = [] proof auto

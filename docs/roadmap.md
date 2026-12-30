@@ -21,10 +21,12 @@ Done when:
 
 All three are tests: `tests/cases` and `tests/fuzz.rs`.
 
-## Now: the type system
+## Now: written proofs, then the type system
 
-Specified in [types.md](types.md), planned in [implementation.md](implementation.md).
-It comes before milestone 2, whose rules will order its last steps.
+First, proofs written with tactics by an agent: [proofs.md](proofs.md). Then the type
+system, specified in [types.md](types.md), planned in [implementation.md](implementation.md).
+Laws can be proved this way already; the promises of the rules cannot yet. Real rules can
+be tried now, and will order the rest.
 
 ## M2. Real rules
 

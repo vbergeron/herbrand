@@ -3,10 +3,12 @@
 
 use std::collections::BTreeSet;
 
+use crate::ast::LawProof;
 use crate::core::*;
 use crate::diag::{Diag, Severity};
 use crate::eval::Evaluator;
 use crate::kernel::Kernel;
+use crate::script;
 use crate::search::{self, Stuck};
 use crate::statics::dependency_order;
 
@@ -31,6 +33,8 @@ pub struct Report {
 pub struct LawReport {
     pub name: String,
     pub status: Status,
+    /// Its warnings, also among those of the report.
+    pub problems: Vec<Diag>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -80,9 +84,9 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
             let mut left = Vec::new();
             let before = promises.len();
             for (name, pred, total, statement) in promises {
-                let title = if total { "a result" } else { "one result" };
-                if let Err(stuck) = establish(&mut kernel, &format!("{name}, {title}"), &statement)
-                {
+                let title =
+                    if total { format!("{name}, a result") } else { search::one_result(&name) };
+                if let Err(stuck) = establish(&mut kernel, &title, &statement) {
                     left.push(((name, pred, total, statement), stuck));
                 }
             }
@@ -108,8 +112,8 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     let mut laws = Vec::new();
     for law in &program.laws {
         let from = diags.len();
-        let status = match &law.tactic {
-            None => match evaluator.counterexample(&law.statement) {
+        let status = match &law.proof {
+            LawProof::Admitted => match evaluator.counterexample(&law.statement) {
                 Some(c) => {
                     let example = c.show(&program, &law.statement);
                     let message = format!("the admitted law {} is false: {example}", law.name);
@@ -125,23 +129,31 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
                     Status::Admitted
                 }
             },
-            Some(tactic) => match search::prove(&kernel, &law.statement, tactic) {
-                Ok(proof) => {
+            LawProof::Missing => refuted(&program, &evaluator, law, &mut diags).unwrap_or_else(|| {
+                let message = format!("the law {} has no proof", law.name);
+                diags.push(Diag::new(law.span, message).warning().help(
+                    "write `proof` and its tactics after the law, or `proof auto` to search for one",
+                ));
+                Status::Unproved
+            }),
+            LawProof::Script(script) => {
+                let outcome = script::run(&kernel, law, script);
+                if let Some(proof) = outcome.proof {
                     let id = kernel.prove(&law.name, law.statement.clone(), &proof).expect(REFUSED);
+                    diags.extend(outcome.superfluous.into_iter().map(|d| about(law, d)));
                     Status::Proved(kernel.theorem(id).admitted().clone())
+                } else {
+                    refuted(&program, &evaluator, law, &mut diags).unwrap_or_else(|| {
+                        diags.extend(outcome.problems.into_iter().map(|d| about(law, d)));
+                        Status::Unproved
+                    })
                 }
-                Err(stuck) => {
-                    let d = unproved(&program, &evaluator, law);
-                    let status = if d.is_error() { Status::Refuted } else { Status::Unproved };
-                    diags.push(explain(d, &program, &law.statement, &stuck));
-                    status
-                }
-            },
+            }
         };
         if mode == Mode::Explore {
             diags[from..].iter_mut().for_each(|d| d.severity = Severity::Warning);
         }
-        laws.push(LawReport { name: law.name.clone(), status });
+        laws.push(LawReport { name: law.name.clone(), status, problems: diags[from..].to_vec() });
     }
     if mode == Mode::Strict {
         diags.iter_mut().for_each(|d| d.severity = Severity::Error);
@@ -186,7 +198,7 @@ fn empty_inputs(program: &Program, kernel: &Kernel) -> Vec<Diag> {
 const REFUSED: &str = "the kernel refused a proof built by the search";
 
 fn establish(kernel: &mut Kernel, name: &str, s: &Statement) -> Result<(), Box<Stuck>> {
-    let proof = search::prove(kernel, s, &Tactic::Auto)?;
+    let proof = search::prove(kernel, s)?;
     kernel.prove(name, s.clone(), &proof).expect(REFUSED);
     Ok(())
 }
@@ -287,18 +299,17 @@ fn no_result(program: &Program, e: &Evaluator, name: &str, pred: &Pred, s: &Stat
     .help(help)
 }
 
-fn unproved(program: &Program, e: &Evaluator, law: &Law) -> Diag {
-    match e.counterexample(&law.statement) {
-        Some(c) => {
-            let example = c.show(program, &law.statement);
-            let example =
-                if example.is_empty() { "it has no variable to blame".into() } else { example };
-            Diag::new(law.span, format!("the law {} is false: {example}", law.name))
-        }
-        None => Diag::new(law.span, format!("the law {} is not proved", law.name)).warning().help(
-            "no small counterexample was found, so it may be true: try `by induction(list)` \
-             or `by split(condition)`, or prove an intermediate law first; \
-             `--explain` shows where the proof stops",
-        ),
+/// Reports a law that has a counterexample.
+fn refuted(program: &Program, e: &Evaluator, law: &Law, diags: &mut Vec<Diag>) -> Option<Status> {
+    let mut example = e.counterexample(&law.statement)?.show(program, &law.statement);
+    if example.is_empty() {
+        example = "it has no variable to blame".into();
     }
+    diags.push(Diag::new(law.span, format!("the law {} is false: {example}", law.name)));
+    Some(Status::Refuted)
+}
+
+/// A remark on the proof of a law.
+fn about(law: &Law, d: Diag) -> Diag {
+    Diag { message: format!("the law {}: {}", law.name, d.message), ..d }.warning()
 }

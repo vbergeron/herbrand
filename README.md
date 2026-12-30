@@ -21,6 +21,8 @@ rule discount(c: Person): Int?
 
 law vip_gets_ten(c):
   client(c, Vip) -> discount(c) = 10
+proof
+  use discount.vip(c)
 ```
 
 ## Why
@@ -36,6 +38,7 @@ well-behaved, so a rule has one plain logical meaning, and proofs can use it.
 - **Run**: rules compile to ordinary Prolog, executed by SWI-Prolog.
 - **Query**: a rule is a relation, so it can be asked in several directions.
 - **Prove**: a `law` is checked for every possible input, not a few test cases.
+  Its proof is written with a few tactics, and a small kernel checks it.
 
 ## Try it
 
@@ -65,6 +68,7 @@ program, to load in your own.
 | [docs/kernel.md](docs/kernel.md) | Proof engine design and what must be trusted |
 | [docs/architecture.md](docs/architecture.md) | Compiler pipeline |
 | [formal/](formal/README.md) | The rules of the kernel, proved correct in Rocq |
+| [docs/proofs.md](docs/proofs.md) | Proofs written with tactics, by a person or an agent |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and exit criteria |
 | [docs/decisions.md](docs/decisions.md) | Choices made, reasons, open questions |
 

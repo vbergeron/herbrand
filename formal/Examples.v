@@ -1,7 +1,7 @@
 (** Proofs given to the checker: right ones, then forged ones. *)
 From Coq Require Import ZArith List Bool Lia Arith.
 Import ListNotations.
-Require Import Syntax Model Arith Kernel Soundness Main Types.
+Require Import Syntax Model Arith Kernel Soundness Main Types Script.
 Open Scope nat_scope.
 
 Notation "'v' x" := (Var x) (at level 9).
@@ -44,6 +44,41 @@ Proof. vm_compute. reflexivity. Qed.
 (** So it is true, by the theorem and not by looking at [even]. *)
 Corollary alternate_true W D N : model even_p W D N -> valid even_p D N alternate.
 Proof. intros H. eapply prove_ok; [exact H|constructor|exact alternate_ok]. Qed.
+
+(** The same proof as a script: facts are named by what they say, and the solver,
+    here a list of guesses, finds the arithmetic. *)
+Definition guess (l : list (list cert)) (hs : list lit) (g : lit) : option (list cert) :=
+  find (fun cs => holds (map plain hs) g (EArith cs)) l.
+Definition guess_absurd (l : list cert) (hs : list lit) : option cert := find (is_absurd hs) l.
+Fixpoint tactics (l : list tactic) (sc : script) : script :=
+  match l with [] => sc | t :: l => Do t [tactics l sc] end.
+Definition even a := LAtom 0 [a].
+Definition alternate_script (last_step : script) :=
+  Do (TSplit (even (v 1))) [
+    Do (TOpen (even (v 0))) [
+      tactics [TSubst (LEq (v 0) (Int 0)) false] (Do (TOpen (even (v 1))) [
+        tactics [TSubst (LEq (v 1) (Int 0)) false] (Do TAbsurd []);
+        tactics [TSubst (LEq (v 1) (v 2)) false] (Do TAbsurd [])]);
+      tactics [TSubst (LEq (v 0) (v 2)) false] (Do (TOpen (even (v 1))) [
+        tactics [TSubst (LEq (v 1) (Int 0)) false] (Do TAbsurd []);
+        tactics [TSubst (LEq (v 1) (v 4)) false; TUse OnHypothesis [v 3; v 5]] last_step])];
+    Do (TDone []) []].
+Definition run_alternate m sc := remaining even_p []
+  (guess [[[c 0 1; c 9 (-1); c 2 (-1); c 5 1]; [c 0 1; c 9 1; c 2 1; c 5 (-1)]]])
+  (guess_absurd [[c 1 (-1)]; [c 6 1; c 5 1; c 1 1]; [c 5 1; c 4 1; c 1 (-1)]])
+  (start alternate m) sc.
+Example alternate_scripted :
+  run_alternate (Some (MDeriv 0)) (alternate_script (Do (TContradiction 0 [v 5]) [])) = Some [].
+Proof. vm_compute. reflexivity. Qed.
+(** With [?], one sequent is left; its last fact is what the hypothesis gave. *)
+Example alternate_unfinished :
+  option_map (map (fun s => (nth 11 (map snd (hyps s)) (even (v 0)), goals s)))
+    (run_alternate (Some (MDeriv 0)) (alternate_script Hole)) =
+  Some [(LNo 0 [v 5], [LNo 0 [v 4]])].
+Proof. vm_compute. reflexivity. Qed.
+Example alternate_needs_induction :
+  run_alternate None (alternate_script (Do (TContradiction 0 [v 5]) [])) = None.
+Proof. vm_compute. reflexivity. Qed.
 
 (** The same proof without induction, or by another one. *)
 Example no_induction : prove even_p [] alternate None
