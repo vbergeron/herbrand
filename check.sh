@@ -1,6 +1,9 @@
 #!/bin/sh
-# Runs every check, and prints only what fails. Usage: ./check.sh
+# Runs every check, and prints only what fails. Usage: ./check.sh [rust|book|formal]
+# Without an argument, the three parts run. The CI runs each one with this script.
 cd "$(dirname "$0")" || exit 2
+part=${1:-all}
+case $part in all | rust | book | formal) ;; *) sed -n 2,3p "$0" && exit 2 ;; esac
 log=$(mktemp) && trap 'rm -f "$log"' EXIT
 status=0
 
@@ -16,24 +19,32 @@ step() {
     fi
 }
 
-command -v swipl >/dev/null || echo "WARNING swipl is missing: the tests that run Prolog are skipped"
+wanted() { [ "$part" = all ] || [ "$part" = "$1" ]; }
+
+# Something is not checked: a warning on a computer, an error in the CI.
+has() {
+    command -v "$1" >/dev/null && return
+    echo "WARNING $1 is missing: $2"
+    [ -n "${CI:-}" ] && status=1
+    return 1
+}
+
 # The model of the kernel does not depend on the rest: it runs at the same time.
-if command -v coqc >/dev/null; then
+if wanted formal && has coqc "the model of the kernel is not checked"; then
     formal_out=$(mktemp) && trap 'rm -f "$log" "$formal_out"' EXIT
-    (log=$(mktemp); step formal formal/check.sh >"$formal_out"; rm -f "$log"; exit $status) &
+    (log=$(mktemp); LIMIT=${LIMIT:-600} step formal formal/check.sh >"$formal_out"; rm -f "$log"; exit $status) &
     formal=$!
-else
-    echo "WARNING coqc is missing: the model of the kernel is not checked"
 fi
-step format cargo fmt --check
-step clippy cargo clippy --quiet --all-targets -- -D warnings
-# Without --no-fail-fast, a failure would hide those of the next files.
-step tests cargo test --quiet --no-fail-fast
-if command -v typst >/dev/null; then
+if wanted rust; then
+    has swipl "the tests that run Prolog are skipped"
+    step format cargo fmt --check
+    step clippy cargo clippy --quiet --all-targets -- -D warnings
+    # Without --no-fail-fast, a failure would hide those of the next files.
+    step tests cargo test --quiet --no-fail-fast
+fi
+if wanted book && has typst "the book is not compiled"; then
     step book typst compile --ignore-system-fonts book/herbrand.typ /dev/null --format pdf
     step specimen typst compile --ignore-system-fonts book/specimen.typ /dev/null --format pdf
-else
-    echo "WARNING typst is missing: the book is not compiled"
 fi
 if [ -n "${formal:-}" ]; then
     wait "$formal" || status=1

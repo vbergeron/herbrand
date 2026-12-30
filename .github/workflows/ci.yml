@@ -1,0 +1,90 @@
+# Runs `./check.sh`, one job for each part.
+#
+# What already passed with the same content is not run again:
+# - a job whose inputs did not change stops before it installs anything;
+# - when some Rocq files changed, `formal/check.sh` only compiles these, and those that
+#   use them: the compiled files of an earlier run are restored.
+# A cache is saved only when the job succeeds, so a failure is never remembered as a pass.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What a part does not read. Anything new counts as an input of every part.
+          - part: rust
+            ignore: ":!formal :!docs :!*.md"
+          - part: book
+            ignore: ":!formal :!docs :!*.md :!src :!tests :!examples :!Cargo.*"
+          - part: formal
+            ignore: ":!book :!docs :!*.md :!src :!tests :!examples :!Cargo.*"
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      TYPST: "0.15.1"
+      TYPST_SHA256: a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Hash the inputs
+        id: inputs
+        run: |
+          set -f -o pipefail
+          files=$(git ls-files -s -- . ${{ matrix.ignore }})
+          echo "$files" | cut -f2 | head -n 100
+          echo "hash=$(echo "$files" | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for a run that passed
+        id: passed
+        uses: actions/cache@v6
+        with:
+          path: |
+            .ci-passed
+            formal/.checked
+            formal/*.vo
+          key: ${{ matrix.part }}-${{ steps.inputs.outputs.hash }}
+          restore-keys: ${{ matrix.part }}-
+
+      - name: Install Rust and SWI-Prolog
+        if: matrix.part == 'rust' && steps.passed.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy -c rustfmt
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends swi-prolog-nox
+
+      - name: Install Typst
+        if: matrix.part == 'book' && steps.passed.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o typst.tar.xz "https://github.com/typst/typst/releases/download/v$TYPST/typst-x86_64-unknown-linux-musl.tar.xz"
+          echo "$TYPST_SHA256  typst.tar.xz" | sha256sum -c
+          tar xf typst.tar.xz --strip-components=1
+          sudo install typst /usr/local/bin/
+
+      - name: Install Rocq
+        if: matrix.part == 'formal' && steps.passed.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends coq
+
+      - name: Check
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: |
+          ./check.sh ${{ matrix.part }}
+          touch .ci-passed

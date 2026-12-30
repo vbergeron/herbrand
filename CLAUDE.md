@@ -52,6 +52,10 @@ Its programs and the commands it prints are files, run by `tests/book.rs`: see
 
 - `./check.sh` runs everything: format, clippy, all the tests. Use it before
   committing. It prints only what fails, and stops after a time limit.
+  `./check.sh rust`, `book` or `formal` runs one part.
+- The CI (`.github/workflows/ci.yml`) runs the same script, and skips what already
+  passed with the same content. A part that starts to read a new folder must stop
+  ignoring it there.
 - Examples live in `tests/cases/*.herbrand`, not in Rust. Add one there for each
   bug or rejected program; `tests/cases.rs` describes the format.
 - `CASE=text cargo test --test cases` runs the examples that contain `text`.
