@@ -126,6 +126,13 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
         }
         env.types.insert(t.text.clone(), None);
     }
+    // `type Amount = Nat` would not mean what it seems to say.
+    for c in constructors.iter().filter(|c| c.text == "Int" || c.text == "Nat") {
+        let message = format!("`{}` is a built-in type and cannot be a constructor", c.text);
+        let help = "a type cannot be another name for an existing one; `type T = { value: Nat }` \
+                    declares a new type that contains a number";
+        diags.push(Diag::new(c.span, message).help(help));
+    }
     unique(types, "type", diags);
     unique(constructors, "constructor", diags);
     unique(relations, "relation", diags);

@@ -32,6 +32,13 @@ guiding reference, especially on removing control from the logic.
 | A variable used both as an `Int` and as a `Nat` is an `Int` | A law must not silently forget the negative values |
 | The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Certificates can multiply constraints | Rules are full of `quantity * price`; checking a product stays simple |
+| An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
+| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
+| Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
+| `split` refuses nested calls | "No" would mix "another result" and "no result" |
+| A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
+| An admitted law with a counterexample is an error | Rule 3 of admitted laws |
+| Contradictory `given`s are refused | Everything would be provable. When only empty data satisfies them, it is a warning |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -41,14 +48,7 @@ language. Each can still be changed.
 
 | Choice | Reason |
 | --- | --- |
-| An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
 | `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
-| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
-| Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
-| `split` refuses nested calls | "No" would mix "another result" and "no result" |
-| A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
-| An admitted law with a counterexample is an error | Rule 3 of admitted laws |
-| Contradictory `given`s are refused | Everything would be provable |
 
 ## Considered and rejected
 

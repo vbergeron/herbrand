@@ -24,6 +24,34 @@ fact f(x: C)
 given g(x): f(x) -> i(x)
 law l(x): f(x) -> i(x)
 
+# Without any client, both hypotheses hold: they do not contradict each other. But
+# any law about clients would be proved.
+=== unproved: the hypotheses do not allow any data in `client`
+input client(c: Int, zone: Int)
+given a(c, z): client(c, z) -> z = 1
+given b(c, z): client(c, z) -> z = 2
+law any(c, z): client(c, z) -> c = 42
+
+=== unproved: the hypotheses do not allow any data in `stock`
+input stock(n: Nat)
+given a(n): stock(n) -> n < 0
+
+# Through a rule, and between two inputs.
+=== unproved: the hypotheses do not allow any data in `order`
+input order(n: Int)
+input old(n: Int)
+rule cost(n: Int): Int
+| only: cost(n) = n + 1
+given a(n): order(n) -> cost(n) = 3
+given b(n): order(n) -> old(n)
+given c(n): old(n) -> n > 2
+
+=== proved
+input client(c: Int, zone: Int)
+given a(c, z): client(c, z) -> z >= 1
+given b(c, z): client(c, z) -> z <= 1
+law one(c, z): client(c, z) -> z = 1
+
 # --- Missing and overlapping cases ---
 
 === proved

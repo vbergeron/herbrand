@@ -104,6 +104,7 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     if diags.iter().any(Diag::is_error) {
         return Err(diags);
     }
+    diags.extend(empty_inputs(&program, &kernel));
     let mut laws = Vec::new();
     for law in &program.laws {
         let from = diags.len();
@@ -149,6 +150,36 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
         return Err(diags);
     }
     Ok(Report { kernel, laws, warnings: diags })
+}
+
+/// The inputs that no data can fill, according to the `given`s. Any law about
+/// them is proved, and says nothing. Each warning relies on a proof.
+fn empty_inputs(program: &Program, kernel: &Kernel) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    for (name, pred) in &program.preds {
+        let used = |g: &&Law| {
+            let mut hyps = g.statement.hyps.iter();
+            hyps.any(|h| matches!(h, Lit::Atom(p, _) if p == name))
+        };
+        let Some(given) = program.givens.iter().rfind(used) else { continue };
+        if pred.kind != Kind::Input {
+            continue;
+        }
+        let nothing = Statement {
+            vars: pred.params.clone(),
+            hyps: vec![Lit::Atom(name.clone(), (0..pred.params.len()).map(Term::Var).collect())],
+            ex: vec![],
+            goals: vec![Lit::Cmp(Cmp::Eq, Expr::int(0), Expr::int(1))],
+        };
+        // Not kept as a theorem: the laws must not depend on this check.
+        if establish(&mut kernel.clone(), name, &nothing).is_ok() {
+            let message = format!("the hypotheses do not allow any data in `{name}`");
+            diags.push(Diag::new(given.span, message).warning().help(
+                "one `given` may contradict another one; every law about this input would be proved",
+            ));
+        }
+    }
+    diags
 }
 
 /// The search builds its proofs with the steps of the kernel: a refusal is a bug.
