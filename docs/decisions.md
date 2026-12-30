@@ -26,6 +26,7 @@ guiding reference, especially on removing control from the logic.
 | The promises `: B` and `: B?` are proved like laws | Types check the shape of a result, not that exactly one exists |
 | Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
 | `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
+| Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -35,11 +36,10 @@ language. Each can still be changed.
 
 | Choice | Reason |
 | --- | --- |
-| Induction on the structure of lists, by a variable | `by induction(a)` names a variable, not a derivation |
+| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
 | A call in a law or a negation must have a result | Same reading as `f(a) = g(b)` |
 | The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
-| Only direct recursion on a list that gets smaller | What `semantics.md` announces, and nothing more |
 | `split` refuses nested calls | "No" would mix "another result" and "no result" |
 | A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
 | An admitted law with a counterexample is an error | Rule 3 of admitted laws |

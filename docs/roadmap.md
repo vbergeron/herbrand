@@ -35,7 +35,9 @@ facts, loaded by hand in Prolog.
 
 ## M4. Hierarchies and graphs
 
-Recursion over facts, with tabling in SWI and a matching proof rule.
+Nested values, such as a tree of categories, already work by structural recursion.
+This step is about links stored as data, `input parent(a: Node, b: Node)`:
+recursion over facts, with tabling in SWI and a matching proof rule.
 
 ## M5. Explanations and counterexamples
 

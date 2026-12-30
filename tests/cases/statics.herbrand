@@ -90,7 +90,7 @@ rule g(x: Int)
 
 # --- Tactics ---
 
-=== error 1: `x` is not a list
+=== error 1: no smaller value can be found inside `x`
 law l(x): x = 1 by induction(x)
 
 === error 3: `split` needs a simple condition

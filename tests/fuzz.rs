@@ -16,6 +16,7 @@ const PROGRAM: &str = "
 symbol Person
 type Colour = Red | Blue
 type Line = { qty: Int, price: Int }
+type Tree = { colour: Colour, children: [Tree] }
 input a(x: Colour)
 input b(x: Colour, y: Colour)
 input owns(p: Person, x: Colour)
@@ -45,9 +46,27 @@ rule reds(ls: [Colour]): [Colour]
 | empty: reds([]) = []
 | keep: reds([Red, ..l]) = [Red, ..reds(l)]
 | skip: reds([Blue, ..l]) = reds(l)
+rule even(ls: [Colour])
+| empty: even([])
+| next: odd(l) -> even([_, ..l])
+rule odd(ls: [Colour])
+| next: even(l) -> odd([_, ..l])
+rule size(t: Tree): Int
+| only: size(t) = 1 + sizes(t.children)
+rule sizes(ts: [Tree]): Int
+| empty: sizes([]) = 0
+| next: sizes([t, ..rest]) = size(t) + sizes(rest)
+rule left(t: Tree): Int
+| leaf: left({ colour: _, children: [] }) = 0
+| node: left({ colour: _, children: [t, .._] }) = 1 + left(t)
+rule count(from: Int, ls: [Colour]): Int
+| empty: count(n, []) = n
+| red: count(n, [Red, ..l]) = count(n + 1, l)
+| blue: count(n, [Blue, ..l]) = count(n - 1, l)
 ";
 
-/// Writes random laws over colours x, y, integers m, n and lists k, l.
+/// Writes random laws over colours x, y, integers m, n, lists k, l, a tree t and
+/// lists of trees f, g.
 struct Writer(Random);
 
 impl Writer {
@@ -70,8 +89,16 @@ impl Writer {
         }
     }
 
+    fn forest(&mut self) -> String {
+        self.pick(&["f", "f", "g", "[]", "[t, ..f]", "f ++ g", "t.children"]).into()
+    }
+
     fn integer(&mut self) -> String {
-        match self.0.below(10) {
+        match self.0.below(15) {
+            10 => format!("count({}, {})", self.pick(&["m", "n", "0"]), self.list()),
+            11 => self.pick(&["left(t)", "size(t)"]).into(),
+            12 => format!("sizes({})", self.forest()),
+            13 => format!("sizes({}) + {}", self.forest(), self.pick(&["n", "1", "size(t)"])),
             0 => format!("r({})", self.pick(&["m", "n", "0", "m + 1"])),
             1 => format!("rank({})", self.colour()),
             2 => format!("s({})", self.colour()),
@@ -82,7 +109,9 @@ impl Writer {
     }
 
     fn literal(&mut self) -> String {
-        match self.0.below(9) {
+        match self.0.below(11) {
+            9 => format!("{}({})", self.pick(&["even", "odd", "not even", "not odd"]), self.list()),
+            10 => format!("{} = {}", self.forest(), self.forest()),
             0 => format!("a({})", self.colour()),
             1 => format!("b({}, {})", self.colour(), self.colour()),
             2 => format!("p({}, {})", self.colour(), self.pick(&["m", "1", "2"])),
@@ -106,7 +135,7 @@ impl Writer {
         body += &self.literal();
         let word = |v: &str| body.split(|c: char| !c.is_alphanumeric()).any(|w| w == v);
         let mut vars: Vec<&str> =
-            ["x", "y", "m", "n", "k", "l"].into_iter().filter(|v| word(v)).collect();
+            ["x", "y", "m", "n", "k", "l", "t", "f", "g"].into_iter().filter(|v| word(v)).collect();
         if vars.is_empty() {
             // A law needs a variable.
             vars.push("x");
@@ -118,6 +147,8 @@ impl Writer {
         }
         let by = match self.0.below(4) {
             0 if vars.contains(&"l") => " by induction(l)",
+            1 if vars.contains(&"f") => " by induction(f)",
+            2 if vars.contains(&"t") => " by induction(t)",
             _ => "",
         };
         format!("law {name}({}): {body}{by}", vars.join(", "))
@@ -143,7 +174,9 @@ fn fuzz(seed: u64, count: usize) {
         let k = if program.preds.keys().all(|p| kernel.program().preds.contains_key(p)) {
             &kernel
         } else {
-            fresh = kernel_of(&format!("{base}law use(k, l): len(k ++ l) = len(k ++ l)"));
+            fresh = kernel_of(&format!(
+                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l)"
+            ));
             &fresh
         };
         let start = std::time::Instant::now();

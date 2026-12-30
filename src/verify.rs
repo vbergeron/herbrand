@@ -61,22 +61,43 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     for g in &program.givens {
         kernel.assume_given(g);
     }
-    for name in dependency_order(&program) {
-        let pred = &program.preds[&name];
-        if pred.kind == Kind::Input || pred.promise == Promise::None {
-            continue;
-        }
-        let unique = uniqueness(&name, pred);
-        if let Err(stuck) = establish(&mut kernel, &format!("{name}, one result"), &unique) {
-            let d = two_results(&program, &evaluator, &name, pred, &unique);
-            diags.push(explain(d, &program, &unique, &stuck));
-        }
-        if pred.promise == Promise::ExactlyOne {
-            let total = totality(&name, pred);
-            if let Err(stuck) = establish(&mut kernel, &format!("{name}, a result"), &total) {
-                let d = no_result(&program, &evaluator, &name, pred, &total);
-                diags.push(explain(d, &program, &total, &stuck));
+    for group in dependency_order(&program) {
+        let mut promises = Vec::new();
+        for name in group {
+            let pred = &program.preds[&name];
+            if pred.kind == Kind::Input || pred.promise == Promise::None {
+                continue;
             }
+            promises.push((name.clone(), pred, false, uniqueness(&name, pred)));
+            if pred.promise == Promise::ExactlyOne {
+                let total = totality(&name, pred);
+                promises.push((name, pred, true, total));
+            }
+        }
+        // Rules that call each other need each other's promises, in an order that
+        // is not known: try again as long as something new gets proved.
+        loop {
+            let mut left = Vec::new();
+            let before = promises.len();
+            for (name, pred, total, statement) in promises {
+                let title = if total { "a result" } else { "one result" };
+                if let Err(stuck) = establish(&mut kernel, &format!("{name}, {title}"), &statement)
+                {
+                    left.push(((name, pred, total, statement), stuck));
+                }
+            }
+            if left.is_empty() {
+                break;
+            }
+            if left.len() == before {
+                for ((name, pred, total, statement), stuck) in left {
+                    let describe = if total { no_result } else { two_results };
+                    let d = describe(&program, &evaluator, &name, pred, &statement);
+                    diags.push(explain(d, &program, &statement, &stuck));
+                }
+                break;
+            }
+            promises = left.into_iter().map(|(p, _)| p).collect();
         }
     }
     // A law may use the promises: when one is false, its failure would say little.

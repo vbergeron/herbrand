@@ -5,12 +5,13 @@
 //! relations, then reason by cases. Reasoning by cases never loses information,
 //! so no choice is ever undone at this level.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::core::*;
 use crate::kernel::arith::{Poly, Used};
 use crate::kernel::*;
 use crate::linear;
+use crate::statics::recursive;
 
 /// Total number of steps for one attempt, tries included.
 const BUDGET: usize = 2_000;
@@ -67,7 +68,7 @@ fn prove_with(
         Tactic::Auto => {
             let mut result = attempt(&|search| search.solve(start.clone(), State::default()));
             for (v, var) in statement.vars.iter().enumerate() {
-                if result.is_err() && matches!(var.ty, Ty::List(_)) {
+                if result.is_err() && kernel.program().is_inductive(&var.ty) {
                     result = induction(v);
                 }
             }
@@ -127,7 +128,7 @@ struct Search<'a> {
     theorems: Vec<TheoremId>,
     /// The theorem that says that a function always has a result.
     totality: HashMap<String, TheoremId>,
-    recursive: HashSet<String>,
+    recursive: BTreeSet<String>,
     budget: usize,
     next_hole: usize,
     ideas: Vec<Idea>,
@@ -136,29 +137,13 @@ struct Search<'a> {
 
 impl<'a> Search<'a> {
     fn new(kernel: &'a Kernel, admitted: bool) -> Self {
-        let mut totality = HashMap::new();
+        let mut total = HashMap::new();
         for (id, t) in kernel.theorems() {
-            let s = t.statement();
-            if let ([], [Lit::Atom(p, args)], [_]) =
-                (s.hyps.as_slice(), s.goals.as_slice(), s.ex.as_slice())
-                && args.iter().enumerate().all(|(i, a)| *a == Term::Var(i))
-                && args.len() == s.vars.len() + 1
-            {
-                totality.insert(p.clone(), id);
+            if let Some(p) = totality(t.statement()) {
+                total.insert(p.to_string(), id);
             }
         }
-        let recursive = kernel
-            .program()
-            .preds
-            .iter()
-            .filter(|(n, p)| {
-                p.clauses
-                    .iter()
-                    .flat_map(|c| &c.body)
-                    .any(|l| matches!(l, Lit::Atom(q, _) if q == *n))
-            })
-            .map(|(n, _)| n.clone())
-            .collect();
+        let recursive = recursive(kernel.program());
         let theorems = kernel
             .theorems()
             .filter(|(_, t)| admitted || t.admitted().is_empty())
@@ -167,7 +152,7 @@ impl<'a> Search<'a> {
         Search {
             kernel,
             theorems,
-            totality,
+            totality: total,
             recursive,
             budget: BUDGET,
             next_hole: HOLE,
@@ -176,7 +161,7 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// Induction on a list: allow the hypothesis, then look at both constructors.
+    /// Induction on a value: allow the hypothesis, then look at its constructors.
     fn induction(&mut self, start: &Sequent, v: usize) -> Option<Proof> {
         let step = Step::Induction(v);
         let next = self.step(start, &step)?.remove(0);
@@ -253,6 +238,9 @@ impl<'a> Search<'a> {
         if let Some(step) = hyps.iter().enumerate().find_map(|(i, h)| replacement(i, h)) {
             return Some(step);
         }
+        if let Some(step) = same_integer(hyps) {
+            return Some(step);
+        }
         if let Some(c) = linear::absurd(hyps) {
             return Some(Step::Absurd(c));
         }
@@ -322,7 +310,8 @@ impl<'a> Search<'a> {
             let mut found = Vec::new();
             self.instances(s, &goals, &statement, &mut found);
             if let (Source::Induction, Some((v, bound))) = (&source, s.induction()) {
-                found = smaller(found, v, bound);
+                let ty = &statement.vars[v].ty;
+                found = smaller(self.kernel.program(), found, v, ty, bound);
             }
             for instance in found {
                 if let Some(step) = self.useful(s, &source, &statement, instance) {
@@ -529,15 +518,11 @@ impl<'a> Search<'a> {
                     t.vars(&mut vars);
                     !vars.iter().any(|v| is_hole(*v))
                 });
-                if let Some(id) = self.totality.get(p).copied()
-                    && known
+                if known
                     && !hyps.iter().any(same_call)
+                    && let Some(source) = self.total(&line.sequent, p, inputs)
                 {
-                    let step = Step::Use {
-                        source: Source::Theorem(id),
-                        instance: inputs.to_vec(),
-                        evidence: vec![],
-                    };
+                    let step = Step::Use { source, instance: inputs.to_vec(), evidence: vec![] };
                     self.extend(&mut line, step)?;
                     tasks.push_front(Task::Prove { lit, depth });
                     return self.achieve(line, holes, tasks);
@@ -594,9 +579,22 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// What says that this call has a result: a theorem, or the statement being
+    /// proved by induction.
+    fn total(&self, s: &Sequent, p: &str, inputs: &[Term]) -> Option<Source> {
+        if let Some(id) = self.totality.get(p) {
+            return Some(Source::Theorem(*id));
+        }
+        let (v, bound) = s.induction()?;
+        let statement = self.kernel.statement(&Source::Induction, s).ok()?;
+        let smaller = totality(&statement) == Some(p) && inputs[v].strictly_inside(bound);
+        smaller.then_some(Source::Induction)
+    }
+
     /// Two terms differ: find which variable should be looked at.
     fn mismatch(&mut self, line: &Line, a: &Term, b: &Term) {
         match (a, b) {
+            _ if a == b => {}
             (Term::Con(c, xs), Term::Con(d, ys)) if c == d && xs.len() == ys.len() => {
                 xs.iter().zip(ys).for_each(|(x, y)| self.mismatch(line, x, y));
             }
@@ -705,6 +703,15 @@ impl<'a> Search<'a> {
     }
 }
 
+/// The relation that always has a result, if this is what the statement says.
+fn totality(s: &Statement) -> Option<&str> {
+    let ([], [Lit::Atom(p, args)], [_]) = (&s.hyps[..], &s.goals[..], &s.ex[..]) else {
+        return None;
+    };
+    let plain = args.iter().enumerate().all(|(i, a)| *a == Term::Var(i));
+    (plain && args.len() == s.vars.len() + 1).then_some(p)
+}
+
 fn chain(steps: Vec<Step>, last: Proof) -> Proof {
     steps.into_iter().rev().fold(last, |p, step| Proof { step, children: vec![p] })
 }
@@ -720,6 +727,53 @@ fn replacement(i: usize, h: &Lit) -> Option<Step> {
     let certificate = |k| vec![(Used::Hyp(i), k), (Used::Assumed, 1)];
     let cs = vec![certificate(-k), certificate(k)];
     Some(Step::Replace { var, value, evidence: Evidence::Arithmetic(cs) })
+}
+
+/// Two names for the same integer, such as `x = n + 1` and `y = n + 1`: keep one.
+fn same_integer(hyps: &[Lit]) -> Option<Step> {
+    let var = |v: usize| Poly::of(&Expr::var(v)).expect("a variable is a polynomial");
+    // Each definition gives a variable in terms of the ones that have none.
+    let mut definitions: Vec<(usize, Poly)> = Vec::new();
+    let expand = |mut p: Poly, definitions: &[(usize, Poly)]| {
+        for (x, value) in definitions {
+            let k = p.terms().find(|(m, _)| **m == [*x]).map(|(_, k)| k);
+            if let Some(k) = k {
+                p = p.add_scaled(&var(*x), -k)?.add_scaled(value, k)?;
+            }
+        }
+        Some(p)
+    };
+    let mut met = BTreeSet::new();
+    for h in hyps {
+        let Lit::Cmp(Cmp::Eq, a, b) = h else { continue };
+        h.vars(&mut met);
+        let p = expand(Poly::of(a)?.add_scaled(&Poly::of(b)?, -1)?, &definitions)?;
+        let alone = p.terms().filter(|(m, k)| m.len() == 1 && k.abs() == 1);
+        let Some((x, k)) = alone.map(|(m, k)| (m[0], k)).last() else { continue };
+        // `k * x + rest = 0`, where k is 1 or -1.
+        let value = Poly::default().add_scaled(&p.add_scaled(&var(x), -k)?, -k)?;
+        for (_, other) in &mut definitions {
+            *other = expand(other.clone(), &[(x, value.clone())])?;
+        }
+        definitions.push((x, value));
+    }
+    let mut seen: Vec<(usize, Poly)> = Vec::new();
+    for v in met {
+        let p = expand(var(v), &definitions)?;
+        let value = match (p.as_constant(), seen.iter().find(|(_, q)| *q == p)) {
+            (Some(n), _) => Term::Int(n),
+            (None, Some((first, _))) => Term::Var(*first),
+            (None, None) => {
+                seen.push((v, p));
+                continue;
+            }
+        };
+        let equal = Lit::equal(&Ty::Int, Term::Var(v), value.clone());
+        if let Some(evidence) = linear::entails(hyps, &equal) {
+            return Some(Step::Replace { var: v, value, evidence });
+        }
+    }
+    None
 }
 
 /// Solves `a = b` for `x`, when `x` appears once, alone, with coefficient 1 or -1.
@@ -853,16 +907,27 @@ fn known_results(program: &Program, s: &Sequent) -> Vec<Lit> {
     s.goals().iter().map(|g| fill_in(g, &found)).collect()
 }
 
-/// Instances of the induction hypothesis must be about a smaller list. When the
-/// goal suggests the list itself, try the lists inside it.
-fn smaller(found: Vec<Vec<Term>>, v: usize, bound: &Term) -> Vec<Vec<Term>> {
+/// Instances of the induction hypothesis must be about a smaller value. When the
+/// goal suggests another one, try the values of the same type inside the bound.
+fn smaller(
+    program: &Program,
+    found: Vec<Vec<Term>>,
+    v: usize,
+    ty: &Ty,
+    bound: &Term,
+) -> Vec<Vec<Term>> {
     let mut inside = Vec::new();
-    let mut rest = bound;
-    while let Term::Con(c, args) = rest
-        && c == CONS
-    {
-        rest = &args[1];
-        inside.push(rest.clone());
+    let mut todo = VecDeque::from([(bound, ty.clone())]);
+    while let Some((t, its_type)) = todo.pop_front() {
+        if t != bound && its_type == *ty && !inside.contains(t) {
+            inside.push(t.clone());
+        }
+        if let Term::Con(c, args) = t
+            && let Some(constructors) = program.constructors(&its_type)
+            && let Some((_, types)) = constructors.into_iter().find(|(name, _)| name == c)
+        {
+            todo.extend(args.iter().zip(types));
+        }
     }
     let mut out: Vec<Vec<Term>> = Vec::new();
     for instance in found {

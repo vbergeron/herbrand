@@ -202,6 +202,24 @@ impl Program {
         }
     }
 
+    /// Can a value of this type contain a smaller value of the same type?
+    pub fn is_inductive(&self, ty: &Ty) -> bool {
+        let parts = |t: &Ty| -> Vec<Ty> {
+            self.constructors(t).unwrap_or_default().into_iter().flat_map(|c| c.1).collect()
+        };
+        let mut seen = BTreeSet::new();
+        let mut todo = parts(ty);
+        while let Some(t) = todo.pop() {
+            if t == *ty {
+                return true;
+            }
+            if seen.insert(t.clone()) {
+                todo.extend(parts(&t));
+            }
+        }
+        false
+    }
+
     /// Writes a term in the syntax of the language.
     pub fn show(&self, t: &Term, name: &dyn Fn(usize) -> String) -> String {
         match t {

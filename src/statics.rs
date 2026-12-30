@@ -119,8 +119,8 @@ impl Modes {
         }
         // A rule is listable when its cases only need listable relations. A
         // recursive one is not: without its inputs, nothing would get smaller.
-        let graph = calls(program);
-        let recursive = |n: &str| reachable(&graph, n).contains(n);
+        let recursive = recursive(program);
+        let recursive = |n: &str| recursive.contains(n);
         loop {
             let more: Vec<String> = program
                 .preds
@@ -233,29 +233,56 @@ fn reachable<'a>(graph: &BTreeMap<&'a str, BTreeSet<&'a str>>, from: &str) -> BT
     seen
 }
 
-/// Every relation after the ones it depends on.
-pub fn dependency_order(program: &Program) -> Vec<String> {
+/// The relations, after the ones they depend on. Those that call each other are
+/// in the same group.
+pub fn dependency_order(program: &Program) -> Vec<Vec<String>> {
     let graph = calls(program);
-    let mut names: Vec<&str> = graph.keys().copied().collect();
-    // What a relation reaches is a strict superset of what its callees reach,
-    // because only direct recursion is accepted.
-    names.sort_by_key(|n| {
-        let mut all = reachable(&graph, n);
-        all.insert(n);
-        all.len()
-    });
-    names.into_iter().map(String::from).collect()
+    // Relations that call each other reach the same set; otherwise, a relation
+    // reaches strictly more than the ones it calls.
+    let mut groups: BTreeMap<BTreeSet<&str>, Vec<String>> = BTreeMap::new();
+    for name in graph.keys() {
+        let mut all = reachable(&graph, name);
+        all.insert(name);
+        groups.entry(all).or_default().push(name.to_string());
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(all, _)| all.len());
+    groups.into_iter().map(|(_, names)| names).collect()
 }
 
-/// An input argument that gets strictly smaller at each recursive call.
-pub fn decreasing(name: &str, pred: &Pred) -> Option<usize> {
-    (0..pred.inputs()).find(|i| {
-        pred.clauses.iter().all(|c| {
-            c.body.iter().all(|l| match l {
-                Lit::Atom(q, args) if q == name => args[*i].strictly_inside(&c.head[*i]),
-                _ => true,
+/// The relations that call themselves, directly or not.
+pub fn recursive(program: &Program) -> BTreeSet<String> {
+    let graph = calls(program);
+    let names = graph.keys().filter(|n| reachable(&graph, n).contains(*n));
+    names.map(|n| n.to_string()).collect()
+}
+
+/// Chooses one input argument for each relation of the group, so that every call
+/// inside the group receives a strictly smaller term than the caller had. The
+/// size of that term then bounds the number of calls.
+fn decreasing<'a>(
+    program: &'a Program,
+    group: &'a [String],
+    chosen: &mut BTreeMap<&'a str, usize>,
+) -> bool {
+    let Some(name) = group.get(chosen.len()) else { return true };
+    (0..program.preds[name].inputs()).any(|i| {
+        chosen.insert(name, i);
+        let fits = chosen.keys().all(|caller| {
+            program.preds[*caller].clauses.iter().all(|c| {
+                c.body.iter().all(|l| match l {
+                    Lit::Atom(callee, args) => chosen
+                        .get(callee.as_str())
+                        .is_none_or(|j| args[*j].strictly_inside(&c.head[chosen[caller]])),
+                    _ => true,
+                })
             })
-        })
+        });
+        let found = fits && decreasing(program, group, chosen);
+        if !found {
+            chosen.remove(name.as_str());
+        }
+        found
     })
 }
 
@@ -281,25 +308,25 @@ fn recursion(program: &Program, diags: &mut Vec<Diag>) {
                 }
             }
         }
-        if !diags.is_empty() || !reachable(&graph, name).contains(name.as_str()) {
+    }
+    if !diags.is_empty() {
+        return;
+    }
+    let recursive = recursive(program);
+    for group in dependency_order(program) {
+        if !recursive.contains(&group[0]) || decreasing(program, &group, &mut BTreeMap::new()) {
             continue;
         }
-        let partner = graph[name.as_str()]
-            .iter()
-            .find(|q| *q != name && reachable(&graph, q).contains(name.as_str()));
-        if let Some(q) = partner {
-            diags.push(
-                Diag::new(pred.span, format!("rule {name}: `{name}` and `{q}` call each other"))
-                    .help("only a rule that calls itself directly is accepted for now"),
-            );
-        } else if decreasing(name, pred).is_none() {
-            diags.push(
-                Diag::new(
-                    pred.span,
-                    format!("rule {name}: cannot show that the recursion stops"),
-                )
-                .help("one argument must get smaller at each call: take a list apart in the conclusion, `[x, ..rest]`, and call the rule on `rest`"),
-            );
-        }
+        let name = &group[0];
+        let others: Vec<String> = group[1..].iter().map(|n| format!("`{n}`")).collect();
+        let through = match others.len() {
+            0 => String::new(),
+            _ => format!(" through {}", others.join(", ")),
+        };
+        let message = format!("rule {name}: cannot show that the recursion{through} stops");
+        diags.push(Diag::new(program.preds[name].span, message).help(
+            "one argument must get smaller at each call: take a value apart in the conclusion, \
+             such as `[x, ..rest]`, and make the call on one of its parts",
+        ));
     }
 }

@@ -31,8 +31,11 @@ A program is rejected unless all of these hold.
    recursive and whose cases all start from such relations.
 4. **Negation.** `not p(...)` has no unbound variable, and no relation depends on
    its own negation, directly or not (stratification).
-5. **Termination.** Every recursive call has a structurally smaller input
-   argument.
+5. **Termination.** Every recursive call receives a structurally smaller term: a
+   strict part of what the caller received, as written in the conclusion of the
+   case. Each relation has one such argument. This covers lists, records that
+   contain lists of themselves (trees), and rules that call each other. A number
+   that decreases does not count: `f(n - 1)` is rejected.
 6. **Cases.** The promise made by the result type is not refuted. Without a proof,
    it is a warning, or an error with `--strict`.
 7. **Hypotheses.** The premises of a `given` list the values of its variables, so
@@ -64,6 +67,7 @@ determined.
   a proof.
 - **Recursion over facts is rejected**, for example reachability in a graph: the
   data may contain a cycle. Tabling is the likely answer.
-- **Mutual recursion** is not covered by the termination rule above.
+- **Recursion with a term of the same size** is rejected, even when the next call
+  makes it smaller.
 - **Products of unknowns** make some true arithmetic laws unprovable.
 - **No dates, decimals or text** yet.

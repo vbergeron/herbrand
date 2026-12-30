@@ -94,7 +94,8 @@ admit law discount_bounded(c, d):
 All variables of a law are universally quantified. Without `by`, the compiler
 tries automatic proof.
 
-`induction` works on a list. `split` takes a condition without nested calls. In a
+`induction` works on a list, or on a record that can contain smaller records of
+the same type. The hypothesis holds for every such part, at any depth. `split` takes a condition without nested calls. In a
 law, a call means that its result exists: `discount(c) <= 10` fails for a client
 without a discount.
 
@@ -121,7 +122,8 @@ is a list of conditions separated by commas.
 
 Queries run in any direction. Only the declared direction is guaranteed to
 terminate and to give plain values; a reversed query may return a constraint
-such as "t is at most 49".
+such as "t is at most 49". It may also run
+forever after its last answer, when it looks for a list or a tree of unknown size.
 
 ## Grammar sketch (proposed)
 

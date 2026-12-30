@@ -1,0 +1,142 @@
+# Recursion on a term that gets structurally smaller: lists, records, trees, and
+# rules that call each other.
+# See `tests/cases.rs` for the format.
+type C = Red | Blue
+type Tree = { value: Int, children: [Tree] }
+
+# --- Trees ---
+
+=== proved
+rule size(t: Tree): Int
+| only: size(t) = 1 + sizes(t.children)
+rule sizes(ts: [Tree]): Int
+| none: sizes([]) = 0
+| some: sizes([t, ..rest]) = size(t) + sizes(rest)
+law forest(ts): sizes(ts) >= 0
+law tree(t): size(t) >= 1
+law concat(a, b): sizes(a ++ b) = sizes(a) + sizes(b)
+
+=== proved
+rule sizes(ts: [Tree]): Int
+| none: sizes([]) = 0
+| some: sizes([t, ..rest]) = 1 + sizes(t.children) + sizes(rest)
+law forest(ts): sizes(ts) >= 0 by induction(ts)
+
+=== proved
+rule flip(t: Tree): Tree
+| only: flip(t) = { value: 0 - t.value, children: flips(t.children) }
+rule flips(ts: [Tree]): [Tree]
+| none: flips([]) = []
+| some: flips([t, ..r]) = [flip(t), ..flips(r)]
+rule sum(ts: [Tree]): Int
+| none: sum([]) = 0
+| some: sum([t, ..r]) = t.value + sum(t.children) + sum(r)
+law twice(ts): flips(flips(ts)) = ts
+law twice_one(t): flip(flip(t)) = t
+law opposite(ts): sum(flips(ts)) = 0 - sum(ts)
+
+=== false: the law l is false
+rule size(t: Tree): Int
+| only: size(t) = 1 + sizes(t.children)
+rule sizes(ts: [Tree]): Int
+| none: sizes([]) = 0
+| some: sizes([t, ..rest]) = size(t) + sizes(rest)
+law l(t): size(t) = 1 by induction(t)
+
+=== false: `sizes` promises a result (: Int), but no case covers
+rule sizes(ts: [Tree]): Int
+| some: sizes([t, ..rest]) = 1 + sizes(t.children) + sizes(rest)
+
+# --- Recursion on a record ---
+
+=== proved
+rule left(t: Tree): Int
+| leaf: left({ value: _, children: [] }) = 0
+| node: left({ value: _, children: [c, .._] }) = 1 + left(c)
+law positive(t): left(t) >= 0 by induction(t)
+law positive_auto(t): left(t) >= 0
+
+=== error 1: no smaller value can be found inside `c`
+law l(c): c = Red -> c != Blue by induction(c)
+
+# `t.children` takes `t` apart, and the induction still works on `t`.
+=== proved
+rule size(t: Tree): Int
+| only: size(t) = 1 + sizes(t.children)
+rule sizes(ts: [Tree]): Int
+| none: sizes([]) = 0
+| some: sizes([t, ..rest]) = size(t) + sizes(rest)
+law l(t): size(t) = sizes(t.children) + 1 by induction(t)
+
+# --- Rules that call each other ---
+
+=== proved
+rule even(l: [C])
+| zero: even([])
+| next: odd(l) -> even([_, ..l])
+rule odd(l: [C])
+| next: even(l) -> odd([_, ..l])
+law not_both(l): even(l), odd(l) -> 1 = 2
+law one_of_them(l): not even(l) -> odd(l)
+
+# The smaller argument is not at the same place in both rules.
+=== proved
+rule add(a: Int, l: [C]): Int
+| none: add(x, []) = x
+| some: add(x, [_, ..r]) = sub(r, x + 1)
+rule sub(l: [C], a: Int): Int
+| none: sub([], x) = x
+| some: sub([_, ..r], x) = add(x - 1, r)
+
+# --- An argument that changes at each call ---
+
+=== proved
+rule count(n: Int, l: [C]): Int
+| none: count(n, []) = n
+| some: count(n, [_, ..r]) = count(n + 1, r)
+law from(n, l): count(n, l) = n + count(0, l) by induction(l)
+
+=== proved
+rule rev(l: [C], done: [C]): [C]
+| none: rev([], d) = d
+| some: rev([x, ..r], d) = rev(r, [x, ..d])
+law concat(a, b, d): rev(a ++ b, d) = rev(b, rev(a, d))
+
+# --- The recursion may not stop ---
+
+=== error 1: rule f: cannot show that the recursion through `g` stops
+rule f(l: [C]): Int
+| a: f(l) = g(l)
+rule g(l: [C]): Int
+| a: g([]) = 0
+| b: g([_, ..r]) = f(r)
+
+=== error 1: rule grow: cannot show that the recursion stops
+rule grow(t: Tree): Int
+| a: grow(t) = grow({ value: 0, children: [t] })
+
+# Each argument gets smaller in one call only.
+=== error 1: rule f: cannot show that the recursion stops
+rule f(a: [C], b: [C]): Int
+| stop: f([], []) = 0
+| left: f([_, ..a], b) = f(a, [Red, ..b])
+| right: f([], [_, ..b]) = f([Red], b)
+
+# `same` gives back the tree itself: only the shape of the terms counts.
+=== error 3: rule f: cannot show that the recursion stops
+rule same(t: Tree): Tree
+| a: same(t) = t
+rule f(t: Tree): Int
+| a: f(t) = f(same(t))
+
+=== error 1: rule f: cannot show that the recursion through `g` stops
+rule f(t: Tree)
+| a: g(t.children) -> f(t)
+rule g(ts: [Tree])
+| a: f({ value: 0, children: ts }) -> g(ts)
+
+=== error 2: depends on its own negation
+rule f(l: [C])
+| a: not g(l) -> f([_, ..l])
+rule g(l: [C])
+| a: f(l) -> g([_, ..l])

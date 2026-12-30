@@ -23,7 +23,7 @@ to explore; `Kernel::prove` calls it again on the finished proof.
 | `Unfold` | Which case produced this hypothesis? |
 | `Cases` | Which constructor built this value? |
 | `Split` | A condition, or its negation |
-| `Induction` | On a list; always the first step |
+| `Induction` | On a list or a recursive record; always the first step |
 | `Let`, `Replace`, `Equate`, `Unequal` | Equalities and names |
 | `Absurd`, `Contradiction`, `Irreflexive` | The hypotheses cannot hold |
 
@@ -73,6 +73,6 @@ counterexample to each one that gets proved. This is evidence, not a proof.
 ## Known limits of the search
 
 - It does not invent lemmas. `len(l) != -1` needs `len(l) >= 0` as a law before.
-- Induction is on one list, for the whole law, without strengthening it.
+- Induction is on one variable, for the whole law, without strengthening it.
 - Integers are treated as rationals: `2 * n != 1` is true but not proved.
 - Products are opaque: `n * n >= 0` is true but not proved.

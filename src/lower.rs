@@ -422,10 +422,10 @@ impl<'a> Lowerer<'a> {
         proof: &ast::LawProof,
     ) -> Result<Law, Diag> {
         clause.premises.iter().for_each(|p| self.literal(p));
-        let hyps = self.out.len();
+        let mut hyps = self.out.len();
         self.in_conclusion = true;
         self.literal(&clause.conclusion);
-        let goals = self.out.len();
+        let mut goals = self.out.len();
         if let ast::LawProof::Split(l) = proof {
             self.in_conclusion = false;
             self.literal(l);
@@ -434,8 +434,16 @@ impl<'a> Lowerer<'a> {
                     .help("a condition with a call is not a yes or no question: the call may have no result"));
             }
         }
-        let lits: Vec<Lit> =
+        let mut lits: Vec<Lit> =
             self.out.iter().map(|l| l.map(&|v| self.resolve(&Term::Var(v)))).collect();
+        // A field access has replaced the record by its fields: name it again.
+        if let ast::LawProof::Induction(v) = proof
+            && let Some(id) = self.names.get(&v.text)
+            && self.subst.contains_key(id)
+        {
+            lits.insert(0, Lit::Eq(Term::Var(*id), self.resolve(&Term::Var(*id))));
+            (hyps, goals) = (hyps + 1, goals + 1);
+        }
         let (mut universal, mut existential) = (BTreeSet::new(), BTreeSet::new());
         for v in lits.iter().flat_map(|l| l.var_set()) {
             if self.vars[v].existential {
@@ -455,12 +463,15 @@ impl<'a> Lowerer<'a> {
             ast::LawProof::Induction(v) => {
                 let declared = vars.iter().find(|n| n.text == v.text).expect("checked by `types`");
                 let id = self.names[&declared.text];
-                if !matches!(self.vars[id].var.ty, Ty::List(_)) {
+                if !self.program.is_inductive(&self.vars[id].var.ty) {
                     return Err(Diag::new(
                         v.span,
-                        format!("law {}: `{}` is not a list", name.text, v.text),
+                        format!(
+                            "law {}: no smaller value can be found inside `{}`",
+                            name.text, v.text
+                        ),
                     )
-                    .help("induction works on lists; use `split` for the other types"));
+                    .help("induction works on lists and on recursive records; use `split` for the other types"));
                 }
                 Some(Tactic::Induction(index[&id]))
             }
