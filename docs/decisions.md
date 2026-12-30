@@ -23,6 +23,7 @@ guiding reference, especially on removing control from the logic.
 | Constructors without arguments in M1, records only | The M1 example does not need more |
 | Source files end in `.herbrand` | Unambiguous |
 | `f(a) = g(b)` requires both results to exist | The relational reading, without a hidden negation |
+| A call without a result makes the condition false, even under `not` | Same reading as `f(a) = g(b)` |
 | The promises `: B` and `: B?` are proved like laws | Types check the shape of a result, not that exactly one exists |
 | Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
 | `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
@@ -42,7 +43,6 @@ language. Each can still be changed.
 | `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
 | A variable used as both is an `Int` | A law must not silently forget the negative values |
 | Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
-| A call in a law or a negation must have a result | Same reading as `f(a) = g(b)` |
 | The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
 | `split` refuses nested calls | "No" would mix "another result" and "no result" |
