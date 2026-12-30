@@ -28,6 +28,7 @@ guiding reference, especially on removing control from the logic.
 | `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
 | Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
 | `Nat` and `Int` are two types, both handled by constraints | A `Nat` has a lowest value, which lets a recursion count down |
+| Certificates can multiply constraints | Rules are full of `quantity * price`; checking a product stays simple |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed

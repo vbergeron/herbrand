@@ -73,5 +73,6 @@ determined.
   data may contain a cycle. Tabling is the likely answer.
 - **Recursion with a term of the same size** is rejected, even when the next call
   makes it smaller.
-- **Products of unknowns** make some true arithmetic laws unprovable.
+- **Products of unknowns** are supported, but some true laws about them stay
+  unproved: see the limits in `docs/kernel.md`.
 - **No dates, decimals or text** yet.

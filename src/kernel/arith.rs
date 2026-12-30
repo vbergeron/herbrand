@@ -1,6 +1,7 @@
 //! Polynomials with integer coefficients, and certificates of absurdity.
 //!
-//! Each product of unknowns is treated as one more unknown.
+//! Each product of unknowns is treated as one more unknown. What is known about
+//! it comes from multiplying constraints: see `Part`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +53,7 @@ impl Poly {
         Some(self)
     }
 
-    fn times(&self, other: &Poly) -> Option<Poly> {
+    pub fn times(&self, other: &Poly) -> Option<Poly> {
         let mut out = Poly::default();
         for (m, c) in &self.0 {
             for (n, d) in &other.0 {
@@ -62,6 +63,11 @@ impl Poly {
             }
         }
         Some(out)
+    }
+
+    /// The product of these unknowns.
+    pub fn monomial(m: &Monomial) -> Poly {
+        Poly(BTreeMap::from([(m.clone(), 1)]))
     }
 
     pub fn terms(&self) -> impl Iterator<Item = (&Monomial, i128)> {
@@ -112,23 +118,54 @@ pub enum Used {
     Assumed,
 }
 
-/// Coefficients of a combination that leaves `n <= 0` with `n` positive.
-pub type Certificate = Vec<(Used, i128)>;
+/// Some constraints multiplied together, then by a polynomial.
+///
+/// When all of them are inequalities `p <= 0`, the product of the `-p` is at
+/// least 0, and `by` must be a number that is not negative. With an equality
+/// among them, the product is 0 and `by` can be anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub product: Vec<Used>,
+    pub by: Poly,
+}
+
+/// A single constraint multiplied by a number.
+pub fn times(used: Used, k: i128) -> Part {
+    Part { product: vec![used], by: Poly::constant(k) }
+}
+
+/// Parts whose sum leaves `n <= 0` with `n` positive.
+pub type Certificate = Vec<Part>;
+
+/// The product of constraints, as a constraint. Values are integers, so `a < b`
+/// counts as `a + 1 <= b`.
+pub fn product(constraints: &[Constraint]) -> Option<Constraint> {
+    let mut opposite = Poly::constant(1);
+    for c in constraints {
+        opposite = opposite.times(&Poly::default().add_scaled(&c.poly, -1)?)?;
+    }
+    Some(Constraint {
+        poly: Poly::default().add_scaled(&opposite, -1)?,
+        equality: constraints.iter().any(|c| c.equality),
+    })
+}
 
 /// Checks that the hypotheses, with the extra assumption, have no solution.
 pub fn is_absurd(hyps: &[Lit], assumed: Option<&Lit>, certificate: &Certificate) -> bool {
     let sum = || {
         let mut sum = Poly::default();
-        for (used, k) in certificate {
-            let lit = match used {
-                Used::Hyp(i) => hyps.get(*i)?,
-                Used::Assumed => assumed?,
-            };
-            let c = constraint(lit)?;
-            if *k < 0 && !c.equality {
+        for part in certificate {
+            let constraints = part.product.iter().map(|used| match used {
+                Used::Hyp(i) => constraint(hyps.get(*i)?),
+                Used::Assumed => constraint(assumed?),
+            });
+            let constraints: Vec<Constraint> = constraints.collect::<Option<_>>()?;
+            let c = product(&constraints)?;
+            let positive = part.by.as_constant().is_some_and(|k| k >= 0);
+            if constraints.is_empty() || !c.equality && !positive {
                 return None;
             }
-            sum = sum.add_scaled(&c.poly, *k)?;
+            sum = sum.add_scaled(&c.poly.times(&part.by)?, 1)?;
         }
         sum.as_constant()
     };

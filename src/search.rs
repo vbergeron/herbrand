@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::core::*;
-use crate::kernel::arith::{Poly, Used};
+use crate::kernel::arith::{Poly, Used, times};
 use crate::kernel::*;
 use crate::linear;
 use crate::statics::{measures, recursive};
@@ -17,6 +17,8 @@ use crate::statics::{measures, recursive};
 const BUDGET: usize = 2_000;
 /// Consequences drawn between two case analyses.
 const MAX_CONSEQUENCES: usize = 60;
+/// Theorems applied to values named by theorems, themselves applied to...
+const MAX_GENERATION: usize = 4;
 /// Ways to recognise the premises of one theorem.
 const MAX_MATCHES: usize = 500;
 /// Nested uses of the cases of a relation to reach one goal.
@@ -83,6 +85,8 @@ struct State {
     /// Hypotheses already analysed.
     done: HashSet<usize>,
     consequences: usize,
+    /// How many theorems in a row led to each value that has a name.
+    generation: HashMap<usize, usize>,
     /// How many case analyses of each sort are above this point.
     unfolded: usize,
     unfolded_recursive: usize,
@@ -275,7 +279,14 @@ impl<'a> Search<'a> {
             if self.step(&line.sequent, &step)?.is_empty() {
                 return Some(chain(line.steps, Proof { step, children: vec![] }));
             }
+            let (generation, used) = self.generation(&line.sequent, &state, &step);
+            let before = variables(&line.sequent);
             self.apply(&mut line, step)?;
+            if generation > 0 {
+                let new = variables(&line.sequent);
+                let new = new.into_iter().filter(|v| !before.contains(v) && !used.contains(v));
+                state.generation.extend(new.map(|v| (v, generation)));
+            }
         }
         // 2. The goal, or a contradiction with a negative hypothesis.
         self.ideas.clear();
@@ -336,11 +347,8 @@ impl<'a> Search<'a> {
         }
         // The time of each step grows with the number of hypotheses.
         self.budget = self.budget.checked_sub(hyps.len() / 8)?;
-        let step = self.instance(s)?;
-        // An instance that names new values can lead to another one, for ever.
-        let names = matches!(&step, Step::Use { source, .. }
-            if self.kernel.statement(source, s).is_ok_and(|t| !t.ex.is_empty()));
-        state.consequences += if names { 4 } else { 1 };
+        let step = self.instance(s, state)?;
+        state.consequences += if self.names(s, &step) { 4 } else { 1 };
         Some(step)
     }
 
@@ -380,8 +388,31 @@ impl<'a> Search<'a> {
         matching == 0 || matching == 1 && !(guesses && self.recursive.contains(p))
     }
 
+    /// Does this step give names to new values?
+    fn names(&self, s: &Sequent, step: &Step) -> bool {
+        matches!(step, Step::Use { source, .. }
+            if self.kernel.statement(source, s).is_ok_and(|t| !t.ex.is_empty()))
+    }
+
+    /// The generation of the values that this step names, and the variables that
+    /// it uses.
+    fn generation(&self, s: &Sequent, state: &State, step: &Step) -> (usize, BTreeSet<usize>) {
+        let mut vars = Default::default();
+        let mut next = 0;
+        match step {
+            Step::Use { instance, .. } => {
+                instance.iter().for_each(|t| t.vars(&mut vars));
+                next = 1;
+            }
+            Step::Unfold(i) => s.hyps()[*i].vars(&mut vars),
+            _ => {}
+        }
+        let last = vars.iter().filter_map(|v| state.generation.get(v)).max().unwrap_or(&0);
+        (last + next, vars)
+    }
+
     /// A useful instance of a theorem or of the induction hypothesis.
-    fn instance(&mut self, s: &Sequent) -> Option<Step> {
+    fn instance(&mut self, s: &Sequent, state: &State) -> Option<Step> {
         let mut sources: Vec<Source> = Vec::new();
         if s.induction().is_some() {
             sources.push(Source::Induction);
@@ -398,7 +429,11 @@ impl<'a> Search<'a> {
                 found = smaller(self.kernel.program(), found, v, ty, bound);
             }
             for instance in found {
-                if let Some(step) = self.useful(s, &source, &statement, instance) {
+                // A theorem can apply to the values that it names, for ever.
+                if let Some(step) = self.useful(s, &source, &statement, instance)
+                    && (statement.ex.is_empty()
+                        || self.generation(s, state, &step).0 <= MAX_GENERATION)
+                {
                     return Some(step);
                 }
             }
@@ -876,6 +911,12 @@ fn with_types(c: &Clause) -> Vec<Lit> {
     out
 }
 
+fn variables(s: &Sequent) -> BTreeSet<usize> {
+    let mut vars = Default::default();
+    s.hyps().iter().for_each(|h| h.vars(&mut vars));
+    vars
+}
+
 fn is_number(t: &Term) -> bool {
     matches!(t, Term::Int(_))
 }
@@ -892,7 +933,7 @@ fn replacement(i: usize, h: &Lit) -> Option<Step> {
     let Expr::Term(value) = isolate(a, b, var)? else { return None };
     // The hypothesis is `k * (x - value) = 0`, where k is 1 or -1.
     let k = poly.terms().find(|(m, _)| **m == [var])?.1;
-    let certificate = |k| vec![(Used::Hyp(i), k), (Used::Assumed, 1)];
+    let certificate = |k| vec![times(Used::Hyp(i), k), times(Used::Assumed, 1)];
     let cs = vec![certificate(-k), certificate(k)];
     Some(Step::Replace { var, value, evidence: Evidence::Arithmetic(cs) })
 }

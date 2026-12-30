@@ -3,7 +3,7 @@
 
 use herbrand::analyse;
 use herbrand::core::*;
-use herbrand::kernel::arith::Used;
+use herbrand::kernel::arith::{Part, Poly, Used, times};
 use herbrand::kernel::{Evidence, Kernel, Proof, Source, Step};
 use herbrand::search;
 use herbrand::verify::Mode;
@@ -113,20 +113,28 @@ fn certificates_are_checked() {
     let exact = |a, b| {
         end(Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![a, b])] })
     };
-    let first = vec![(Used::Hyp(1), 1), (Used::Assumed, 1)];
-    let second = vec![(Used::Hyp(0), 1), (Used::Assumed, 1)];
+    let first = vec![times(Used::Hyp(1), 1), times(Used::Assumed, 1)];
+    let second = vec![times(Used::Hyp(0), 1), times(Used::Assumed, 1)];
     k.prove("good", laws[1].statement.clone(), &exact(first.clone(), second.clone())).unwrap();
     refuse(&mut k, &laws[0], exact(first.clone(), second.clone()), "does not prove");
     // An inequality cannot be multiplied by a negative number.
-    let negative = vec![(Used::Hyp(0), -1), (Used::Assumed, 1)];
+    let negative = vec![times(Used::Hyp(0), -1), times(Used::Assumed, 1)];
     refuse(&mut k, &laws[1], exact(negative, second.clone()), "does not prove");
     // Both sides of an equality are needed.
     let half = Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![first])] };
     refuse(&mut k, &laws[1], end(half), "does not prove");
     refuse(&mut k, &laws[1], end(Step::Absurd(vec![])), "certificate is wrong");
-    refuse(&mut k, &laws[1], end(Step::Absurd(vec![(Used::Hyp(9), 1)])), "certificate is wrong");
-    let overflow =
-        vec![(Used::Hyp(0), i128::MAX), (Used::Hyp(1), i128::MAX), (Used::Assumed, i128::MAX)];
+    refuse(
+        &mut k,
+        &laws[1],
+        end(Step::Absurd(vec![times(Used::Hyp(9), 1)])),
+        "certificate is wrong",
+    );
+    let overflow = vec![
+        times(Used::Hyp(0), i128::MAX),
+        times(Used::Hyp(1), i128::MAX),
+        times(Used::Assumed, i128::MAX),
+    ];
     refuse(&mut k, &laws[1], end(Step::Absurd(overflow)), "certificate is wrong");
 }
 
@@ -184,7 +192,7 @@ fn counting_down_needs_a_smaller_natural_number() {
     refuse(&mut k, &laws[0], start(end(use_it(v(0)))), "strictly smaller");
     // A smaller number that may be negative: there would be no end.
     let minus = Expr::Bin(Arith::Sub, Box::new(Expr::var(0)), Box::new(Expr::int(1)));
-    let smaller = Evidence::Arithmetic(vec![vec![(Used::Hyp(1), 1), (Used::Assumed, 1)]]);
+    let smaller = Evidence::Arithmetic(vec![vec![times(Used::Hyp(1), 1), times(Used::Assumed, 1)]]);
     let note = Step::Note(less(v(2), v(0)), smaller.clone());
     let descent = then(note, vec![end(use_it(v(2)))]);
     refuse(&mut k, &laws[0], start(then(Step::Let(minus), vec![descent])), "wrong type");
@@ -196,8 +204,10 @@ fn counting_down_needs_a_smaller_natural_number() {
     refuse(&mut k, &laws[0], start(end(wrong)), "does not prove");
     // On an `Int`, there is no order to use.
     let (mut k, laws) = nat_program("law bad(n): debt(n) -> n = 7");
-    let note =
-        Step::Note(less(v(0), Term::Int(9)), Evidence::Arithmetic(vec![vec![(Used::Assumed, 1)]]));
+    let note = Step::Note(
+        less(v(0), Term::Int(9)),
+        Evidence::Arithmetic(vec![vec![times(Used::Assumed, 1)]]),
+    );
     refuse(&mut k, &laws[0], start(end(note)), "does not prove");
     let use_it = Step::Use {
         source: Source::Induction,
@@ -229,4 +239,54 @@ fn an_integer_is_not_always_a_natural_number() {
     let (mut k, laws) = nat_program("law bad(n): debt(n) -> stock(n)");
     let step = Step::Exact { witness: vec![v(0)], evidence: vec![Evidence::Same, Evidence::Same] };
     refuse(&mut k, &laws[0], end(step), "wrong type");
+}
+
+#[test]
+fn products_of_constraints_are_checked() {
+    let (mut k, laws) = nat_program(
+        "law bad(x, y): x <= 5, y <= 5 -> x * y <= 25
+law good(x, y): stock(x), stock(y) -> x * y >= 0
+law square(x, y): x = y + 1 -> x * x = x * y + x",
+    );
+    let exact = |cs: Vec<Vec<Part>>| {
+        end(Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(cs)] })
+    };
+    let part = |product: &[usize], by: Poly| Part {
+        product: product.iter().map(|i| Used::Hyp(*i)).collect(),
+        by,
+    };
+    let variable = |v: usize| Poly::monomial(&vec![v]);
+    let one = || Poly::constant(1);
+    let goal = || times(Used::Assumed, 1);
+    // -10 * -10 is not at most 25: an inequality has no multiple by an unknown.
+    for by in [variable(1), Poly::constant(-1), one()] {
+        let proof = exact(vec![vec![part(&[0], by.clone()), goal()]]);
+        refuse(&mut k, &laws[0], proof, "does not prove");
+        let proof = exact(vec![vec![part(&[0, 1], by), goal()]]);
+        refuse(&mut k, &laws[0], proof, "does not prove");
+    }
+    // Hypotheses 0 and 1 are `x >= 0` and `y >= 0`.
+    k.prove("good", laws[1].statement.clone(), &exact(vec![vec![part(&[0, 1], one()), goal()]]))
+        .unwrap();
+    for by in [Poly::constant(-1), variable(0), Poly::constant(0)] {
+        let proof = exact(vec![vec![part(&[0, 1], by), goal()]]);
+        refuse(&mut k, &laws[1], proof, "does not prove");
+    }
+    // The empty product would be `-1 <= 0`, or worse with another sign.
+    refuse(&mut k, &laws[1], end(Step::Absurd(vec![part(&[], one())])), "certificate is wrong");
+    refuse(
+        &mut k,
+        &laws[1],
+        end(Step::Absurd(vec![part(&[], Poly::constant(-1))])),
+        "certificate is wrong",
+    );
+    // An equality can be multiplied by an unknown, with either sign. Here
+    // `x - y - 1 = 0` is multiplied by `x`.
+    let opposite = Poly::default().add_scaled(&variable(0), -1).unwrap();
+    let both =
+        vec![vec![part(&[0], variable(0)), goal()], vec![part(&[0], opposite.clone()), goal()]];
+    let swapped = vec![both[1].clone(), both[0].clone()];
+    let results = [both, swapped]
+        .map(|cs| k.clone().prove("square", laws[2].statement.clone(), &exact(cs)).is_ok());
+    assert_eq!(results.iter().filter(|ok| **ok).count(), 1);
 }

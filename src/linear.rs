@@ -5,10 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::{Cmp, Lit};
 use crate::kernel::Evidence;
-use crate::kernel::arith::{Certificate, Constraint, Monomial, Used, constraint};
+use crate::kernel::arith::{
+    Certificate, Constraint, Monomial, Part, Poly, Used, constraint, product, times,
+};
 
 /// Beyond this number of inequalities, give up.
 const MAX_ROWS: usize = 400;
+
+/// Products of constraints added to the hypotheses, for each of the two sorts.
+const MAX_PRODUCTS: usize = 40;
 
 #[derive(Clone)]
 struct Row {
@@ -92,20 +97,128 @@ fn gcd(a: u128, b: u128) -> u128 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
+/// A constraint, and how it was obtained.
+struct Known {
+    constraint: Constraint,
+    part: Part,
+}
+
 /// A combination of the literals that has no solution.
 fn refute(lits: &[(Used, &Lit)]) -> Option<Certificate> {
-    let mut rows = Vec::new();
-    let mut names = Vec::new();
-    for (used, l) in lits {
-        if let Some(Constraint { poly, equality }) = constraint(l) {
-            let coeffs = poly.terms().map(|(m, c)| (m.clone(), c)).collect();
-            rows.push(Row { coeffs, equality, from: BTreeMap::from([(names.len(), 1)]) });
-            names.push(*used);
+    let mut known: Vec<Known> = lits
+        .iter()
+        .filter_map(|(used, l)| Some(Known { constraint: constraint(l)?, part: times(*used, 1) }))
+        .collect();
+    eliminate(&known).or_else(|| {
+        // Products cost more: only when there are some, and nothing else works.
+        let before = known.len();
+        multiply(&mut known);
+        if known.len() > before { eliminate(&known) } else { None }
+    })
+}
+
+/// Adds products of the constraints, when they say something about the products
+/// of unknowns that already appear.
+fn multiply(known: &mut Vec<Known>) {
+    fn nonlinear(p: &Poly) -> impl Iterator<Item = &Monomial> {
+        p.terms().map(|(m, _)| m).filter(|m| m.len() > 1)
+    }
+    let mut met: BTreeSet<Monomial> =
+        known.iter().flat_map(|k| nonlinear(&k.constraint.poly)).cloned().collect();
+    if met.is_empty() {
+        return;
+    }
+    let degree = met.iter().map(Vec::len).max().unwrap_or(0);
+    let base = known.len();
+    // An equality `x = e` says what `x * y` is, for each `x * y` that appears.
+    let mut done: BTreeSet<(usize, Monomial)> = BTreeSet::new();
+    let mut todo: Vec<Monomial> = met.iter().cloned().collect();
+    while let Some(m) = todo.pop() {
+        for i in 0..base {
+            if !known[i].constraint.equality {
+                continue;
+            }
+            for x in known[i].constraint.poly.vars() {
+                let Some(at) = m.iter().position(|y| *y == x) else { continue };
+                let mut rest = m.clone();
+                rest.remove(at);
+                let by = Poly::monomial(&rest);
+                let Some(poly) = known[i].constraint.poly.times(&by) else { continue };
+                let small = poly.terms().all(|(m, _)| m.len() <= degree);
+                if !small || known.len() >= base + MAX_PRODUCTS || !done.insert((i, rest)) {
+                    continue;
+                }
+                let new = nonlinear(&poly).filter(|m| met.insert((*m).clone()));
+                todo.extend(new.cloned());
+                let part = Part { product: known[i].part.product.clone(), by };
+                known.push(Known { constraint: Constraint { poly, equality: true }, part });
+            }
         }
     }
+    // Two inequalities. The second round gives products of three.
+    let limit = known.len() + MAX_PRODUCTS;
+    // The other unknowns could only give products that do not appear.
+    let vars: BTreeSet<usize> = met.iter().flatten().copied().collect();
+    let mut seen: Vec<Poly> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    for (i, Known { constraint, .. }) in known[..base].iter().enumerate() {
+        let some = constraint.poly.vars();
+        let related = !some.is_empty() && some.is_subset(&vars);
+        if related && !constraint.equality && !seen.contains(&constraint.poly) {
+            seen.push(constraint.poly.clone());
+            first.push(i);
+        }
+    }
+    let second = first.clone();
+    for _ in 1..degree.min(3) {
+        let from = known.len();
+        for (n, i) in first.iter().enumerate() {
+            // In the first round, each pair is met twice.
+            let others = if first == second { &second[n..] } else { &second[..] };
+            for j in others {
+                if known.len() >= limit {
+                    return;
+                }
+                let both = [known[*i].constraint.clone(), known[*j].constraint.clone()];
+                let Some(constraint) = product(&both) else { continue };
+                let products: Vec<&Monomial> = nonlinear(&constraint.poly).collect();
+                let useful = !products.is_empty()
+                    && products.iter().all(|m| met.iter().any(|n| divides(m, n)));
+                if !useful {
+                    continue;
+                }
+                let mut used = known[*i].part.product.clone();
+                used.extend(&known[*j].part.product);
+                let part = Part { product: used, by: Poly::constant(1) };
+                known.push(Known { constraint, part });
+            }
+        }
+        first = (from..known.len()).collect();
+    }
+}
+
+/// Is `n` a multiple of `m`? Both are sorted.
+fn divides(m: &Monomial, n: &Monomial) -> bool {
+    let mut left = n.iter();
+    m.iter().all(|x| left.any(|y| x == y))
+}
+
+/// Fourier-Motzkin elimination.
+fn eliminate(known: &[Known]) -> Option<Certificate> {
+    let row = |(i, k): (usize, &Known)| Row {
+        coeffs: k.constraint.poly.terms().map(|(m, c)| (m.clone(), c)).collect(),
+        equality: k.constraint.equality,
+        from: BTreeMap::from([(i, 1)]),
+    };
+    let mut rows = without_repetitions(known.iter().enumerate().map(row).collect());
     loop {
         if let Some((row, k)) = rows.iter().find_map(|r| Some((r, r.absurd()?))) {
-            return Some(row.from.iter().map(|(i, c)| (names[*i], c * k)).collect());
+            let scaled = |(i, c): (&usize, &i128)| {
+                let Part { product, by } = &known[*i].part;
+                let by = Poly::default().add_scaled(by, c.checked_mul(k)?)?;
+                Some(Part { product: product.clone(), by })
+            };
+            return row.from.iter().map(scaled).collect();
         }
         // An equality eliminates an unknown without adding rows.
         let by_equality = rows.iter().enumerate().find_map(|(i, r)| {

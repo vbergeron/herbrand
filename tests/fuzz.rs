@@ -50,6 +50,9 @@ rule reds(ls: [Colour]): [Colour]
 rule sum(n: Nat): Nat
 | zero: sum(0) = 0
 | next: sum(n) = n + sum(n - 1)
+rule prod(a: Nat, b: Int): Int
+| zero: prod(0, _) = 0
+| next: prod(a, b) = prod(a - 1, b) + b
 rule third(n: Nat): Nat
 | small: n < 3 -> third(n) = 0
 | next: third(n + 3) = third(n) + 1
@@ -113,7 +116,10 @@ impl Writer {
     }
 
     fn integer(&mut self) -> String {
-        match self.0.below(20) {
+        match self.0.below(23) {
+            20 => self.pick(&["m * n", "m * m", "n * n", "(m + 1) * n", "(m - 1) * m"]).into(),
+            21 => format!("n * {}", self.pick(&["sum(m)", "rank(x)", "abs(m)", "len(l)"])),
+            22 => format!("prod(m, {})", self.pick(&["n", "n + 1", "m"])),
             15 | 16 => format!("sum({})", self.pick(&["m", "n", "m - 1", "n + 1"])),
             17 => format!("third({})", self.pick(&["m", "n", "n + 3"])),
             18 => format!("abs({})", self.pick(&["m", "n", "m - n"])),
@@ -178,7 +184,13 @@ impl Writer {
             0 if vars.contains(&"l") => " by induction(l)",
             1 if vars.contains(&"f") => " by induction(f)",
             2 if vars.contains(&"t") => " by induction(t)",
-            2 | 3 if body.contains("sum(n)") || body.contains("double(n)") => " by induction(n)",
+            2 | 3
+                if body.contains("prod(m")
+                    || body.contains("sum(n)")
+                    || body.contains("double(n)") =>
+            {
+                " by induction(n)"
+            }
             _ => "",
         };
         format!("law {name}({}): {body}{by}", vars.join(", "))

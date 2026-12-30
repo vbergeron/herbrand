@@ -54,6 +54,12 @@ hypothesis is present for it, usually after a `Note`.
 For `t >= 50` and `t < 50`, the search supplies coefficients and the kernel
 checks that the combination is absurd. The solver itself is not trusted.
 
+A product of unknowns such as `n * p` counts as one more unknown. To say something
+about it, a certificate can multiply constraints together: from `n >= 0` and
+`p >= 0`, `n * p >= 0`. An equality can also be multiplied by any polynomial: from
+`m = n - 1`, `m * m = n * m - m`. An inequality can only be multiplied by a number
+that is not negative, or by another inequality.
+
 ## Pitfalls to test
 
 These are easy to get wrong. `tests/kernel.rs` writes a wrong proof for each, and
@@ -82,7 +88,9 @@ counterexample to each one that gets proved. This is evidence, not a proof.
 - It does not invent lemmas. `len(l) != -1` needs `len(l) >= 0` as a law before.
 - Induction is on one variable, for the whole law, without strengthening it.
 - Integers are treated as rationals: `2 * n != 1` is true but not proved.
-- Products are opaque: `n * n >= 0` is true but not proved, even for a `Nat`. So is
-  `2 * sum(n) = n * n + n`.
+- Products are only tried when they involve products that already appear, and up to
+  a limit. `n * n >= 0` needs `by split(n >= 0)` when `n` is an `Int`.
+- A theorem is not applied to values that come from a long chain of theorems.
+  Otherwise a law about `q + 1` would lead to `q + 2`, and so on.
 - Some laws that count by steps of 2 are not proved, such as
   `even(n) -> not even(n + 1)`.

@@ -158,7 +158,9 @@ impl<'a> Evaluator<'a> {
         }
         lits.iter().for_each(|l| constants(l, &mut numbers));
         let near: BTreeSet<i128> = numbers.iter().flat_map(|n| [n - 1, *n, n + 1]).collect();
-        let numbers: Vec<i128> = near.into_iter().collect();
+        let mut numbers: Vec<i128> = near.iter().copied().collect();
+        // The product of two negative numbers is often forgotten.
+        numbers.extend(near.iter().map(|n| -n).filter(|n| !near.contains(n)));
         let inputs = self.relevant_inputs(s);
         for round in 0..6_000 {
             // Small worlds first: they make better explanations.
