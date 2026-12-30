@@ -1,0 +1,7 @@
+$ herbrand check gap.herbrand
+error: `shipping` promises a result (: Nat), but no case covers t = 50
+ --> gap.herbrand:1:6
+  |
+1 | rule shipping(t: Nat): Nat
+  |      ^^^^^^^^
+  help: add a case, or declare the result as Nat?

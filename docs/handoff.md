@@ -20,6 +20,12 @@ came from a sentence like that, not from a long answer.
   Step 1 is done.
 - Proofs are written with tactics, by an agent: [proofs.md](proofs.md). The proofs of
   promises are next, then step 2 of the types.
+- `query` can print an answer whose conditions contradict each other, because SWI-Prolog
+  does not always see it. To fix; chapter 4 of the book explains it.
+- *The Herbrand Book* is in `book/`: the best introduction to the language. Its examples
+  are tested.
+- The CI runs `check.sh` in three parts, and skips what already passed with the same
+  content.
 - Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
   the design, and will order the last steps of the plan.
 

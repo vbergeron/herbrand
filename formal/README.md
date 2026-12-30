@@ -5,8 +5,11 @@ rules are explained in [docs/types.md](../docs/types.md#specification).
 
 ```
 $ apt-get install coq      # 8.18
-$ ./check.sh               # about 15 seconds
+$ ./check.sh               # about 20 seconds the first time
+$ ./check.sh --all         # compiles everything again
 ```
+
+A file is compiled again only when its text, or a compiled file that it uses, changed.
 
 | File | Content |
 | --- | --- |
@@ -21,7 +24,7 @@ $ ./check.sh               # about 15 seconds
 | `Script.v` | Proofs written with tactics: sound, resistant to new facts, and complete |
 | `Examples.v` | Real proofs, accepted; forged proofs, refused |
 
-One axiom is used, the excluded middle; `check.sh` prints it.
+One axiom is used, the excluded middle; `check.sh --all` prints it.
 
 This is a model, written by hand next to `src/kernel`. It shows that the rules are
 right, not that the Rust code follows them. When you change a rule in one place,

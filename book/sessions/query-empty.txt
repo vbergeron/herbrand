@@ -1,0 +1,3 @@
+$ herbrand query shop.herbrand 'to_pay(a) = x, to_pay(b) = y, a < b, x > y'
+x = a, y = b, a >= 54, b <= a+ -1, a <= b+ -1, b >= 55
+a >= 45, a <= 48, _1+a = 50, a+_1 = x, a <= b+ -1, x >= 48, x <= 53, y <= x+ -1, b >= 46, b <= 49, _2+b = 50, b+_2 = y, y >= 47, y <= 52, _1 >= 2, _1 <= 5, _2 >= 1, _2 <= 4

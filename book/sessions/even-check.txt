@@ -1,0 +1,5 @@
+$ herbrand check even.herbrand
+proved    alternate
+proved    difference
+proved    gauss
+ok

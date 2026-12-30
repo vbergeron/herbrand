@@ -1,0 +1,10 @@
+$ herbrand check unproved.herbrand
+warning: the law small has no proof
+ --> unproved.herbrand:5:5
+  |
+5 | law small(t):
+  |     ^^^^^
+  help: write `proof` and its tactics after the law, or `proof auto` to search for one
+
+UNPROVED  small
+ok, with 1 warning

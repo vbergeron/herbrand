@@ -78,3 +78,22 @@ fn messages_show_the_place_and_the_source() {
 "
     );
 }
+
+/// The colours of the book must follow the language.
+#[test]
+fn the_syntax_colouring_knows_every_word() {
+    let syntax = include_str!("../book/syntax/herbrand.sublime-syntax");
+    let words = |line_with: &str| -> Vec<&str> {
+        let line = syntax.lines().find(|l| l.contains(line_with)).expect(line_with);
+        line.split(|c: char| !c.is_ascii_lowercase()).collect()
+    };
+    let declarations = words("declaration: ");
+    for k in herbrand::lexer::KEYWORDS.iter().filter(|k| !["proof", "not"].contains(k)) {
+        assert!(declarations.contains(k), "{k}");
+    }
+    assert!(syntax.contains(r"\bproof\b") && syntax.contains(r"\bnot\b"));
+    let tactics = words("(induction|");
+    for t in herbrand::parser::TACTICS {
+        assert!(tactics.contains(t), "{t}");
+    }
+}

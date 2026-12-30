@@ -1,0 +1,7 @@
+$ herbrand check overlap.herbrand
+error: `shipping` gives two results, 0 and 5, for t = 50
+ --> overlap.herbrand:1:6
+  |
+1 | rule shipping(t: Nat): Nat
+  |      ^^^^^^^^
+  help: make the cases exclude each other, or state a `given` about the inputs

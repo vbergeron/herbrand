@@ -1,0 +1,11 @@
+$ herbrand query vat.herbrand 'vat(k) = r'
+k = Food, r = 5
+k = Book, r = 5
+k = Other, r = 20
+
+$ herbrand query vat.herbrand 'vat(k) = 5'
+k = Food
+k = Book
+
+$ herbrand query vat.herbrand 'tax({ kind: k, price: 10 }) = 200'
+k = Other

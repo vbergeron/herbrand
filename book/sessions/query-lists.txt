@@ -1,0 +1,7 @@
+$ herbrand query shop.herbrand '[1, 2] ++ l = [1, 2, 3]'
+l = [3]
+
+$ herbrand query shop.herbrand 'a ++ b = [1, 2]'
+a = [], b = [1, 2]
+a = [1], b = [2]
+a = [1, 2], b = []

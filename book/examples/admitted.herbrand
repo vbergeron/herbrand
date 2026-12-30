@@ -1,0 +1,10 @@
+rule square(n: Int): Int
+| only: square(n) = n * n
+
+admit law never_negative(n):
+  square(n) >= 0
+
+law shifted(n):
+  square(n) + 1 > 0
+proof
+  use never_negative(n)

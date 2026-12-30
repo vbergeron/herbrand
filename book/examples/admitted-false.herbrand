@@ -1,0 +1,5 @@
+rule square(n: Int): Int
+| only: square(n) = n * n
+
+admit law growing(n):
+  square(n) > n

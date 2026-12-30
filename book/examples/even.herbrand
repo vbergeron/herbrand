@@ -1,0 +1,37 @@
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+
+law alternate(n):
+  even(n) -> not even(n + 1)
+proof
+  induction even(n)
+  | zero:
+    split even(1)
+    cases even(1)
+  | next:
+    use alternate(n - 2)
+    split even(n + 1)
+    cases even(n + 1)
+
+law difference(a, b):
+  even(a), even(a + b), b >= 0 -> even(b)
+proof
+  induction even(a)
+  | next:
+    cases even(a + b)
+    use difference(a - 2, b)
+
+law gauss(n):
+  2 * sum(n) = n * n + n
+proof
+  induction n
+  split n = 0
+  | yes: compute
+  | no:
+    use gauss(n - 1)
+    compute

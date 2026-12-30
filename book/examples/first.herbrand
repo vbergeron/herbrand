@@ -1,0 +1,13 @@
+-- Shipping costs 5, and is free from 50.
+rule shipping(t: Nat): Nat
+| free: t >= 50 -> shipping(t) = 0
+| paid: t < 50  -> shipping(t) = 5
+
+rule to_pay(t: Nat): Nat
+| only: to_pay(t) = t + shipping(t)
+
+-- A larger order never costs less.
+law fair(a, b):
+  a <= b -> to_pay(a) <= to_pay(b)
+proof
+  ?

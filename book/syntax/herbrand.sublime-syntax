@@ -1,0 +1,61 @@
+%YAML 1.2
+---
+# Colours for Herbrand, used by Typst. The words are those of `src/lexer.rs` and
+# of the tactics in `src/parser.rs`: a test compares them.
+name: Herbrand
+file_extensions: [herbrand]
+scope: source.herbrand
+
+variables:
+  declaration: '\b(?:symbol|type|fact|input|given|rule|law|admit)\b'
+  name: '[a-z][A-Za-z0-9_]*'
+
+contexts:
+  main:
+    - match: '\b(?:admit\s+)?(?:law|given|rule|fact|input)\b(?=\s+({{name}}))'
+      scope: keyword.declaration.herbrand
+      push: declared
+    - match: '{{declaration}}'
+      scope: keyword.declaration.herbrand
+    - match: '\bproof\b'
+      scope: keyword.declaration.herbrand
+      push: proof
+    - include: terms
+
+  declared:
+    - match: '{{name}}'
+      scope: entity.name.function.herbrand
+      pop: true
+
+  # The tactics are ordinary names outside a proof. They start a line, or follow
+  # the label of a branch.
+  proof:
+    - match: '(?={{declaration}})'
+      pop: true
+    - match: '(?:^\s*|(?<=proof )|(?<=: ))(induction|cases|split|use|have|compute|auto)\b'
+      captures:
+        1: keyword.control.tactic.herbrand
+    - match: '\?'
+      scope: invalid.hole.herbrand
+    - match: '\bwith\b'
+      scope: keyword.control.tactic.herbrand
+    - include: terms
+
+  terms:
+    - match: '--.*$'
+      scope: comment.line.herbrand
+    - match: '(\|)\s*({{name}})(?=\s*:|\s+with\b)'
+      captures:
+        1: keyword.operator.herbrand
+        2: entity.name.label.herbrand
+    - match: '\bnot\b'
+      scope: keyword.operator.word.herbrand
+    - match: '\b(?:Int|Nat)\b'
+      scope: support.type.herbrand
+    - match: '\b[A-Z][A-Za-z0-9_]*\b'
+      scope: storage.type.herbrand
+    - match: '\b[0-9]+\b'
+      scope: constant.numeric.herbrand
+    - match: '\b{{name}}\b'
+    - match: '->|<=|>=|!=|\+\+|\.\.|[=<>+*?|-]'
+      scope: keyword.operator.herbrand

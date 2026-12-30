@@ -1,0 +1,16 @@
+type Kind = Food | Book | Other
+
+fact vat(k: Kind): Nat
+| vat(Food)  = 5
+| vat(Book)  = 5
+| vat(Other) = 20
+
+type Item = { kind: Kind, price: Nat }
+
+rule tax(i: Item): Nat
+| only: tax(i) = i.price * vat(i.kind)
+
+law food_is_cheap(p):
+  tax({ kind: Food, price: p }) <= tax({ kind: Other, price: p })
+proof
+  compute

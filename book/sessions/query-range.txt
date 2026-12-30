@@ -1,0 +1,7 @@
+$ herbrand query shop.herbrand 'shipping(t) = 0'
+t >= 50
+
+$ herbrand query shop.herbrand 'shipping(t) = s'
+s = 0, t >= 50
+t >= 45, t <= 49, s+t = 50, s >= 1, s <= 5
+s = 5, t >= 0, t <= 44

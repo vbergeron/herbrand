@@ -1,0 +1,18 @@
+$ herbrand prove attempt2.herbrand alternate
+warning: the law alternate: `even(n)` is not smaller than the premise of the induction
+  --> attempt2.herbrand:13:9
+   |
+13 |     use alternate(n)
+   |         ^^^^^^^^^
+   help: smaller: `even(n - 2)`
+
+facts
+  n >= 0
+  even(n)
+  n - 2 >= 0
+  n >= 2
+  even(n - 2)      (smaller)
+goal
+  not even(n + 1)
+
+UNPROVED  alternate

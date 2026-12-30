@@ -1,0 +1,5 @@
+$ herbrand query shop.herbrand 'total([{ qty: 2, price: 10 }, { qty: q, price: 5 }]) = 50'
+q = 6
+
+$ herbrand query shop.herbrand 'to_pay(total([{ qty: q, price: 12 }])) = 50'
+q = 4

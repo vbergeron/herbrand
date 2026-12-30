@@ -1,0 +1,6 @@
+$ herbrand check first.herbrand
+error: the law fair is false: a = 49, b = 50
+  --> first.herbrand:10:5
+   |
+10 | law fair(a, b):
+   |     ^^^^

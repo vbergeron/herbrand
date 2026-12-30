@@ -1,0 +1,7 @@
+$ herbrand check endless.herbrand
+error: rule sum: cannot show that the recursion stops
+ --> endless.herbrand:1:6
+  |
+1 | rule sum(n: Int): Int
+  |      ^^^
+  help: one argument must get smaller at each call: take a value apart in the conclusion, such as `[x, ..rest]`, and make the call on one of its parts; or count down with a `Nat`, which cannot go below 0

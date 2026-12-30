@@ -1,0 +1,6 @@
+$ herbrand check shop.herbrand
+proved    fair
+proved    shipping_bounded
+proved    vip_gets_ten
+proved    total_concat
+ok

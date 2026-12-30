@@ -1,0 +1,9 @@
+symbol Person
+
+input admin(p: Person)
+
+rule allowed(p: Person)
+| only: not blocked(p), admin(p) -> allowed(p)
+
+rule blocked(p: Person)
+| only: not allowed(p), admin(p) -> blocked(p)

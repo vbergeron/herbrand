@@ -1,0 +1,8 @@
+$ herbrand query even.herbrand 'even(8)'
+yes
+
+$ herbrand query even.herbrand 'even(7)'
+no
+
+$ herbrand query even.herbrand 'sum(100) = s'
+s = 5050

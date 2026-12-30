@@ -1,0 +1,3 @@
+rule shipping(t: Nat): Nat
+| free: t > 50 -> shipping(t) = 0
+| paid: t < 50 -> shipping(t) = 5
