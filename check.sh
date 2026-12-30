@@ -17,8 +17,20 @@ step() {
 }
 
 command -v swipl >/dev/null || echo "WARNING swipl is missing: the tests that run Prolog are skipped"
+# The model of the kernel does not depend on the rest: it runs at the same time.
+if command -v coqc >/dev/null; then
+    formal_out=$(mktemp) && trap 'rm -f "$log" "$formal_out"' EXIT
+    (log=$(mktemp); step formal formal/check.sh >"$formal_out"; rm -f "$log"; exit $status) &
+    formal=$!
+else
+    echo "WARNING coqc is missing: the model of the kernel is not checked"
+fi
 step format cargo fmt --check
 step clippy cargo clippy --quiet --all-targets -- -D warnings
 # Without --no-fail-fast, a failure would hide those of the next files.
 step tests cargo test --quiet --no-fail-fast
+if [ -n "${formal:-}" ]; then
+    wait "$formal" || status=1
+    cat "$formal_out"
+fi
 exit $status

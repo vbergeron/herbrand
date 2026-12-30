@@ -1,7 +1,10 @@
 # Types
 
 Status: the direction is **decided** by the owner. The details below, syntax
-included, are **proposed**, and nothing here is implemented unless it says so.
+included, are **proposed**, and nothing here is implemented unless it says so. The
+[specification](#specification) is precise enough to implement; its core is checked
+in Rocq, in [`formal/`](../formal/README.md). The order of the work is in
+[implementation.md](implementation.md).
 
 Decided:
 
@@ -172,10 +175,12 @@ from an included type.
 
 ### In the kernel
 
-The kernel only knows shapes and hypotheses. It has no rule of subtyping, and needs
-one fact about `all`: if `A` is included in `B`, then `all A l` gives `all B l`.
-Taking a list apart gives the condition on its first element, and `all` on the
-rest. `Nat` is no longer a special case, except for counting down.
+The kernel only knows shapes and hypotheses. It has no rule of subtyping, and no
+special knowledge of `all`: the compiler generates one relation for each type that
+needs it, and an inclusion such as `percents(l) -> nats(l)` is an ordinary law,
+proved by induction and checked like the others. Taking a list apart gives the
+condition on its first element, and the relation on the rest. See the
+[specification](#specification) below.
 
 A type that no value satisfies, such as `n: Int where n > 0, n < 0`, is an error:
 every law about it would be proved.
@@ -302,11 +307,11 @@ What this test shows:
 | Addition | Rule | Justified by |
 | --- | --- | --- |
 | Arithmetic | `arith : a <= b` when a certificate is correct; `decide (a <= b)` | The present checker, `src/kernel/arith.rs` |
-| Absence | `no (p x)` and `p x` contradict each other; `decide (p x)` gives one or the other | Stratification and termination: a search that fails means that there is no derivation |
+| Absence | `no (p x)` and `p x` contradict each other; `decide (p x)` gives one or the other | Stratification: there is exactly one model, and a relation is true or false in it. Termination is only needed for Prolog to agree with that model |
 | Laws | Case analysis and induction over data and derivations | A second level above the types, as in Twelf, where laws are not values |
 
-`decide` is a rule of the kernel, not a theorem. The static checks that justify it
-are therefore trusted, as they are today.
+`decide` is a rule of the kernel. The check of stratification that justifies it is
+therefore trusted, as it is today.
 
 ## Gain: induction on a derivation
 
@@ -325,6 +330,223 @@ With derivations as values, by induction on the derivation of `even n`:
 Proposed: `by induction(even(n))`, where `even(n)` is a premise of the law. It is
 sound because a derivation is finite. Induction on a variable, already decided,
 stays as it is.
+
+## Specification
+
+**Proposed.** This part describes the layer below the language: what the compiler
+gives to the kernel, and what the kernel accepts. Names in `code font` with a file,
+such as `Main.prove_ok`, are theorems in `formal/`.
+
+### Layers
+
+```
+types with conditions      written by the user
+   |  translation          each type gives a shape and literals
+relations on shapes        the only thing that the kernel knows
+   |  evidence, sequents   a proof is checked, step by step
+theorems
+```
+
+A type is thus never seen by the kernel. This keeps it small, and a condition is
+used in a proof like any other hypothesis.
+
+### Shapes and values
+
+```
+shape  s ::= Int | A | D | [s]           A: a symbol or a type parameter
+value  v ::= integer | element of A | c(v, ..., v)
+D has constructors c(s, ..., s); [s] has `[]` and `[s, ..[s]]`
+```
+
+`Int` and `A` have no constructors. Nothing is assumed about `A`: it may have no
+value. A value has exactly the shape that its declaration gives, and a record is a
+type with one constructor.
+
+### Relations
+
+```
+literal  l ::= p(t, ...) | not p(t, ...) | t = u | t != u | e op e
+case       ::= Π x1:s1 ... xn:sn. l1, ..., lm → p(t, ...)
+statement  ::= Π x1:s1 ... xn:sn. l1, ..., lm → Σ y1:s ... yk:s. g1, ..., gj
+```
+
+`op` is one of `= != < <= > >=`, on integers. Each relation has a level: a case only
+uses relations of its level or lower, and strictly lower ones under `not`. A case
+uses no variable but its own.
+
+**Meaning.** A derivation has a height. `p(v)` has a derivation of height `h + 1`
+when a case gives it from derivations of height `h` at most. A *model* is a world,
+for the inputs, along with relations that hold exactly when a derivation exists,
+where `not p` is read in the model itself.
+
+- A program with levels has a model (`Model.model_exists`), and only one
+  (`Model.model_unique`).
+- Without levels it can have none: `p if not p` (`Model.liar_has_no_model`).
+
+### Translation of types
+
+`shape(T)` forgets conditions. `cond(T, t)` is the list of literals that say "`t` is
+a value of `T`", for a term `t` of this shape.
+
+| Type `T` | `shape(T)` | `cond(T, t)` |
+| --- | --- | --- |
+| `Int`, a symbol, a parameter | itself | nothing |
+| `n: A where P` | `shape(A)` | `cond(A, t)`, then `P` where `n` is `t` |
+| `[A]` | `[shape(A)]` | `valid_[A](t)` |
+| a declared type `D` | `D` | `valid_D(t)` |
+
+`valid_T` is a generated relation, with one case for each constructor:
+
+```
+valid_[A]([])
+valid_[A]([x, ..r])      if cond(A, x), valid_[A](r)
+valid_Sale({price, rebate})   if price >= 0, rebate >= 0, rebate <= price
+```
+
+When no condition exists anywhere in `T`, `valid_T` always holds and is not
+generated. A condition that reads a field of a value, as in `s: Sale where s.price <=
+5`, is a generated relation with one case, which takes the value apart.
+
+`translation` in `Types.v` says that this loses nothing: for each `v`,
+
+    v is a value of T   if and only if   v has shape(T) and cond(T, v) holds
+
+It asks that a condition between fields only uses these fields.
+
+**Where the literals go.**
+
+| Place | Literals |
+| --- | --- |
+| Variable of a case, parameter, result | Conditions of the case |
+| Variable of a law | Hypotheses |
+| Result of a call in the conclusion of a law, promise `: B` | Goals, next to `f(x, y)` |
+| `input p(x: T)` | A generated `given`: `p(x) -> cond(T, x)`, checked on the data |
+
+A clause thus contains the conditions of its own result. This is why `minus(2, 5)`
+has no result.
+
+**Inclusion.** `A ⊆ A`; `(A where P) ⊆ B` when `A ⊆ B`; `[A] ⊆ [B]` when `A ⊆ B`;
+nothing else. It decides without a proof, it is transitive
+(`Types.included_trans`), it never changes the shape (`Types.included_erase`), and
+each value of the first type is a value of the second one (`Types.inclusion`).
+Inside a proof, the law `valid_[A](l) -> valid_[B](l)` is generated and proved like
+any law. If it is not proved, the search is too weak; nothing false can follow.
+
+### Evidence
+
+Evidence says why a literal holds under the hypotheses `H`.
+
+| Evidence | Shows | Condition |
+| --- | --- | --- |
+| `Hyp i` | `H[i]` | It is exactly the literal |
+| `Same` | `t = t` | Both sides are the same term |
+| `Clash` | `t != u` | No value makes them equal: two constructors, two numbers, or a variable strictly inside the other side |
+| `Arithmetic c` | `a op b` | `H` with the opposite of `a op b` is absurd, by certificate `c`. For `=`, two certificates: `<` and `>` |
+
+A certificate is a sum of hypotheses, each multiplied by numbers that are not
+negative, by other hypotheses, or, for an equality, by any polynomial. It is
+accepted when the sum reduces to a contradiction such as `1 <= 0`
+(`Arith.is_absurd_ok`).
+
+### Sequents
+
+```
+Γ | H ⊢ Σ y:s. G          with, during an induction, the hypothesis IH
+```
+
+- `Γ`: the shape of each variable. The unknowns `y` are not values: no term of a
+  proof may use them. Otherwise `Σ y:A. y = y` would be proved for an empty `A`.
+- `H`: literals, each one with a mark. The mark is only useful for relations:
+
+| Mark | Meaning, during an induction on a derivation `d` |
+| --- | --- |
+| *plain* | Nothing is known |
+| *upto* | `d` itself |
+| *below* | Strictly smaller than `d` |
+
+A sequent is true when, for all values of `Γ` that satisfy `H`, there are values `y`
+that satisfy `G`, in the model.
+
+### Steps
+
+`t : s` means that the term has the shape, with variables of `Γ` only. "New"
+variables get the next numbers. Where nothing is said, a new hypothesis is *plain*.
+
+| Step | Needs | Leaves to prove |
+| --- | --- | --- |
+| `Exact w, ev` | `w : s`; evidence for each `G[w/y]` | Nothing |
+| `Use S, t, ev` | `S = Π x:s. L → Σ z:r. K`, a case, a law, a `given` or IH; `t : s`; evidence for each `L[t/x]`; for IH, `t` is smaller | New `z : r`, hypotheses `K[t/x]` |
+| `Unfold i` | `H[i]` is `p(t)`, and `p` is not an input | For each case `L → p(u)`: its variables, new; `t = u`; `L`. Relations of `L` are *below* if `H[i]` is *upto* or *below* |
+| `Cases x` | The shape of `x` has constructors | For each `c(s)`: new `z : s`, and `x = c(z)` |
+| `Split l` | `l` only uses `Γ` | With `l`; with its opposite |
+| `Let e` | `e` only uses `Γ` | New `n : Int`, and `n = e` |
+| `Note l, ev` | Evidence for `l` | With `l` |
+| `Equate i` | `H[i]` is `t = u` | Nothing if they clash; otherwise the most general substitution, applied everywhere, IH included |
+| `Replace x, t, ev` | `x : Int`, `t : Int`, evidence for `x = t` | `t` for `x`, everywhere |
+| `Unequal i` | `H[i]` is `a != b` on integers | With `a < b`; with `a > b` |
+| `Contradiction i, j` | `H[i]` is `p(t)`, `H[j]` is `not p(t)` | Nothing |
+| `Irreflexive i` | `H[i]` is `t != t` | Nothing |
+| `Absurd c` | `H` is absurd, by certificate `c` | Nothing |
+| `Induction m` | First step only | The same sequent, with IH: the whole statement |
+
+There are three measures `m`, and "smaller" depends on it:
+
+| Measure | The instance `t` of IH is smaller when |
+| --- | --- |
+| `Data x` | `t[x]` is a strict part of the present value of `x` |
+| `Int x` | Evidence for `0 <= t[x]` and for `t[x] < x` (its present value) |
+| `Derivation i` | The evidence for premise `i` of IH is `Hyp j`, and `H[j]` is *below* |
+
+`Nat` plays no part here: any integer can count down, as long as it stays above 0 in
+IH. For `Derivation i`, premise `i` starts with the mark *upto*.
+
+**Why these steps are right**: `Soundness.step_ok`, one case for each step. The
+less obvious ones:
+
+- `Unfold`: a derivation in the model has a last case, and contains smaller
+  derivations. An input has no case, so it would be "refuted".
+- `Split`: in one model, a literal is true or false. This is the only place where
+  classical logic is used.
+- `Use` with IH: heights, sizes and integers above 0 cannot decrease for ever.
+- `Absurd`, `Contradiction`: no value of `Γ` satisfies `H`.
+
+### What is guaranteed
+
+| Statement | Theorem |
+| --- | --- |
+| A law with an accepted proof is true, for all data, in each world where the `given`s hold | `Main.prove_ok` |
+| The same for a file, where each law uses the ones before it | `Main.prove_all_ok` |
+| `0 = 1` has no accepted proof, if some data satisfies the `given`s | `Main.consistent` |
+| `pricing`, translated by hand, is accepted, so its laws are true | `Examples.pricing_true` |
+| `even(n) -> not even(n + 1)` is accepted, by induction on a derivation | `Examples.alternate_true` |
+| `[Percent] ⊆ [Nat]` and `total` of a `[Nat]` is a `Nat` are accepted | `Examples.lists_ok` |
+| The generated `valid_[Nat]`, `valid_[Percent]` mean what the types mean | `Examples.lists_mean` |
+
+They rest on one axiom, the excluded middle; `Types.translation` needs none.
+
+**What is not guaranteed.** Rocq checks a *model* of the kernel, written by hand
+after the Rust code. It says that the rules are right, not that the Rust code
+follows them. Also outside: the parser, the inference of types, the translation as
+it will be written in Rust, termination, and the emitted Prolog. For type
+parameters, the theorems hold for any interpretation of `A`; that a generic law can
+be used for `A = [Int]` is argued, not proved.
+
+### Forged proofs
+
+A checker that accepts everything also accepts the right proofs. Each guard below has
+a forged proof that only this guard stops: it was checked by removing the guard. The
+Rust tests must contain the same list.
+
+| Guard removed | What gets "proved" | In `Examples.v` |
+| --- | --- | --- |
+| IH needs a *below* derivation | `even(n) -> n = 7` | `same_derivation`, `rebuilt` |
+| IH needs a strict part | A result for each value, from itself | `same_value` |
+| IH needs `0 <= t` | `0 = 1`, going down for ever | `no_lower_bound` |
+| Unknowns are not values | A value of any type | `unknown_witness` |
+| No `Unfold` on an input | Any consequence of an input | `unfold_input` |
+| One proof for each branch | `s = Vip` for each segment | `missing_case` |
+| Terms have the right shape | `Vip` as an integer | `wrong_shape` |
+| Inequalities keep their sign | `x <= 0 -> x >= 0` | `negative_part` |
 
 ## Pitfalls to test
 
@@ -348,7 +570,8 @@ stays as it is.
 
 Each step is useful alone, and leaves the existing examples unchanged unless said.
 
-1. One shape for each value, with `all` for lists: `[Nat]` is accepted as an `[Int]`.
+1. One shape for each value, with generated relations: `[Nat]` is accepted as an
+   `[Int]`.
 2. `where` without calls, for records, other shapes and results. The new check on
    results changes the answer for some programs with `?`.
 3. Constructors with a value.
@@ -357,8 +580,9 @@ Each step is useful alone, and leaves the existing examples unchanged unless sai
 6. `where` with relations.
 7. Types as parameters.
 
-Step 5 is the only one that changes the principle of the kernel. The others extend
-it.
+Steps 1 and 5 change the kernel: the first one removes `Nat` from it, the other adds
+marks. The others happen in the compiler. [implementation.md](implementation.md)
+splits step 1 and explains the order.
 
 ## Open questions
 

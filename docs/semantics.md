@@ -45,9 +45,10 @@ A program is rejected unless all of these hold.
 7. **Hypotheses.** The premises of a `given` list the values of its variables, so
    that it can be checked on the data.
 
-Under conditions 3 to 5, a failed search and falsity coincide, so proofs need a
-single logical reading of each relation. This is an argument, not yet a
-mechanised theorem.
+Under condition 4, a program has exactly one model: this is proved in Rocq, in
+`formal/Model.v`. Under conditions 3 to 5, a failed search and falsity coincide, so
+proofs need a single logical reading of each relation. This second point is an
+argument, not yet a mechanised theorem.
 
 ## Negation compared
 

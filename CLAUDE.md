@@ -34,10 +34,12 @@ New to the project? Start with `docs/handoff.md`.
 
 Milestone 2 in `docs/roadmap.md`: port real rules. It needs the owner's rule
 base. The choices of milestone 1 are reviewed; the type system to come is described
-in `docs/types.md`.
+in `docs/types.md`, and the plan to build it in `docs/implementation.md`.
 
 The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);
-without it they are skipped, and say so.
+without it they are skipped, and say so. The same goes for the model of the kernel in
+`formal/`, which needs Rocq (`apt-get install coq`): a rule of the kernel changes in
+both places.
 
 ## Testing
 

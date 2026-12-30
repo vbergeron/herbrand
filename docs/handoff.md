@@ -1,38 +1,43 @@
 # Handoff
 
-*Written on 28 December 2026 by the Claude session that helped design Herbrand,
-for the Claude Code session that takes over.*
+*Updated on 30 December 2026, for the session that takes over.*
 
-You are inheriting a language that exists only on paper, and an author who knows
-what he wants. He runs a real rule engine in Prolog, and proving things
-about it with LPTP costs him too much effort. That is where Herbrand comes from.
-When in doubt, go back to that need.
+The author runs a real rule engine in Prolog, and proving things about it with LPTP
+costs too much effort. That is where Herbrand comes from. When in doubt, go back to
+that need.
 
-**Listen to his short objections.** "Isn't a type already a relation?", "an action
-must be able to scope a subset of the state": the best ideas in this project
-often came from a sentence like that, not from my long answers.
+**Listen to the short objections.** "Isn't a type already a relation?", "why can't
+the invertible relation be the basic brick?": the best ideas in this project often
+came from a sentence like that, not from a long answer.
 
-## What I learned along the way
+## Where things are
 
-- Restricting the language makes proofs simpler. If you must choose between
-  accepting more programs and keeping a clear meaning, keep the clear meaning.
-- My first prover contained unsound reasoning that looked right. I found it by
-  rereading, before any test did. Read "Pitfalls to test" in
-  [kernel.md](kernel.md) before you write the kernel.
-- A false statement that stays unproved is worth as much as a true one that
-  passes. The prototype in `archive/kin` is there to contradict you: use it.
+- Milestone 1 works end to end: parser, checks, search, kernel, Prolog.
+- The type system to come is specified in [types.md](types.md), and its core is
+  checked in Rocq, in `formal/`. **None of it is implemented.**
+- The next work is described step by step in [implementation.md](implementation.md).
+  Start with K1.
+- Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
+  the design: do not build all of the type system before seeing them.
+
+## What was learned along the way
+
+- Restricting the language makes proofs simpler. Between accepting more programs and
+  keeping a clear meaning, keep the clear meaning.
+- The first prover contained unsound reasoning that looked right. It was found by
+  rereading, before any test did.
+- A false statement that stays unproved is worth as much as a true one that passes.
+- A forged proof can be refused for the wrong reason. Remove the guard that it aims
+  at, and check that it then passes. Two of the forged proofs in `formal/` failed this test
+  at first.
+- Slow searches come from theorems applied to their own results. See
+  `MAX_GENERATION` in `src/search.rs` before you touch it.
 
 ## What is not settled
 
-- That termination and negation behave as [semantics.md](semantics.md) claims.
-  It is an argument, not a theorem.
-- That the language fits his actual rules. I have never seen them. Milestone M2
-  is the real judge, so do not take too long to get there.
+- Whether the Rust kernel follows the model in `formal/`: they are compared by hand.
+- That termination makes Prolog agree with the model: an argument, supported by
+  random tests.
+- The open questions of [types.md](types.md) and [decisions.md](decisions.md).
 
-## Where to start
-
-Start small: `shipping`, `discount` and `total`, end to end. Ask the four
-questions that block M1 first; they are in [decisions.md](decisions.md). And
-never turn a `law` into an `admit law` to make a test pass.
-
-Good luck. It is a fine project. Take care of it.
+Never turn a `law` into an `admit law` to make a test pass.
