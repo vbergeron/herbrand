@@ -14,9 +14,10 @@ came from a sentence like that, not from a long answer.
 
 - Milestone 1 works end to end: parser, checks, search, kernel, Prolog.
 - The type system to come is specified in [types.md](types.md), and its core is
-  checked in Rocq, in `formal/`. **None of it is implemented.**
+  checked in Rocq, in `formal/`. Only induction on a
+  derivation is implemented.
 - The next work is described step by step in [implementation.md](implementation.md).
-  Start with step 1, the kernel. This is the present focus.
+  Step 1 is done, step 2 is next. This is the present focus.
 - Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
   the design, and will order the last steps of the plan.
 

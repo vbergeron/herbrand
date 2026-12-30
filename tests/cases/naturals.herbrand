@@ -193,3 +193,33 @@ rule length(l: [Int]): Nat
 law same(a): length(lengths_of(a)) = length(lengths_of(a))
 rule lengths_of(ls: [[Int]]): [Int]
 | only: lengths_of(_) = []
+
+# --- Induction on a derivation ---
+
+# Steps of 2 again: induction on `n` does not help, since `n - 1` is not even.
+=== proved
+rule even(n: Nat)
+| zero: even(0)
+| next: even(n - 2) -> even(n)
+law alternate(n): even(n) -> not even(n + 1)
+law alternate_too(n): even(n + 1) -> not even(n)
+
+=== false: n = 0
+rule even(n: Nat)
+| zero: even(0)
+| next: even(n - 2) -> even(n)
+law next(n): even(n) -> even(n + 1)
+
+# True for 0 only: the hypothesis must not be used on `even(n)` itself.
+=== false: n = 2
+rule even(n: Nat)
+| zero: even(0)
+| next: even(n - 2) -> even(n)
+law zero(n): even(n) -> n = 0
+
+# Two arguments change together.
+=== proved
+rule triple(n: Nat, m: Nat)
+| zero: triple(0, 0)
+| next: triple(n - 1, m - 3) -> triple(n, m)
+law product(n, m): triple(n, m) -> m = 3 * n

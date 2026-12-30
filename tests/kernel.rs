@@ -4,7 +4,7 @@
 use herbrand::analyse;
 use herbrand::core::*;
 use herbrand::kernel::arith::{Part, Poly, Used, times};
-use herbrand::kernel::{Evidence, Kernel, Proof, Source, Step};
+use herbrand::kernel::{Evidence, Kernel, Measure, Proof, Sequent, Source, Step};
 use herbrand::search;
 use herbrand::verify::Mode;
 
@@ -40,6 +40,11 @@ fn red() -> Term {
     Term::Con("Red".into(), vec![])
 }
 
+/// The induction hypothesis, with what shows that the instance is smaller.
+fn hypothesis(order: Vec<Evidence>, instance: Vec<Term>, evidence: Vec<Evidence>) -> Step {
+    Step::Use { source: Source::Induction(order), instance, evidence }
+}
+
 fn refuse(kernel: &mut Kernel, law: &Law, proof: Proof, why: &str) {
     let before = kernel.theorems().count();
     let e = kernel.prove("bad", law.statement.clone(), &proof).expect_err("a wrong proof passed");
@@ -51,18 +56,19 @@ fn refuse(kernel: &mut Kernel, law: &Law, proof: Proof, why: &str) {
 fn induction_only_on_smaller_values() {
     // False. With the hypothesis on the list itself, it would be immediate.
     let (mut k, laws) = setup("law bad(l): len(l) = 7");
-    let use_it =
-        |t: Term| Step::Use { source: Source::Induction, instance: vec![t], evidence: vec![] };
+    let use_it = |t: Term| hypothesis(vec![], vec![t], vec![]);
     let done = end(Step::Exact {
         witness: vec![v(2)],
         evidence: vec![Evidence::Hyp(0), Evidence::Hyp(1)],
     });
-    let proof = then(Step::Induction(0), vec![then(use_it(v(0)), vec![done.clone()])]);
+    let proof =
+        then(Step::Induction(Measure::Data(0)), vec![then(use_it(v(0)), vec![done.clone()])]);
     refuse(&mut k, &laws[0], proof, "strictly smaller");
     // Without the induction step, there is no hypothesis at all.
     refuse(&mut k, &laws[0], then(use_it(v(0)), vec![done.clone()]), "no induction hypothesis");
     // Induction cannot start in the middle of a proof.
-    let late = then(Step::Let(Expr::int(1)), vec![then(Step::Induction(0), vec![done])]);
+    let late =
+        then(Step::Let(Expr::int(1)), vec![then(Step::Induction(Measure::Data(0)), vec![done])]);
     refuse(&mut k, &laws[0], late, "first step");
 }
 
@@ -178,43 +184,106 @@ rule sum(n: Nat): Nat
     ))
 }
 
-fn less(a: Term, b: Term) -> Lit {
-    Lit::Cmp(Cmp::Lt, Expr::Term(a), Expr::Term(b))
+/// Each hypothesis with its coefficient, and the opposite of the goal.
+fn sum(parts: &[(usize, i128)]) -> Evidence {
+    let hyps = parts.iter().map(|(h, k)| times(Used::Hyp(*h), *k));
+    Evidence::Arithmetic(vec![hyps.chain([times(Used::Assumed, 1)]).collect()])
+}
+
+fn minus(a: Term, n: i128) -> Expr {
+    Expr::Bin(Arith::Sub, Box::new(Expr::Term(a)), Box::new(Expr::int(n)))
 }
 
 #[test]
 fn counting_down_needs_a_smaller_natural_number() {
     // False for 1. The hypothesis on `n` itself would prove it.
     let (mut k, laws) = nat_program("law bad(n): sum(n) = 7");
-    let use_it =
-        |t: Term| Step::Use { source: Source::Induction, instance: vec![t], evidence: vec![] };
-    let start = |next| then(Step::Induction(0), vec![next]);
-    refuse(&mut k, &laws[0], start(end(use_it(v(0)))), "strictly smaller");
-    // A smaller number that may be negative: there would be no end.
-    let minus = Expr::Bin(Arith::Sub, Box::new(Expr::var(0)), Box::new(Expr::int(1)));
-    let smaller = Evidence::Arithmetic(vec![vec![times(Used::Hyp(1), 1), times(Used::Assumed, 1)]]);
-    let note = Step::Note(less(v(2), v(0)), smaller.clone());
-    let descent = then(note, vec![end(use_it(v(2)))]);
-    refuse(&mut k, &laws[0], start(then(Step::Let(minus), vec![descent])), "wrong type");
-    refuse(&mut k, &laws[0], start(end(use_it(Term::Int(-1)))), "wrong type");
-    // A natural number that is not known to be smaller.
-    refuse(&mut k, &laws[0], start(end(use_it(Term::Int(0)))), "strictly smaller");
-    // A note is checked like everything else.
-    let wrong = Step::Note(less(Term::Int(0), v(0)), smaller);
-    refuse(&mut k, &laws[0], start(end(wrong)), "does not prove");
-    // On an `Int`, there is no order to use.
-    let (mut k, laws) = nat_program("law bad(n): debt(n) -> n = 7");
-    let note = Step::Note(
-        less(v(0), Term::Int(9)),
-        Evidence::Arithmetic(vec![vec![times(Used::Assumed, 1)]]),
-    );
-    refuse(&mut k, &laws[0], start(end(note)), "does not prove");
-    let use_it = Step::Use {
-        source: Source::Induction,
-        instance: vec![Term::Int(0)],
-        evidence: vec![Evidence::Hyp(0)],
+    let start = |next| then(Step::Induction(Measure::Int(0)), vec![next]);
+    let natural = || Evidence::Hyp(0);
+    let use_it = |t, order| end(hypothesis(order, vec![t], vec![]));
+    for high in [Evidence::Same, sum(&[]), sum(&[(0, 1)])] {
+        refuse(&mut k, &laws[0], start(use_it(v(0), vec![natural(), high])), "strictly smaller");
+    }
+    // The evidence cannot be left out, nor can the proof that it is a `Nat`.
+    refuse(&mut k, &laws[0], start(use_it(v(0), vec![])), "strictly smaller");
+    refuse(&mut k, &laws[0], start(use_it(Term::Int(-1), vec![])), "wrong type");
+    // Another measure would not look at the evidence.
+    let other = then(Step::Induction(Measure::Data(0)), vec![use_it(v(0), vec![])]);
+    refuse(&mut k, &laws[0], other, "strictly smaller");
+}
+
+#[test]
+fn counting_down_must_stop_at_zero() {
+    // `0 = 1` for any integer `n`, because it holds for `n - 1`, and so on.
+    let (mut k, laws) = nat_program("law bad(n): debt(n) -> 0 = 1");
+    let mut law = laws[0].clone();
+    law.statement.hyps.clear();
+    let done = end(Step::Exact { witness: vec![], evidence: vec![Evidence::Hyp(1)] });
+    let start = |next| {
+        let next = then(Step::Let(minus(v(0), 1)), vec![next]);
+        then(Step::Induction(Measure::Int(0)), vec![next])
     };
-    refuse(&mut k, &laws[0], start(end(use_it)), "strictly smaller");
+    // Hypothesis 0 is `m = n - 1`. It does show that `m < n`...
+    let s = k.start(&law.statement).step(&k, &Step::Let(minus(v(0), 1))).unwrap().remove(0);
+    let less = Lit::Cmp(Cmp::Lt, Expr::var(1), Expr::var(0));
+    let high = sum(&[(0, 1)]);
+    assert!(s.step(&k, &Step::Note(less, high.clone())).is_ok());
+    // ... but nothing shows that `m >= 0`.
+    for low in [Evidence::Same, sum(&[]), sum(&[(0, 1)]), sum(&[(0, -1)]), Evidence::Hyp(0)] {
+        let use_it = hypothesis(vec![low, high.clone()], vec![v(1)], vec![]);
+        refuse(&mut k, &law, start(then(use_it, vec![done.clone()])), "strictly smaller");
+    }
+}
+
+fn even_program(laws: &str) -> (Kernel, Vec<Law>) {
+    setup(&format!(
+        "rule even(n: Nat)
+| zero: even(0)
+| next: even(n - 2) -> even(n)
+{laws}"
+    ))
+}
+
+#[test]
+fn induction_only_on_derivations_inside() {
+    // False. Hypothesis 0 is `n >= 0`, and hypothesis 1 is `even(n)`.
+    let (mut k, laws) = even_program("law bad(n): even(n) -> n = 7");
+    let start = |next| then(Step::Induction(Measure::Derivation(0)), vec![next]);
+    let use_it = |t, h| hypothesis(vec![], vec![t], vec![Evidence::Hyp(h)]);
+    // The derivation itself.
+    let done = end(Step::Exact { witness: vec![], evidence: vec![Evidence::Hyp(2)] });
+    let same = start(then(use_it(v(0), 1), vec![done]));
+    refuse(&mut k, &laws[0], same, "strictly smaller");
+    // A derivation made for the occasion: `even(0)`, from which `0 = 7`.
+    let zero =
+        Step::Use { source: Source::Clause("even".into(), 0), instance: vec![], evidence: vec![] };
+    for sign in [1, -1] {
+        let absurd = end(Step::Absurd(vec![times(Used::Hyp(3), sign)]));
+        let made = then(use_it(Term::Int(0), 2), vec![absurd]);
+        refuse(&mut k, &laws[0], start(then(zero.clone(), vec![made])), "strictly smaller");
+    }
+    // It must be a premise, and a relation.
+    let wrong = then(Step::Induction(Measure::Derivation(1)), vec![]);
+    refuse(&mut k, &laws[0], wrong, "not a relation");
+}
+
+#[test]
+fn only_the_inside_of_the_derivation_is_smaller() {
+    let (k, laws) = even_program("law l(a, b): even(a), even(b) -> even(a + b)");
+    let below = |s: &Sequent| (0..s.hyps().len()).filter(|h| s.is_below(*h)).collect::<Vec<_>>();
+    let step = |s: &Sequent, step| s.step(&k, &step).unwrap().pop().unwrap();
+    let start = k.start(&laws[0].statement);
+    // Hypotheses 2 and 3 are the premises.
+    let s = step(&start, Step::Induction(Measure::Derivation(0)));
+    assert!(below(&s).is_empty());
+    assert!(below(&step(&s, Step::Unfold(3))).is_empty());
+    let inside = step(&s, Step::Unfold(2));
+    let [h] = below(&inside)[..] else { panic!("one derivation is inside") };
+    assert!(matches!(&inside.hyps()[h], Lit::Atom(p, _) if p == "even"));
+    // What is inside a smaller derivation is smaller too.
+    assert_eq!(below(&step(&inside, Step::Unfold(h))).len(), 2);
+    // Without induction, there is nothing to compare with.
+    assert!(below(&step(&start, Step::Unfold(2))).is_empty());
 }
 
 #[test]

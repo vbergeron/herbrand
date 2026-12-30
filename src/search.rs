@@ -61,17 +61,34 @@ fn prove_with(
             })
         })
     };
-    let induction = |v: usize| attempt(&|search| search.induction(&start, v));
+    let induction = |m: Measure| attempt(&|search| search.induction(&start, statement, m));
+    let on_value = |v: usize| match statement.vars[v].ty.is_integer() {
+        true => Measure::Int(v),
+        false => Measure::Data(v),
+    };
     match tactic {
         Tactic::Split(l) => {
             attempt(&|search| search.branch(&start, Step::Split(l.clone()), |_| State::default()))
         }
-        Tactic::Induction(v) => induction(*v),
+        Tactic::Induction(v) => induction(on_value(*v)),
+        Tactic::Derivation(i) => induction(Measure::Derivation(*i)),
         Tactic::Auto => {
             let mut result = attempt(&|search| search.solve(start.clone(), State::default()));
             for (v, var) in statement.vars.iter().enumerate() {
                 if result.is_err() && kernel.program().is_inductive(&var.ty) {
-                    result = induction(v);
+                    result = induction(on_value(v));
+                }
+            }
+            // For a function, induction on its argument already does the same.
+            let recursive = recursive(kernel.program());
+            let relation = |p: &String| kernel.program().preds[p].promise == Promise::None;
+            for (i, h) in statement.hyps.iter().enumerate() {
+                if result.is_err()
+                    && let Lit::Atom(p, _) = h
+                    && recursive.contains(p)
+                    && relation(p)
+                {
+                    result = induction(Measure::Derivation(i)).or(result);
                 }
             }
             result
@@ -174,14 +191,20 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// Induction on a value: allow the hypothesis, then look at its constructors.
-    fn induction(&mut self, start: &Sequent, v: usize) -> Option<Proof> {
-        let step = Step::Induction(v);
+    /// Allows the induction hypothesis, then looks at how the value was built, or
+    /// at the case that gave the derivation.
+    fn induction(&mut self, start: &Sequent, s: &Statement, m: Measure) -> Option<Proof> {
+        let step = Step::Induction(m);
         let next = self.step(start, &step)?.remove(0);
-        let child = if start.var_type(v) == Some(&Ty::Nat) {
-            self.solve(next, State::default())?
-        } else {
-            self.branch(&next, Step::Cases(v), |_| State::default())?
+        let child = match m {
+            Measure::Int(_) => self.solve(next, State::default())?,
+            Measure::Data(v) => self.branch(&next, Step::Cases(v), |_| State::default())?,
+            Measure::Derivation(i) => {
+                // The premises are the last hypotheses.
+                let h = start.hyps().len() - s.hyps.len() + i;
+                let state = State { done: HashSet::from([h]), ..State::default() };
+                self.branch(&next, Step::Unfold(h), |_| state.clone())?
+            }
         };
         Some(Proof { step, children: vec![child] })
     }
@@ -200,8 +223,8 @@ impl<'a> Search<'a> {
     }
 
     /// What the kernel wants to see among the hypotheses before this step: that
-    /// some values are natural numbers, or smaller than the induction bound. The
-    /// error is a condition that does not follow from the hypotheses.
+    /// some values are natural numbers. The error is a condition that does not
+    /// follow from the hypotheses.
     fn notes(&self, s: &Sequent, step: &Step) -> Result<Vec<Step>, Lit> {
         let mut needed = Vec::new();
         match step {
@@ -209,12 +232,6 @@ impl<'a> Search<'a> {
                 let Ok(statement) = self.kernel.statement(source, s) else { return Ok(vec![]) };
                 for (t, v) in instance.iter().zip(&statement.vars) {
                     self.natural_parts(s, t, &v.ty, &mut needed);
-                }
-                if let (Source::Induction, Some((v, bound))) = (source, s.induction())
-                    && statement.vars[v].ty == Ty::Nat
-                {
-                    let (t, bound) = (instance[v].clone(), bound.clone());
-                    needed.push(Lit::Cmp(Cmp::Lt, Expr::Term(t), Expr::Term(bound)));
                 }
             }
             Step::Split(Lit::Atom(p, args)) => {
@@ -235,6 +252,16 @@ impl<'a> Search<'a> {
             None => Err(l),
         };
         needed.into_iter().map(note).collect()
+    }
+
+    /// Why the induction hypothesis applies to this instance.
+    fn order(&self, s: &Sequent, instance: &[Term]) -> Option<Vec<Evidence>> {
+        let (measure, bound) = s.induction()?;
+        let Measure::Int(v) = measure else { return Some(vec![]) };
+        let new = || Expr::Term(instance[v].clone());
+        let low = evidence(s, &Lit::Cmp(Cmp::Ge, new(), Expr::int(0)))?;
+        let high = evidence(s, &Lit::Cmp(Cmp::Lt, new(), Expr::Term(bound.clone())))?;
+        Some(vec![low, high])
     }
 
     fn natural_parts(&self, s: &Sequent, t: &Term, ty: &Ty, out: &mut Vec<Lit>) {
@@ -415,7 +442,7 @@ impl<'a> Search<'a> {
     fn instance(&mut self, s: &Sequent, state: &State) -> Option<Step> {
         let mut sources: Vec<Source> = Vec::new();
         if s.induction().is_some() {
-            sources.push(Source::Induction);
+            sources.push(Source::Induction(vec![]));
         }
         sources.extend(self.theorems.iter().map(|id| Source::Theorem(*id)));
         // The goals, once the results that are already known are filled in.
@@ -423,8 +450,14 @@ impl<'a> Search<'a> {
         for source in sources {
             let statement = self.kernel.statement(&source, s).ok()?;
             let mut found = Vec::new();
-            self.instances(s, &goals, &statement, &mut found);
-            if let (Source::Induction, Some((v, bound))) = (&source, s.induction()) {
+            let main = match (&source, s.induction()) {
+                (Source::Induction(_), Some((Measure::Derivation(i), _))) => Some(i),
+                _ => None,
+            };
+            self.instances(s, &goals, &statement, main, &mut found);
+            if let (Source::Induction(_), Some((Measure::Data(v), bound))) =
+                (&source, s.induction())
+            {
                 let ty = &statement.vars[v].ty;
                 found = smaller(self.kernel.program(), found, v, ty, bound);
             }
@@ -441,19 +474,31 @@ impl<'a> Search<'a> {
         None
     }
 
-    /// Instances suggested by the hypotheses and by the goals.
-    fn instances(&self, s: &Sequent, goals: &[Lit], t: &Statement, out: &mut Vec<Vec<Term>>) {
+    /// Instances suggested by the hypotheses and by the goals. The premise `main`,
+    /// if any, must be inside the derivation of the induction.
+    fn instances(
+        &self,
+        s: &Sequent,
+        goals: &[Lit],
+        t: &Statement,
+        main: Option<usize>,
+        out: &mut Vec<Vec<Term>>,
+    ) {
         let hole = |v: usize| Term::Var(HOLE + v);
         // Patterns to recognise: first the premises, then what is concluded.
-        let premises: Vec<Lit> =
-            t.hyps.iter().filter(|h| !matches!(h, Lit::Cmp(..))).map(|h| h.map(&hole)).collect();
+        let premises = t.hyps.iter().enumerate().filter(|(_, h)| !matches!(h, Lit::Cmp(..)));
+        let hyps = |premise: usize| {
+            let usable = move |i: &usize| main != Some(premise) || s.is_below(*i);
+            s.hyps().iter().enumerate().filter(move |(i, _)| usable(i)).map(|(_, h)| h)
+        };
         let triggers: Vec<Lit> =
             t.goals.iter().filter(|g| matches!(g, Lit::Atom(..))).map(|g| g.map(&hole)).collect();
         let mut partial = vec![Holes::new()];
-        for p in &premises {
+        for (i, p) in premises {
+            let p = p.map(&hole);
             partial = partial
                 .iter()
-                .flat_map(|holes| s.hyps().iter().filter_map(|h| match_lit(p, h, holes)))
+                .flat_map(|holes| hyps(i).filter_map(|h| match_lit(&p, h, holes)))
                 .take(MAX_MATCHES)
                 .collect();
         }
@@ -520,13 +565,22 @@ impl<'a> Search<'a> {
         if vars.iter().any(|v| s.var_type(*v).is_none()) {
             return None;
         }
-        let evidence =
+        let mut evidence =
             t.hyps.iter().map(|h| evidence(s, &h.map(&f))).collect::<Option<Vec<_>>>()?;
+        let mut source = source.clone();
+        if let Source::Induction(order) = &mut source {
+            *order = self.order(s, &instance)?;
+            if let Some((Measure::Derivation(i), _)) = s.induction() {
+                let l = t.hyps[i].map(&f);
+                let mut hyps = s.hyps().iter().enumerate();
+                evidence[i] = Evidence::Hyp(hyps.find(|(j, h)| **h == l && s.is_below(*j))?.0);
+            }
+        }
         let goals: Vec<Lit> = t.goals.iter().map(|g| g.map(&f)).collect();
         if already_known(s, &goals, &Holes::new()) {
             return None;
         }
-        let step = Step::Use { source: source.clone(), instance, evidence };
+        let step = Step::Use { source, instance, evidence };
         self.notes(s, &step).is_ok().then_some(step)
     }
 
@@ -654,20 +708,28 @@ impl<'a> Search<'a> {
                     && !hyps.iter().any(same_call)
                     && let Some(source) = self.total(&line.sequent, p, inputs)
                 {
+                    let order = match source {
+                        Source::Induction(_) => self.order(&line.sequent, inputs),
+                        _ => Some(vec![]),
+                    };
+                    let source = match (source, &order) {
+                        (Source::Induction(_), Some(order)) => Source::Induction(order.clone()),
+                        (source, _) => source,
+                    };
                     let step = Step::Use { source, instance: inputs.to_vec(), evidence: vec![] };
                     match self.notes(&line.sequent, &step) {
+                        // The induction hypothesis is about smaller values only.
+                        Ok(_) if order.is_none() => {}
                         Ok(_) => {
                             self.extend(&mut line, step)?;
                             tasks.push_front(Task::Prove { lit, depth });
                             return self.achieve(line, holes, tasks);
                         }
                         // Outside its domain, the function has no result.
-                        Err(l @ Lit::Cmp(Cmp::Ge, ..)) => {
+                        Err(l) => {
                             self.idea(&line, Step::Split(l));
                             return None;
                         }
-                        // The induction hypothesis is about smaller values only.
-                        Err(_) => {}
                     }
                 }
                 // Its result has a name: opening the cases again would only count
@@ -744,11 +806,19 @@ impl<'a> Search<'a> {
         if let Some(id) = self.totality.get(p) {
             return Some(Source::Theorem(*id));
         }
-        let (v, bound) = s.induction()?;
-        let statement = self.kernel.statement(&Source::Induction, s).ok()?;
-        let smaller = totality(&statement) == Some(p)
-            && (statement.vars[v].ty == Ty::Nat || inputs[v].strictly_inside(bound));
-        smaller.then_some(Source::Induction)
+        let (measure, bound) = s.induction()?;
+        let source = Source::Induction(vec![]);
+        let statement = self.kernel.statement(&source, s).ok()?;
+        if totality(&statement) != Some(p) {
+            return None;
+        }
+        // For an integer, `order` tells whether it is smaller.
+        let smaller = match measure {
+            Measure::Data(v) => inputs[v].strictly_inside(bound),
+            Measure::Int(_) => true,
+            Measure::Derivation(_) => false,
+        };
+        smaller.then_some(source)
     }
 
     /// Two terms differ: find which variable should be looked at.
@@ -1111,7 +1181,7 @@ fn already_known(s: &Sequent, goals: &[Lit], holes: &Holes) -> bool {
             }
             already_known(s, &later, holes)
         }
-        Lit::Atom(..) => s
+        Lit::Atom(..) | Lit::Not(..) => s
             .hyps()
             .iter()
             .filter_map(|h| match_lit(&first, h, holes))
@@ -1173,7 +1243,7 @@ fn smaller(
             other
         }));
         for c in candidates {
-            if (*ty == Ty::Nat || c[v].strictly_inside(bound)) && !out.contains(&c) {
+            if c[v].strictly_inside(bound) && !out.contains(&c) {
                 out.push(c);
             }
         }

@@ -315,7 +315,8 @@ therefore trusted, as it is today.
 
 ## Gain: induction on a derivation
 
-Today this law is true, but not proved, because `even` moves by steps of 2:
+**Implemented**, except the syntax. This law needs it, because `even` moves by steps
+of 2:
 
 ```
 law alternate(n): even(n) -> not even(n + 1)
@@ -471,14 +472,15 @@ that satisfy `G`, in the model.
 
 [implementation.md](implementation.md) is the plan: a target program, then six steps.
 
-1. The kernel follows the specification: shapes, marks, induction on a derivation.
-2. Any type is a shape and conditions; `Nat` is only one of them.
+1. The kernel knows induction on a derivation, and marks (**done**).
+2. Any type is a shape and conditions; `Nat` is only one of them, and leaves the
+   kernel.
 3. `where` without calls.
 4. Constructors with a value.
 5. `where` with relations, and types as parameters.
 6. `reads`, for the other directions.
 
-Only the first one changes the kernel.
+Only the first two change the kernel.
 
 ## Open questions
 

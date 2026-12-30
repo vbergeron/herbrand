@@ -64,6 +64,12 @@ rule minus(a: Nat, b: Nat): Nat?
 rule double(n: Nat)
 | zero: double(0)
 | next: double(n - 2) -> double(n)
+rule triple(n: Nat, m: Nat)
+| zero: triple(0, 0)
+| next: triple(n - 1, m - 3) -> triple(n, m)
+rule prefix(a: [Colour], b: [Colour])
+| none: prefix([], _)
+| next: prefix(a, b) -> prefix([x, ..a], [x, ..b])
 rule first(n: Nat, ls: [Colour]): [Colour]
 | stop: first(0, _) = []
 | end: n > 0 -> first(n, []) = []
@@ -161,6 +167,34 @@ impl Writer {
         }
     }
 
+    /// A fact with a derivation inside.
+    fn recursive(&mut self) -> String {
+        match self.0.below(4) {
+            0 => format!("triple({}, {})", self.pick(&["m", "n"]), self.pick(&["m", "n", "n + 3"])),
+            1 => format!("prefix({}, {})", self.pick(&["k", "l"]), self.pick(&["k", "l"])),
+            _ => format!("double({})", self.pick(&["m", "n", "n", "n + 1", "m + n"])),
+        }
+    }
+
+    /// What such facts can say about each other.
+    fn about_derivations(&mut self, name: &str) -> String {
+        let mut premises = vec![self.recursive()];
+        if self.0.below(2) == 0 {
+            premises.push(self.recursive());
+        }
+        let goal = match self.0.below(6) {
+            0 => self.recursive(),
+            1 | 2 => format!("not {}", self.recursive()),
+            3 => format!("len(k) {} len(l)", self.pick(&["<", "<=", "=", ">="])),
+            4 => format!("m {} {}", self.pick(&["=", ">=", "!="]), self.pick(&["3 * n", "n", "1"])),
+            _ => format!("n {} {}", self.pick(&["!=", ">="]), self.pick(&["1", "3", "0"])),
+        };
+        let body = format!("{} -> {goal}", premises.join(", "));
+        let used = |v: &str| body.split(|c: char| !c.is_alphanumeric()).any(|w| w == v);
+        let vars: Vec<&str> = ["m", "n", "k", "l"].into_iter().filter(|v| used(v)).collect();
+        format!("law {name}({}): {body}", vars.join(", "))
+    }
+
     fn law(&mut self, name: &str) -> String {
         let premises: Vec<String> = (0..self.0.below(4)).map(|_| self.literal()).collect();
         let mut body = premises.join(", ");
@@ -197,7 +231,7 @@ impl Writer {
     }
 }
 
-fn fuzz(seed: u64, count: usize) {
+fn fuzz(seed: u64, count: usize, on_derivations: bool) {
     let kernel_of = |source: &str| {
         check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap().kernel
     };
@@ -206,7 +240,8 @@ fn fuzz(seed: u64, count: usize) {
     let mut writer = Writer(Random(seed));
     let (mut tried, mut proved) = (0, 0);
     while tried < count {
-        let text = writer.law("fuzz");
+        let text =
+            if on_derivations { writer.about_derivations("fuzz") } else { writer.law("fuzz") };
         // Some are ill-typed, for example `[] = []`.
         let Ok(program) = analyse(&format!("{base}{text}")) else { continue };
         tried += 1;
@@ -222,7 +257,11 @@ fn fuzz(seed: u64, count: usize) {
             &fresh
         };
         let start = std::time::Instant::now();
-        let proof = search::prove(k, &law.statement, law.tactic.as_ref().unwrap());
+        let proof = search::prove(
+            k,
+            &law.statement,
+            if on_derivations { &Tactic::Derivation(0) } else { law.tactic.as_ref().unwrap() },
+        );
         if start.elapsed().as_millis() > 500 {
             eprintln!("slow ({:?}): {text}", start.elapsed());
         }
@@ -240,19 +279,23 @@ fn fuzz(seed: u64, count: usize) {
 
 #[test]
 fn fuzz_1() {
-    fuzz(2026, 250);
+    fuzz(2026, 250, false);
 }
 #[test]
 fn fuzz_2() {
-    fuzz(12, 250);
+    fuzz(12, 250, false);
 }
 #[test]
 fn fuzz_3() {
-    fuzz(28, 250);
+    fuzz(28, 250, false);
 }
 #[test]
 fn fuzz_4() {
-    fuzz(777, 250);
+    fuzz(777, 250, false);
+}
+#[test]
+fn fuzz_derivations() {
+    fuzz(5, 250, true);
 }
 
 // --- Prolog against the reference evaluator ---

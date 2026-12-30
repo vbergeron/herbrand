@@ -23,7 +23,7 @@ to explore; `Kernel::prove` calls it again on the finished proof.
 | `Unfold` | Which case produced this hypothesis? |
 | `Cases` | Which constructor built this value? |
 | `Split` | A condition, or its negation |
-| `Induction` | On a list, a recursive record or a `Nat`; always the first step |
+| `Induction` | On a list, a recursive record, an integer or a derivation; always the first step |
 | `Note` | A consequence of the hypotheses, with its evidence |
 | `Let`, `Replace`, `Equate`, `Unequal` | Equalities and names |
 | `Absurd`, `Contradiction`, `Irreflexive` | The hypotheses cannot hold |
@@ -41,9 +41,18 @@ case could have produced a fact. LPTP and Abella are the main references.
 condition is either true or false. The static checks guarantee it, and
 termination makes the emitted Prolog agree with that model.
 
-Induction is on the structure of a value, not on a derivation. The hypothesis is
-the whole law, and it applies only to a strictly smaller value: a part of it, or a
-smaller `Nat`.
+Induction needs something that gets strictly smaller. The hypothesis is the whole
+law, and the kernel checks each use of it:
+
+| `Measure` | The hypothesis applies to |
+| --- | --- |
+| `Data` | A strict part of the value |
+| `Int` | An integer, with evidence that it is smaller and at least 0 |
+| `Derivation` | A premise obtained by `Unfold` from the premise of the law |
+
+For the last one, the kernel marks what `Unfold` finds inside the derivation. It
+proves `even(n) -> not even(n + 1)`, where `n` goes down by 2. The search tries it
+last, on premises that are relations without a result; there is no syntax for it.
 
 The type `Nat` has two effects in the kernel. A new variable of this type comes
 with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
@@ -73,8 +82,10 @@ the kernel must refuse it:
 - **An existence lemma gives an unknown witness**, not a value of our choice.
 - **Refuting `p(c)` for an arbitrary `c`** needs care. A case about one specific
   constant is not excluded just because `c` is unknown.
-- **The induction hypothesis applies only to strictly smaller values.** For a
-  `Nat`, being smaller is not enough: the value must also be a `Nat`.
+- **The induction hypothesis applies only to strictly smaller values.** For an
+  integer, being smaller is not enough: it must also be at least 0.
+- **A derivation built during the proof is not a smaller one**, nor is the derivation
+  of the premise itself.
 
 ## What must be trusted
 
@@ -95,5 +106,5 @@ counterexample to each one that gets proved. This is evidence, not a proof.
   a limit. `n * n >= 0` needs `by split(n >= 0)` when `n` is an `Int`.
 - A theorem is not applied to values that come from a long chain of theorems.
   Otherwise a law about `q + 1` would lead to `q + 2`, and so on.
-- Some laws that count by steps of 2 are not proved, such as
-  `even(n) -> not even(n + 1)`.
+- Induction on a derivation is not tried for a premise with a result, such as
+  `f(x) = y`.

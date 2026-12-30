@@ -203,6 +203,8 @@ impl Statement {
 pub enum Tactic {
     Auto,
     Induction(usize),
+    /// On the derivation of a premise. The language has no syntax for it yet.
+    Derivation(usize),
     Split(Lit),
 }
 
