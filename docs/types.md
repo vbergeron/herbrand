@@ -22,7 +22,7 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 
 | Need | Today |
 | --- | --- |
-| Use a `[Nat]` where an `[Int]` is expected | Refused, until step 1 below |
+| Use a `[Nat]` where an `[Int]` is expected | Refused, until step 2 below |
 | A choice between values: a rate or an amount | Constructors take no argument |
 | `len` for every type of list | One copy for each type |
 | "A rebate that does not exceed the price" | A law next to the type |
@@ -469,120 +469,16 @@ that satisfy `G`, in the model.
 
 ### Steps
 
-`t : s` means that the term has the shape, with variables of `Γ` only. "New"
-variables get the next numbers. Where nothing is said, a new hypothesis is *plain*.
+[implementation.md](implementation.md) is the plan: a target program, then six steps.
 
-| Step | Needs | Leaves to prove |
-| --- | --- | --- |
-| `Exact w, ev` | `w : s`; evidence for each `G[w/y]` | Nothing |
-| `Use S, t, ev` | `S = Π x:s. L → Σ z:r. K`, a case, a law, a `given` or IH; `t : s`; evidence for each `L[t/x]`; for IH, `t` is smaller | New `z : r`, hypotheses `K[t/x]` |
-| `Unfold i` | `H[i]` is `p(t)`, and `p` is not an input | For each case `L → p(u)`: its variables, new; `t = u`; `L`. Relations of `L` are *below* if `H[i]` is *upto* or *below* |
-| `Cases x` | The shape of `x` has constructors | For each `c(s)`: new `z : s`, and `x = c(z)` |
-| `Split l` | `l` only uses `Γ` | With `l`; with its opposite |
-| `Let e` | `e` only uses `Γ` | New `n : Int`, and `n = e` |
-| `Note l, ev` | Evidence for `l` | With `l` |
-| `Equate i` | `H[i]` is `t = u` | Nothing if they clash; otherwise the most general substitution, applied everywhere, IH included |
-| `Replace x, t, ev` | `x : Int`, `t : Int`, evidence for `x = t` | `t` for `x`, everywhere |
-| `Unequal i` | `H[i]` is `a != b` on integers | With `a < b`; with `a > b` |
-| `Contradiction i, j` | `H[i]` is `p(t)`, `H[j]` is `not p(t)` | Nothing |
-| `Irreflexive i` | `H[i]` is `t != t` | Nothing |
-| `Absurd c` | `H` is absurd, by certificate `c` | Nothing |
-| `Induction m` | First step only | The same sequent, with IH: the whole statement |
+1. The kernel follows the specification: shapes, marks, induction on a derivation.
+2. Any type is a shape and conditions; `Nat` is only one of them.
+3. `where` without calls.
+4. Constructors with a value.
+5. `where` with relations, and types as parameters.
+6. `reads`, for the other directions.
 
-There are three measures `m`, and "smaller" depends on it:
-
-| Measure | The instance `t` of IH is smaller when |
-| --- | --- |
-| `Data x` | `t[x]` is a strict part of the present value of `x` |
-| `Int x` | Evidence for `0 <= t[x]` and for `t[x] < x` (its present value) |
-| `Derivation i` | The evidence for premise `i` of IH is `Hyp j`, and `H[j]` is *below* |
-
-`Nat` plays no part here: any integer can count down, as long as it stays above 0 in
-IH. For `Derivation i`, premise `i` starts with the mark *upto*.
-
-**Why these steps are right**: `Soundness.step_ok`, one case for each step. The
-less obvious ones:
-
-- `Unfold`: a derivation in the model has a last case, and contains smaller
-  derivations. An input has no case, so it would be "refuted".
-- `Split`: in one model, a literal is true or false. This is the only place where
-  classical logic is used.
-- `Use` with IH: heights, sizes and integers above 0 cannot decrease for ever.
-- `Absurd`, `Contradiction`: no value of `Γ` satisfies `H`.
-
-### What is guaranteed
-
-| Statement | Theorem |
-| --- | --- |
-| A law with an accepted proof is true, for all data, in each world where the `given`s hold | `Main.prove_ok` |
-| The same for a file, where each law uses the ones before it | `Main.prove_all_ok` |
-| `0 = 1` has no accepted proof, if some data satisfies the `given`s | `Main.consistent` |
-| `pricing`, translated by hand, is accepted, so its laws are true | `Examples.pricing_true` |
-| `even(n) -> not even(n + 1)` is accepted, by induction on a derivation | `Examples.alternate_true` |
-| `[Percent] ⊆ [Nat]` and `total` of a `[Nat]` is a `Nat` are accepted | `Examples.lists_ok` |
-| The generated `valid_[Nat]`, `valid_[Percent]` mean what the types mean | `Examples.lists_mean` |
-
-They rest on one axiom, the excluded middle; `Types.translation` needs none.
-
-**What is not guaranteed.** Rocq checks a *model* of the kernel, written by hand
-after the Rust code. It says that the rules are right, not that the Rust code
-follows them. Also outside: the parser, the inference of types, the translation as
-it will be written in Rust, termination, and the emitted Prolog. For type
-parameters, the theorems hold for any interpretation of `A`; that a generic law can
-be used for `A = [Int]` is argued, not proved.
-
-### Forged proofs
-
-A checker that accepts everything also accepts the right proofs. Each guard below has
-a forged proof that only this guard stops: it was checked by removing the guard. The
-Rust tests must contain the same list.
-
-| Guard removed | What gets "proved" | In `Examples.v` |
-| --- | --- | --- |
-| IH needs a *below* derivation | `even(n) -> n = 7` | `same_derivation`, `rebuilt` |
-| IH needs a strict part | A result for each value, from itself | `same_value` |
-| IH needs `0 <= t` | `0 = 1`, going down for ever | `no_lower_bound` |
-| Unknowns are not values | A value of any type | `unknown_witness` |
-| No `Unfold` on an input | Any consequence of an input | `unfold_input` |
-| One proof for each branch | `s = Vip` for each segment | `missing_case` |
-| Terms have the right shape | `Vip` as an integer | `wrong_shape` |
-| Inequalities keep their sign | `x <= 0 -> x >= 0` | `negative_part` |
-
-## Pitfalls to test
-
-- **A condition must not be forgotten** when a value is built: the record
-  `{ price: 1, rebate: 5 }` is not a `Sale`.
-- **Reading backwards, a condition must not be forgotten.** A list of `Nat` found by
-  `total(l) = 3` contains no negative number, although `total` accepts them.
-- **A list hides its elements.** The kernel may only use the condition on an
-  element after taking the list apart.
-- **The induction hypothesis on a type with a condition** applies to a smaller value
-  only if it also satisfies the condition.
-- **`decide` on an `input`** is allowed, but taking apart a fact of an `input` is
-  not: nobody knows where it comes from.
-- **`a` can be an empty type**, or a type with one value.
-- **Equality depends on the type in Prolog**: `#=` for integers, `=` for the rest.
-  A rule about `a` is used with both.
-- **The search for counterexamples** must only generate values that satisfy the
-  conditions.
-
-## Steps
-
-Each step is useful alone, and leaves the existing examples unchanged unless said.
-
-1. One shape for each value, with generated relations: `[Nat]` is accepted as an
-   `[Int]`.
-2. `where` without calls, for records, other shapes and results. The new check on
-   results changes the answer for some programs with `?`.
-3. Constructors with a value.
-4. `reads`, for the other directions.
-5. Names for derivations in the kernel, and induction on a derivation.
-6. `where` with relations.
-7. Types as parameters.
-
-Steps 1 and 5 change the kernel: the first one removes `Nat` from it, the other adds
-marks. The others happen in the compiler. [implementation.md](implementation.md)
-splits step 1 and explains the order.
+Only the first one changes the kernel.
 
 ## Open questions
 
@@ -592,5 +488,4 @@ splits step 1 and explains the order.
 3. Units. A price and a quantity can already be separate records, but
    `quantity * price` must then be written with `.value`. A condition does not help:
    it takes a distinct type.
-4. Do these types answer a need of the real rules? Milestone 2 will tell. The steps
-   after the first ones should wait for it.
+4. Which of steps 4 to 6 do the real rules need first? Milestone 2 will tell.

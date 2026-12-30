@@ -21,6 +21,11 @@ Done when:
 
 All three are tests: `tests/cases` and `tests/fuzz.rs`.
 
+## Now: the type system
+
+Specified in [types.md](types.md), planned in [implementation.md](implementation.md).
+It comes before milestone 2, whose rules will order its last steps.
+
 ## M2. Real rules
 
 Port 5 to 10 representative predicates from an existing cut-free Prolog rule
@@ -50,6 +55,4 @@ version of that search exists: it explains the laws that fail.
 - Dates, decimals, text and aggregates over relations
 - Modules
 - Comparing the meaning of two versions of a program
-- User-defined parametric types
-- The type system of `docs/types.md`, by steps. Proposed: the first ones along with
-  milestone 2, according to what the real rules need
+- User-defined parametric types, such as `Pair(a, b)`

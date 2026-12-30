@@ -16,9 +16,9 @@ came from a sentence like that, not from a long answer.
 - The type system to come is specified in [types.md](types.md), and its core is
   checked in Rocq, in `formal/`. **None of it is implemented.**
 - The next work is described step by step in [implementation.md](implementation.md).
-  Start with K1.
+  Start with step 1, the kernel. This is the present focus.
 - Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
-  the design: do not build all of the type system before seeing them.
+  the design, and will order the last steps of the plan.
 
 ## What was learned along the way
 

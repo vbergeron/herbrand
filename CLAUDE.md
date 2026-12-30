@@ -32,9 +32,9 @@ New to the project? Start with `docs/handoff.md`.
 
 ## Current step
 
-Milestone 2 in `docs/roadmap.md`: port real rules. It needs the owner's rule
-base. The choices of milestone 1 are reviewed; the type system to come is described
-in `docs/types.md`, and the plan to build it in `docs/implementation.md`.
+The type system: specified in `docs/types.md`, with its plan in
+`docs/implementation.md`. Start at the first step that is not done. Milestone 2 in
+`docs/roadmap.md`, porting real rules, comes next and needs the owner's rule base.
 
 The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);
 without it they are skipped, and say so. The same goes for the model of the kernel in
