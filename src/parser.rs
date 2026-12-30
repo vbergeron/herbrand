@@ -10,6 +10,9 @@ type Res<T> = Result<T, Diag>;
 /// Bounds the height of expressions, because later passes are recursive.
 const MAX_DEPTH: usize = 64;
 
+/// Names with a special meaning inside a proof only.
+pub const TACTICS: &[&str] = &["induction", "cases", "split", "use", "have", "compute", "auto"];
+
 const DECL_START: &[&str] = &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
@@ -397,7 +400,7 @@ impl Parser {
 
     fn tactic(&mut self) -> Res<Tactic> {
         let expected = "a tactic";
-        let help = "the tactics are induction, cases, split, use, have, compute, auto and `?`";
+        let help = format!("the tactics are {} and `?`", TACTICS.join(", "));
         let span = self.span();
         let Tok::Lower(word) = self.peek().clone() else {
             if self.eat("?") {

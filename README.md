@@ -1,3 +1,5 @@
+<img src="book/logo/herbrand.svg" width="96" alt="">
+
 # Herbrand
 
 A small typed logic language for business rules that you can **run, query and prove**.
@@ -69,6 +71,7 @@ program, to load in your own.
 | [docs/architecture.md](docs/architecture.md) | Compiler pipeline |
 | [formal/](formal/README.md) | The rules of the kernel, proved correct in Rocq |
 | [docs/proofs.md](docs/proofs.md) | Proofs written with tactics, by a person or an agent |
+| [book/](book/README.md) | The book, in Typst: logo, colours and template for now |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and exit criteria |
 | [docs/decisions.md](docs/decisions.md) | Choices made, reasons, open questions |
 

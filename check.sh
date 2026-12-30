@@ -29,6 +29,11 @@ step format cargo fmt --check
 step clippy cargo clippy --quiet --all-targets -- -D warnings
 # Without --no-fail-fast, a failure would hide those of the next files.
 step tests cargo test --quiet --no-fail-fast
+if command -v typst >/dev/null; then
+    step book typst compile --ignore-system-fonts book/specimen.typ /dev/null --format pdf
+else
+    echo "WARNING typst is missing: the book is not compiled"
+fi
 if [ -n "${formal:-}" ]; then
     wait "$formal" || status=1
     cat "$formal_out"

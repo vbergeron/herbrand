@@ -29,7 +29,7 @@ pub struct Token {
     pub span: Span,
 }
 
-const KEYWORDS: &[&str] =
+pub const KEYWORDS: &[&str] =
     &["symbol", "type", "fact", "input", "given", "rule", "law", "admit", "proof", "not"];
 
 // Longest first: the first match wins.

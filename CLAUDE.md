@@ -43,6 +43,9 @@ without it they are skipped, and say so. The same goes for the model of the kern
 `formal/`, which needs Rocq (`apt-get install coq`): a rule of the kernel changes in
 both places.
 
+The book is in `book/`, written with [Typst](https://typst.app). A new keyword or tactic
+also goes in `book/syntax/herbrand.sublime-syntax`; a test compares them.
+
 ## Testing
 
 - `./check.sh` runs everything: format, clippy, all the tests. Use it before
