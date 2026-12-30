@@ -63,9 +63,9 @@ q = 5
 
 = Logo
 
-The sign #box(baseline: 15%, text(fill: bottle, sym.tack.r)) means "can be proved". The bar
-#box(baseline: 15%, text(fill: bottle, raw("|"))) starts each case of a rule. Side by side,
-they form an H: rules, and what is proved about them.
+The bar #box(baseline: 15%, text(fill: bottle, raw("|"))) starts each case of a rule. The sign
+#box(baseline: 15%, text(fill: bottle, sym.tack.r)) means "can be proved". First the rules,
+then what is proved about them.
 
 #v(6mm)
 #grid(

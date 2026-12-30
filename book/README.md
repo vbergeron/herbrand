@@ -14,8 +14,7 @@ $ typst compile --ignore-system-fonts book/specimen.typ
 | `syntax/herbrand.tmTheme` | The colour of each kind of word |
 | `logo/` | The logo: in green, on a dark background, in black, and as an icon |
 
-**The logo.** `⊢` means "can be proved". `|` starts each case of a rule. Stuck
-together, they form an H: rules, and what is proved about them. There is one colour,
-bottle green (`#006A4E`).
+**The logo.** `|` starts each case of a rule, and `⊢` means "can be proved": first the
+rules, then what is proved about them. There is one colour, bottle green (`#006A4E`).
 
 Only the fonts that Typst contains are used: the result is the same everywhere.

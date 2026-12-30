@@ -30,8 +30,8 @@
   {
     set text(fill: white)
     set par(justify: false)
-    // The drawing has a margin of 22% inside its box.
-    move(dx: -1.13cm, logo(width: 5.2cm, dark: true))
+    // The drawing has a margin of 18% inside its box.
+    move(dx: -0.95cm, logo(width: 5.2cm, dark: true))
     v(1fr)
     block(text(size: 44pt, weight: "semibold", title), below: 0.9cm)
     text(size: 17pt, fill: rgb("#BFE3D7"), subtitle)
