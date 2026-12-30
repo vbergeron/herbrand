@@ -17,7 +17,10 @@ came from a sentence like that, not from a long answer.
   checked in Rocq, in `formal/`. Only induction on a
   derivation is implemented.
 - The next work is described step by step in [implementation.md](implementation.md).
-  Step 1 is done, step 2 is next. This is the present focus.
+  Step 1 is done.
+- The present focus is [proofs.md](proofs.md): proofs written with tactics, by an agent.
+  It is a proposal, to be validated by the owner before any code. Step 2 of the types
+  comes after.
 - Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
   the design, and will order the last steps of the plan.
 

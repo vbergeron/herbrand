@@ -74,6 +74,9 @@ The forged proofs of `types.md` about induction are in `tests/kernel.rs`: removi
 any of the guards makes the right test fail. `fuzz_derivations` writes random laws
 proved this way, and finds a counterexample when the guard on `Below` is removed.
 
+**Before step 2**: written proofs, described in [proofs.md](proofs.md). The laws about
+conditions will need them.
+
 ## Step 2. Types
 
 Taking `Nat` out of the kernel cannot be done alone. Today, opening a `[Nat]` gives
@@ -172,8 +175,8 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
   above may alter an existing case.
 - The Rocq model is the reference for the rules. If the Rust kernel must differ,
   change and prove the model first.
-- A proof that is lost is a problem of the search. Never answer it by accepting more
-  in the kernel, or by weakening the example.
+- When a proof is lost, write it with tactics. Never answer by accepting more in the
+  kernel, by weakening the example, or by adding a heuristic to the search.
 - From step 2 on, `tests/fuzz.rs` also writes laws about types with conditions.
 - Update `kernel.md`, `semantics.md` and `language.md` in the same pull request as
   the behaviour.

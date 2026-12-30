@@ -315,8 +315,8 @@ therefore trusted, as it is today.
 
 ## Gain: induction on a derivation
 
-**Implemented**, except the syntax. This law needs it, because `even` moves by steps
-of 2:
+**Implemented** in the kernel, without syntax. It gives the natural proof of this law,
+since `even` moves by steps of 2:
 
 ```
 law alternate(n): even(n) -> not even(n + 1)

@@ -32,8 +32,9 @@ New to the project? Start with `docs/handoff.md`.
 
 ## Current step
 
-The type system: specified in `docs/types.md`, with its plan in
-`docs/implementation.md`. Start at the first step that is not done. Milestone 2 in
+Proofs written with tactics: a proposal in `docs/proofs.md`, to be validated by the
+owner before any code. Then the type system: specified in `docs/types.md`, with its
+plan in `docs/implementation.md`. Start at the first step that is not done. Milestone 2 in
 `docs/roadmap.md`, porting real rules, comes next and needs the owner's rule base.
 
 The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);

@@ -65,6 +65,7 @@ program, to load in your own.
 | [docs/kernel.md](docs/kernel.md) | Proof engine design and what must be trusted |
 | [docs/architecture.md](docs/architecture.md) | Compiler pipeline |
 | [formal/](formal/README.md) | The rules of the kernel, proved correct in Rocq |
+| [docs/proofs.md](docs/proofs.md) | Proposal: proofs written with tactics, by an agent |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and exit criteria |
 | [docs/decisions.md](docs/decisions.md) | Choices made, reasons, open questions |
 

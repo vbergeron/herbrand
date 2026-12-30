@@ -43,6 +43,7 @@ guiding reference, especially on removing control from the logic.
 | Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
 | A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
 | A `[Nat]` is accepted as an `[Int]`; not implemented yet | Nothing is lost: a value has one shape, and a condition is a relation on it. See `docs/types.md` |
+| An agent writes proofs with tactics, instead of a more and more complex search; see `docs/proofs.md` | It chooses ideas and lemmas better than heuristics, and the kernel checks everything |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1

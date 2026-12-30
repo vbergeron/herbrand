@@ -18,6 +18,7 @@ $ ./check.sh               # about 15 seconds
 | `Soundness.v` | Each step of the checker is correct |
 | `Main.v` | Accepted laws are true; `0 = 1` is never accepted |
 | `Types.v` | Types with conditions mean the same as their translation |
+| `Script.v` | Proofs written with tactics: sound, resistant to new facts, and complete |
 | `Examples.v` | Real proofs, accepted; forged proofs, refused |
 
 One axiom is used, the excluded middle; `check.sh` prints it.

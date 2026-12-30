@@ -50,9 +50,10 @@ law, and the kernel checks each use of it:
 | `Int` | An integer, with evidence that it is smaller and at least 0 |
 | `Derivation` | A premise obtained by `Unfold` from the premise of the law |
 
-For the last one, the kernel marks what `Unfold` finds inside the derivation. It
-proves `even(n) -> not even(n + 1)`, where `n` goes down by 2. The search tries it
-last, on premises that are relations without a result; there is no syntax for it.
+For the last one, the kernel marks what `Unfold` finds inside the derivation. The
+search tries it last, on premises that are relations without a result, and there is no
+syntax for it. It gives a short proof of `even(n) -> not even(n + 1)`, but the search
+finds another one first, by induction on `n`, with more than 100 steps.
 
 The type `Nat` has two effects in the kernel. A new variable of this type comes
 with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
