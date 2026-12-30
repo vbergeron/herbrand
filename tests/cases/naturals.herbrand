@@ -164,6 +164,10 @@ rule g(l: [Int]): Int
 === error 1: `Nat` is a built-in type
 type Nat = Zero
 
+# It would declare a type whose only value is called `Nat`.
+=== error 1: `Nat` is a built-in type and cannot be a constructor
+type Amount = Nat
+
 # --- Inside records and lists ---
 
 === proved

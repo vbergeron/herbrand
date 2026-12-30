@@ -7,8 +7,8 @@
 //! - `error N: TEXT`: the program is refused, with one error on line N of the
 //!   example, whose message contains TEXT.
 //! - `proved`: every promise and every law is proved.
-//! - `unproved: TEXT`: exactly one statement has neither a proof nor a
-//!   counterexample.
+//! - `unproved: TEXT`: exactly one warning, usually a statement that has neither a
+//!   proof nor a counterexample.
 //! - `false: TEXT`: exactly one statement is refuted.
 //!
 //! A line starting with `#` is a comment. All the mismatches are reported at

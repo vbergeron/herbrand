@@ -30,7 +30,18 @@ guiding reference, especially on removing control from the logic.
 | Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
 | `Nat` and `Int` are two types, both handled by constraints | A `Nat` has a lowest value, which lets a recursion count down |
 | A variable used both as an `Int` and as a `Nat` is an `Int` | A law must not silently forget the negative values |
+| The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Certificates can multiply constraints | Rules are full of `quantity * price`; checking a product stays simple |
+| An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
+| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
+| Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
+| `split` refuses nested calls | "No" would mix "another result" and "no result" |
+| A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
+| An admitted law with a counterexample is an error | Rule 3 of admitted laws |
+| Contradictory `given`s are refused | Everything would be provable. When only empty data satisfies them, it is a warning |
+| The relation is the base of the type system, on the model of LF: see `docs/types.md` | Rules are relations; a function is one with a promise |
+| Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
+| A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -40,22 +51,14 @@ language. Each can still be changed.
 
 | Choice | Reason |
 | --- | --- |
-| An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
-| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
-| Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
-| The order of conditions has no meaning | Rules are logic; the compiler orders them |
-| Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
-| `split` refuses nested calls | "No" would mix "another result" and "no result" |
-| A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
-| An admitted law with a counterexample is an error | Rule 3 of admitted laws |
-| Contradictory `given`s are refused | Everything would be provable |
+| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use. `docs/types.md` proposes to accept a `[Nat]` as an `[Int]` |
 
 ## Considered and rejected
 
 | Option | Why not |
 | --- | --- |
 | Facts modelled as `:= True` in Rocq | Makes every instance provable, so proofs say nothing about the data |
-| Full calculus of constructions | Not needed for first-order rules |
+| Full calculus of constructions, or a core based on functions as in Lean | Not needed for first-order rules; types would have to compute with total functions |
 | Scryer Prolog for execution | Attractive for embedding, but less mature than SWI. May be revisited |
 | Unrestricted negation, as in ASP | Several models or none; the rules here are deterministic |
 | A single keyword for `given` and `law` | An unprovable law could silently become an assumption |

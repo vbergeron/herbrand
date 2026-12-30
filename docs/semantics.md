@@ -68,7 +68,8 @@ determined.
 
 - **Contradictory hypotheses** would make every law provable. A program is
   rejected when no small random world satisfies its `given`s; this is a test, not
-  a proof.
+  a proof. Hypotheses that hold only when an `input` is empty give a warning, when
+  the search can prove it.
 - **Recursion over facts is rejected**, for example reachability in a graph: the
   data may contain a cycle. Tabling is the likely answer.
 - **Recursion with a term of the same size** is rejected, even when the next call

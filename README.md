@@ -60,6 +60,7 @@ program, to load in your own.
 | --- | --- |
 | [docs/language.md](docs/language.md) | Syntax and meaning of each construct |
 | [docs/semantics.md](docs/semantics.md) | What a program means, and what is rejected |
+| [docs/types.md](docs/types.md) | Where the type system is going: conditions, sigma types, directions |
 | [docs/kernel.md](docs/kernel.md) | Proof engine design and what must be trusted |
 | [docs/architecture.md](docs/architecture.md) | Compiler pipeline |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and exit criteria |

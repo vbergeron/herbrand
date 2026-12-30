@@ -51,3 +51,5 @@ version of that search exists: it explains the laws that fail.
 - Modules
 - Comparing the meaning of two versions of a program
 - User-defined parametric types
+- The type system of `docs/types.md`, by steps. Proposed: the first ones along with
+  milestone 2, according to what the real rules need
