@@ -1,4 +1,7 @@
 //! Names and types: every name is declared once, every variable has one type.
+//!
+//! This is done in two passes over each clause. The first one finds the types
+//! without separating `Nat` from `Int`; the second one, in `naturals`, does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -6,6 +9,8 @@ use std::fmt;
 use crate::ast::*;
 use crate::core::Ty;
 use crate::diag::{Diag, Span};
+
+mod naturals;
 
 struct Relation {
     params: Vec<Ty>,
@@ -53,7 +58,7 @@ pub fn check_query(program: &Program, query: &[Literal]) -> Result<Types, Vec<Di
     let (mut types, mut diags) = (Types::default(), Vec::new());
     let mut c = Clauses::new(&env, "query".into());
     query.iter().for_each(|l| c.literal(l));
-    c.finish(&mut types, &mut diags);
+    c.finish(&query.iter().collect::<Vec<_>>(), &mut types, &mut diags);
     if diags.is_empty() { Ok(types) } else { Err(diags) }
 }
 
@@ -115,8 +120,9 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
         }
     }
     for t in &types {
-        if t.text == "Int" {
-            diags.push(Diag::new(t.span, "`Int` is a built-in type and cannot be redefined"));
+        if t.text == "Int" || t.text == "Nat" {
+            let message = format!("`{}` is a built-in type and cannot be redefined", t.text);
+            diags.push(Diag::new(t.span, message));
         }
         env.types.insert(t.text.clone(), None);
     }
@@ -158,6 +164,7 @@ fn resolve_type(env: &Env, ty: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
     match ty {
         TypeExpr::List(t) => Ty::List(Box::new(resolve_type(env, t, diags))),
         TypeExpr::Named(n) if n.text == "Int" => Ty::Int,
+        TypeExpr::Named(n) if n.text == "Nat" => Ty::Nat,
         TypeExpr::Named(n) => {
             if !env.types.contains_key(&n.text) {
                 diags.push(
@@ -212,7 +219,7 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
                 if c.diags.is_empty() {
                     c.constant_fact(case);
                 }
-                c.finish(types, diags);
+                c.finish(&[case], types, diags);
             }
         }
         Decl::Rule { header, cases } => {
@@ -222,17 +229,18 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
                 case.clause.premises.iter().for_each(|l| c.literal(l));
                 c.conclusion(header, &case.clause.conclusion);
                 c.used_once();
-                c.finish(types, diags);
+                c.finish(&case.clause.literals(), types, diags);
             }
         }
         Decl::Given { name, vars, clause } => {
             let mut c = Clauses::new(env, format!("given {}", name.text));
             c.statement(vars, clause);
-            c.finish(types, diags);
+            c.finish(&clause.literals(), types, diags);
         }
         Decl::Law { name, vars, clause, proof } => {
             let mut c = Clauses::new(env, format!("law {}", name.text));
             c.statement(vars, clause);
+            let mut literals = clause.literals();
             match proof {
                 LawProof::Induction(v) if !c.vars.contains_key(&v.text) => {
                     c.undeclared(&v.text, v.span)
@@ -240,10 +248,11 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
                 LawProof::Split(l) => {
                     c.no_wildcard(l, "in `split`");
                     c.literal(l);
+                    literals.push(l);
                 }
                 _ => {}
             }
-            c.finish(types, diags);
+            c.finish(&literals, types, diags);
         }
         Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } => {}
     }
@@ -338,7 +347,8 @@ impl<'a> Clauses<'a> {
     }
 
     fn expect(&mut self, span: Span, expected: &Ty, found: &Ty) {
-        if !self.unify(expected, found) {
+        // A natural number is an integer here: `naturals` tells them apart.
+        if !self.unify(&erase(expected), found) {
             let (e, f) = (self.resolve(expected), self.resolve(found));
             self.error(span, format!("expected a value of type {e}, found {f}"));
         }
@@ -427,7 +437,7 @@ impl<'a> Clauses<'a> {
                 self.expect(arg.span, expected, found);
             }
         }
-        relation.result.clone()
+        relation.result.as_ref().map(erase)
     }
 
     /// The conclusion of a case defines the relation of the header.
@@ -603,7 +613,7 @@ impl<'a> Clauses<'a> {
         }
     }
 
-    fn finish(mut self, types: &mut Types, out: &mut Vec<Diag>) {
+    fn finish(mut self, literals: &[&Literal], types: &mut Types, out: &mut Vec<Diag>) {
         self.solve_pending();
         // After another error, a missing type is usually only a consequence.
         if self.diags.is_empty() {
@@ -624,6 +634,10 @@ impl<'a> Clauses<'a> {
                 self.error(span, "the type of this value cannot be determined");
             }
             types.exprs.insert(span, ty);
+        }
+        if self.diags.is_empty() {
+            let vars = self.vars.iter().map(|(n, v)| (n.clone(), self.resolve(&v.ty))).collect();
+            self.diags = naturals::separate(self.env, &self.place, vars, literals, types);
         }
         self.diags.sort_by_key(|d| (d.span.line, d.span.col));
         out.append(&mut self.diags);
@@ -697,7 +711,7 @@ impl<'a> Clauses<'a> {
         let field_type = |name: &str| declared?.iter().find(|(n, _)| n == name).map(|(_, t)| t);
         match pending {
             Pending::Field { field, ty, .. } => match field_type(&field.text) {
-                Some(t) => self.expect(field.span, &ty, t),
+                Some(t) => self.expect(field.span, t, &ty),
                 None => {
                     self.error(
                         field.span,
@@ -728,6 +742,15 @@ impl<'a> Clauses<'a> {
                 }
             }
         }
+    }
+}
+
+/// The same type, where natural numbers are only integers.
+fn erase(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Nat => Ty::Int,
+        Ty::List(t) => Ty::List(Box::new(erase(t))),
+        _ => ty.clone(),
     }
 }
 

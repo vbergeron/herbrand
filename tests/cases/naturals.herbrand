@@ -1,0 +1,191 @@
+# `Nat` and `Int`: two types of integers. A `Nat` is at least 0, which is what
+# lets a recursion count down.
+# See `tests/cases.rs` for the format.
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+input debt(n: Int)
+input stock(n: Nat)
+
+# --- Counting down ---
+
+=== proved
+law at_least(n): sum(n) >= n
+law natural(n): sum(n) >= 0
+law step(n): sum(n + 1) = sum(n) + n + 1
+
+=== proved
+rule pow(n: Nat): Int
+| zero: pow(0) = 1
+| next: pow(n + 1) = 2 * pow(n)
+law positive(n): pow(n) >= 1 by induction(n)
+law grows(n): pow(n + 1) > pow(n)
+
+# Steps of 2: the case `next` does not apply to 1, because 1 - 2 is not a `Nat`.
+=== proved
+rule even(n: Nat)
+| zero: even(0)
+| next: even(n - 2) -> even(n)
+law four(n): n = 4 -> even(n)
+law five(n): n = 5 -> not even(n)
+law or_next(n): not even(n) -> even(n + 1)
+
+=== proved
+rule take(n: Nat, l: [Int]): [Int]
+| stop: take(0, _) = []
+| end: n > 0 -> take(n, []) = []
+| next: take(n, [x, ..l]) = [x, ..take(n - 1, l)]
+law empty(n): take(n, []) = []
+
+=== proved
+rule up(n: Nat): Int
+| zero: up(0) = 0
+| next: up(n) = down(n - 1) + 1
+rule down(n: Nat): Int
+| zero: down(0) = 0
+| next: down(n) = up(n - 1) - 1
+law bounded(n): up(n) <= 1
+
+# The bound can come from the conditions.
+=== valid
+rule f(n: Nat): Nat?
+| a: n > 10, m < n - 5, m = 2 * k, stock(k) -> f(n) = f(m)
+
+# --- Counting that may not stop ---
+
+=== error 1: cannot show that the recursion stops
+rule f(n: Int): Int
+| zero: f(0) = 1
+| next: f(n) = 2 * f(n - 1)
+
+=== error 1: cannot show that the recursion stops
+rule f(n: Int): Int
+| zero: n <= 0 -> f(n) = 1
+| next: n > 0 -> f(n) = 2 * f(n - 1)
+
+=== error 1: cannot show that the recursion stops
+rule f(n: Nat): Nat
+| next: f(n) = f(n + 1)
+
+=== error 1: cannot show that the recursion stops
+rule f(n: Nat): Nat
+| next: f(n) = f(n)
+
+=== error 1: cannot show that the recursion stops
+rule f(n: Nat): Nat
+| next: f(n) = f(n - n)
+
+=== error 1: cannot show that the recursion stops
+rule f(n: Nat, m: Nat): Nat
+| next: f(n, m) = f(n - m, m)
+
+=== error 1: cannot show that the recursion stops
+rule half(n: Nat): Nat
+| next: 2 * m = n -> half(n) = half(m)
+
+=== error 1: cannot show that the recursion through `g` stops
+rule f(n: Nat): Nat
+| a: f(n) = g(n - 1)
+rule g(n: Nat): Nat
+| a: g(n) = f(n + 1)
+
+# A number inside a list: neither order applies all the way round.
+=== error 1: cannot show that the recursion through `g` stops
+rule f(l: [Nat])
+| a: g(n) -> f([n])
+rule g(n: Nat)
+| a: f([n]) -> g(n)
+
+# A condition that needs another call says nothing about termination.
+=== error 1: cannot show that the recursion stops
+rule f(n: Nat): Nat
+| a: sum(n) = m -> f(n) = f(m)
+
+# --- Missing cases ---
+
+=== false: no case covers n = 1
+rule f(n: Nat): Nat
+| zero: f(0) = 0
+| next: f(n) = f(n - 2)
+
+=== false: no case covers n = 0
+rule before(n: Nat): Nat
+| only: before(n) = n - 1
+
+=== proved
+rule before(n: Nat): Nat?
+| only: before(n) = n - 1
+law l(n): n >= 1 -> before(n) + 1 = n
+
+=== false: two results
+rule f(n: Nat): Nat
+| zero: f(0) = 0
+| next: f(n) = n + 1
+
+# --- One type for another ---
+
+=== proved
+rule abs(n: Int): Nat
+| neg: n < 0 -> abs(n) = 0 - n
+| pos: n >= 0 -> abs(n) = n
+law above(n): abs(n) >= n
+law same(n): stock(n) -> abs(n) = n
+law with_sum(n): sum(abs(n)) >= n
+
+# `n` is an `Int`, because `debt` accepts any integer.
+=== false: the law l is false: n = -
+law l(n): debt(n) -> stock(n) by split(n > 0)
+
+=== false: the law l is false: n = -
+law l(n): debt(n) -> sum(n) >= 0
+
+=== proved
+law l(n): debt(n), n >= 0 -> sum(n) >= 0
+law m(n): stock(n) -> n >= 0
+law o(n): debt(n), stock(n) -> n > -1
+
+=== false: the law l is false
+law l(n): stock(n) -> n >= 1
+
+=== error 1: expected a value of type Nat, found -1
+law l(n): sum(-1) = n -> n = 0
+
+=== error 2: expected a value of type Nat, found -3
+fact f(n: Nat)
+| f(-3)
+
+=== error 1: a list of Nat is not a list of Int
+law l(a): f(a) = 0 -> g(a) = 0
+rule f(l: [Nat]): Int
+| a: f(_) = 0
+rule g(l: [Int]): Int
+| a: g(_) = 0
+
+=== error 1: `Nat` is a built-in type
+type Nat = Zero
+
+# --- Inside records and lists ---
+
+=== proved
+type Line = { qty: Nat, price: Nat }
+rule count(ls: [Line]): Nat
+| none: count([]) = 0
+| some: count([l, ..rest]) = l.qty + count(rest)
+law more(l, ls): count([l, ..ls]) >= count(ls)
+law natural(ls): count(ls) >= 0
+
+=== false: no case covers
+type Line = { qty: Nat, price: Nat }
+rule less(l: Line): Line
+| only: less(l) = { qty: l.qty - 1, price: l.price }
+
+=== proved
+rule lengths(ls: [[Int]]): [Nat]
+| none: lengths([]) = []
+| some: lengths([l, ..r]) = [length(l), ..lengths(r)]
+rule length(l: [Int]): Nat
+| none: length([]) = 0
+| some: length([_, ..r]) = length(r) + 1
+law same(a): length(lengths_of(a)) = length(lengths_of(a))
+rule lengths_of(ls: [[Int]]): [Int]
+| only: lengths_of(_) = []

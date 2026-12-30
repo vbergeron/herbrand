@@ -158,3 +158,75 @@ law bad5(x): x = Red";
         }
     }
 }
+
+fn nat_program(laws: &str) -> (Kernel, Vec<Law>) {
+    setup(&format!(
+        "input stock(n: Nat)
+input debt(n: Int)
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+{laws}"
+    ))
+}
+
+fn less(a: Term, b: Term) -> Lit {
+    Lit::Cmp(Cmp::Lt, Expr::Term(a), Expr::Term(b))
+}
+
+#[test]
+fn counting_down_needs_a_smaller_natural_number() {
+    // False for 1. The hypothesis on `n` itself would prove it.
+    let (mut k, laws) = nat_program("law bad(n): sum(n) = 7");
+    let use_it =
+        |t: Term| Step::Use { source: Source::Induction, instance: vec![t], evidence: vec![] };
+    let start = |next| then(Step::Induction(0), vec![next]);
+    refuse(&mut k, &laws[0], start(end(use_it(v(0)))), "strictly smaller");
+    // A smaller number that may be negative: there would be no end.
+    let minus = Expr::Bin(Arith::Sub, Box::new(Expr::var(0)), Box::new(Expr::int(1)));
+    let smaller = Evidence::Arithmetic(vec![vec![(Used::Hyp(1), 1), (Used::Assumed, 1)]]);
+    let note = Step::Note(less(v(2), v(0)), smaller.clone());
+    let descent = then(note, vec![end(use_it(v(2)))]);
+    refuse(&mut k, &laws[0], start(then(Step::Let(minus), vec![descent])), "wrong type");
+    refuse(&mut k, &laws[0], start(end(use_it(Term::Int(-1)))), "wrong type");
+    // A natural number that is not known to be smaller.
+    refuse(&mut k, &laws[0], start(end(use_it(Term::Int(0)))), "strictly smaller");
+    // A note is checked like everything else.
+    let wrong = Step::Note(less(Term::Int(0), v(0)), smaller);
+    refuse(&mut k, &laws[0], start(end(wrong)), "does not prove");
+    // On an `Int`, there is no order to use.
+    let (mut k, laws) = nat_program("law bad(n): debt(n) -> n = 7");
+    let note =
+        Step::Note(less(v(0), Term::Int(9)), Evidence::Arithmetic(vec![vec![(Used::Assumed, 1)]]));
+    refuse(&mut k, &laws[0], start(end(note)), "does not prove");
+    let use_it = Step::Use {
+        source: Source::Induction,
+        instance: vec![Term::Int(0)],
+        evidence: vec![Evidence::Hyp(0)],
+    };
+    refuse(&mut k, &laws[0], start(end(use_it)), "strictly smaller");
+}
+
+#[test]
+fn an_integer_is_not_always_a_natural_number() {
+    let (mut k, laws) = nat_program(
+        "law bad(n): debt(n) -> n >= 0\nlaw pos(n): sum(n) >= 0\nlaw some(n): stock(n) -> n >= 0",
+    );
+    let known = |i| end(Step::Exact { witness: vec![], evidence: vec![Evidence::Hyp(i)] });
+    refuse(&mut k, &laws[0], known(0), "does not prove");
+    // It is what the type of `n` says in the last law.
+    k.prove("some", laws[2].statement.clone(), &known(0)).unwrap();
+    // A theorem about `Nat` says nothing about an `Int`, nor about -1.
+    let theorem = k.theorems().next().unwrap().0;
+    for t in [v(0), Term::Int(-1)] {
+        let source = Source::Theorem(theorem);
+        let step = Step::Use { source, instance: vec![t], evidence: vec![Evidence::Hyp(0)] };
+        refuse(&mut k, &laws[0], end(step), "wrong type");
+    }
+    let split = Step::Split(Lit::Atom("stock".into(), vec![v(0)]));
+    refuse(&mut k, &laws[0], end(split), "wrong type");
+    // The value given to an unknown of type `Nat` is checked too.
+    let (mut k, laws) = nat_program("law bad(n): debt(n) -> stock(n)");
+    let step = Step::Exact { witness: vec![v(0)], evidence: vec![Evidence::Same, Evidence::Same] };
+    refuse(&mut k, &laws[0], end(step), "wrong type");
+}

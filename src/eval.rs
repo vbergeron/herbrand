@@ -59,7 +59,7 @@ impl<'a> Evaluator<'a> {
             {
                 continue;
             }
-            for v in self.solve(world, &c.body, values, fuel)? {
+            for v in self.solve(world, &c.conditions(), values, fuel)? {
                 let tuple: Option<Vec<Term>> = c.head.iter().map(|h| value(h, &v)).collect();
                 let tuple = tuple.expect("the static checks give a value to each argument");
                 if agrees(&tuple) && !out.contains(&tuple) {
@@ -76,7 +76,7 @@ impl<'a> Evaluator<'a> {
             return Ok(vec![values]);
         }
         let known: BTreeSet<usize> = values.keys().copied().collect();
-        let i = body.iter().position(|l| self.modes.ready(l, &known)).ok_or(GaveUp)?;
+        let i = self.modes.next(body, &known).ok_or(GaveUp)?;
         let mut rest = body.to_vec();
         let l = rest.remove(i);
         let mut out = Vec::new();
@@ -228,8 +228,8 @@ impl<'a> Evaluator<'a> {
     pub fn is_world(&self, world: &World) -> Res<bool> {
         for g in &self.program.givens {
             let fuel = Fuel::new(20_000);
-            for v in self.solve(world, &g.statement.hyps, Values::new(), &fuel)? {
-                if self.solve(world, &g.statement.goals, v, &fuel)?.is_empty() {
+            for v in self.solve(world, &g.statement.all_hyps(), Values::new(), &fuel)? {
+                if self.solve(world, &g.statement.all_goals(), v, &fuel)?.is_empty() {
                     return Ok(false);
                 }
             }
@@ -239,12 +239,12 @@ impl<'a> Evaluator<'a> {
 
     fn violation(&self, world: &World, s: &Statement, sample: &mut Gen) -> Res<Option<Values>> {
         let fuel = Fuel::new(20_000);
-        let mut left = s.hyps.clone();
+        let mut left = s.all_hyps();
         let mut solutions = vec![Values::new()];
         loop {
             let Some(first) = solutions.first() else { return Ok(None) };
             let known: BTreeSet<usize> = first.keys().copied().collect();
-            if let Some(i) = left.iter().position(|l| self.modes.ready(l, &known)) {
+            if let Some(i) = self.modes.next(&left, &known) {
                 let l = left.remove(i);
                 let mut next = Vec::new();
                 for v in solutions {
@@ -261,8 +261,9 @@ impl<'a> Evaluator<'a> {
                 break;
             }
         }
+        let goals = s.all_goals();
         for v in solutions {
-            if self.solve(world, &s.goals, v.clone(), &fuel)?.is_empty() {
+            if self.solve(world, &goals, v.clone(), &fuel)?.is_empty() {
                 return Ok(Some(v));
             }
         }
@@ -420,6 +421,10 @@ impl Gen<'_> {
     pub fn value(&mut self, ty: &Ty, depth: usize) -> Term {
         match ty {
             Ty::Int => Term::Int(self.numbers[self.random.below(self.numbers.len())]),
+            Ty::Nat => {
+                let some: Vec<i128> = self.numbers.iter().copied().filter(|n| *n >= 0).collect();
+                Term::Int(some[self.random.below(some.len())])
+            }
             Ty::List(item) => {
                 let longest = self.size.saturating_sub(depth);
                 let n = self.random.below(longest + 1);

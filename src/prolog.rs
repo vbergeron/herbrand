@@ -44,7 +44,7 @@ pub fn emit(program: &Program) -> String {
             }
             let names = Names::new(&c.vars, &c.head, &c.body);
             let head = names.atom(name, &c.head);
-            let body = goals(&c.body, &names, &modes);
+            let body = goals(&c.conditions(), &names, &modes);
             if body.is_empty() {
                 let _ = writeln!(out, "{head}.");
             } else {

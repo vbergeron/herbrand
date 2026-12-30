@@ -83,6 +83,9 @@ pub enum Step {
     Split(Lit),
     /// Names the value of an arithmetic expression.
     Let(Expr),
+    /// Adds a consequence of the hypotheses. The types and the order of natural
+    /// numbers are checked by looking for a hypothesis.
+    Note(Lit, Evidence),
     /// Uses a hypothesis `a = b` between values that are not integers.
     Equate(usize),
     /// Replaces an integer variable by an equal variable or number.
@@ -134,12 +137,17 @@ impl Sequent {
         let free = s.vars.iter().map(|v| Some(v.ty.clone()));
         Sequent {
             vars: free.chain(s.ex.iter().map(|_| None)).collect(),
-            hyps: s.hyps.clone(),
+            hyps: naturals(&s.vars).chain(s.hyps.iter().cloned()).collect(),
             ex: (s.vars.len()..).zip(&s.ex).map(|(i, v)| (i, v.ty.clone())).collect(),
             goals: s.goals.clone(),
             induction: None,
             root: Some(Rc::new(s.clone())),
         }
+    }
+
+    /// Is this exact condition a hypothesis?
+    fn assumes(&self, l: &Lit) -> bool {
+        self.hyps.contains(l)
     }
 
     pub fn hyps(&self) -> &[Lit] {
@@ -170,8 +178,10 @@ impl Sequent {
         self.induction.as_ref().map(|i| (i.var, &i.bound))
     }
 
+    /// New variables, with what their types say about them.
     fn fresh(&mut self, vars: &[Var]) -> Vec<Term> {
         let start = self.vars.len();
+        self.hyps.extend(naturals(vars).map(|l| l.map(&|v| Term::Var(start + v))));
         self.vars.extend(vars.iter().map(|v| Some(v.ty.clone())));
         (start..self.vars.len()).map(Term::Var).collect()
     }
@@ -216,7 +226,7 @@ impl Sequent {
                     self.has_type(kernel, t, &v.ty)?;
                 }
                 if let (Source::Induction, Some(i)) = (source, &self.induction)
-                    && !instance[i.var].strictly_inside(&i.bound)
+                    && !self.is_smaller(&instance[i.var], &i.bound, &statement.vars[i.var].ty)
                 {
                     return Err("the induction hypothesis needs a strictly smaller value");
                 }
@@ -283,6 +293,12 @@ impl Sequent {
                 next.hyps.push(Lit::Cmp(Cmp::Eq, Expr::Term(v), e.clone()));
                 Ok(vec![next])
             }
+            Step::Note(l, evidence) => {
+                self.well_formed(kernel, l)?;
+                self.holds(l, evidence)?;
+                next.hyps.push(l.clone());
+                Ok(vec![next])
+            }
             Step::Equate(h) => {
                 let Some(Lit::Eq(a, b)) = self.hyps.get(*h) else {
                     return Err("this hypothesis is not an equality");
@@ -295,7 +311,7 @@ impl Sequent {
                 Ok(vec![next])
             }
             Step::Replace { var, value, evidence } => {
-                if self.var_type(*var) != Some(&Ty::Int) || *value == Term::Var(*var) {
+                if !self.var_type(*var).is_some_and(Ty::is_integer) || *value == Term::Var(*var) {
                     return Err("only an integer variable can be replaced");
                 }
                 self.has_type(kernel, value, &Ty::Int)?;
@@ -336,6 +352,14 @@ impl Sequent {
         }
     }
 
+    /// The order used by induction. It has no infinite descent: natural numbers
+    /// are compared by value, and other data by inclusion. A natural number must
+    /// be smaller according to a hypothesis; `Use` checks that it is one.
+    fn is_smaller(&self, t: &Term, bound: &Term, ty: &Ty) -> bool {
+        let less = || Lit::Cmp(Cmp::Lt, Expr::Term(t.clone()), Expr::Term(bound.clone()));
+        if *ty == Ty::Nat { self.assumes(&less()) } else { t.strictly_inside(bound) }
+    }
+
     fn holds(&self, l: &Lit, evidence: &Evidence) -> Res<()> {
         let ok = match (evidence, l) {
             (Evidence::Hyp(i), _) => self.hyps.get(*i) == Some(l),
@@ -369,8 +393,12 @@ impl Sequent {
 
     fn has_type(&self, kernel: &Kernel, t: &Term, ty: &Ty) -> Res<()> {
         let ok = match t {
-            Term::Var(v) => self.var_type(*v) == Some(ty),
-            Term::Int(_) => *ty == Ty::Int,
+            Term::Var(v) => match (ty, self.var_type(*v)) {
+                (Ty::Int, Some(found)) => found.is_integer(),
+                (Ty::Nat, Some(found)) => found.is_integer() && self.assumes(&natural(*v)),
+                (_, found) => found == Some(ty),
+            },
+            Term::Int(n) => *ty == Ty::Int || *ty == Ty::Nat && *n >= 0,
             Term::Con(c, args) => {
                 let constructors = kernel.program.constructors(ty).unwrap_or_default();
                 match constructors.iter().find(|(n, tys)| n == c && tys.len() == args.len()) {
@@ -390,7 +418,7 @@ impl Sequent {
     fn integer(&self, e: &Expr) -> Res<()> {
         match e {
             Expr::Term(Term::Int(_)) => Ok(()),
-            Expr::Term(Term::Var(v)) if self.var_type(*v) == Some(&Ty::Int) => Ok(()),
+            Expr::Term(Term::Var(v)) if self.var_type(*v).is_some_and(Ty::is_integer) => Ok(()),
             Expr::Term(_) => Err("an integer is expected"),
             Expr::Bin(_, a, b) => self.integer(a).and_then(|_| self.integer(b)),
         }

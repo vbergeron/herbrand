@@ -11,7 +11,7 @@ use crate::core::*;
 use crate::kernel::arith::{Poly, Used};
 use crate::kernel::*;
 use crate::linear;
-use crate::statics::recursive;
+use crate::statics::{measures, recursive};
 
 /// Total number of steps for one attempt, tries included.
 const BUDGET: usize = 2_000;
@@ -129,6 +129,8 @@ struct Search<'a> {
     /// The theorem that says that a function always has a result.
     totality: HashMap<String, TheoremId>,
     recursive: BTreeSet<String>,
+    /// The argument that gets smaller, when it is a natural number.
+    counters: HashMap<String, usize>,
     budget: usize,
     next_hole: usize,
     ideas: Vec<Idea>,
@@ -144,6 +146,12 @@ impl<'a> Search<'a> {
             }
         }
         let recursive = recursive(kernel.program());
+        let preds = &kernel.program().preds;
+        let counters = measures(kernel.program())
+            .into_iter()
+            .flat_map(|(_, measure)| measure.unwrap_or_default())
+            .filter(|(p, i)| preds[p].params[*i].ty == Ty::Nat)
+            .collect();
         let theorems = kernel
             .theorems()
             .filter(|(_, t)| admitted || t.admitted().is_empty())
@@ -154,6 +162,7 @@ impl<'a> Search<'a> {
             theorems,
             totality: total,
             recursive,
+            counters,
             budget: BUDGET,
             next_hole: HOLE,
             ideas: vec![],
@@ -165,7 +174,11 @@ impl<'a> Search<'a> {
     fn induction(&mut self, start: &Sequent, v: usize) -> Option<Proof> {
         let step = Step::Induction(v);
         let next = self.step(start, &step)?.remove(0);
-        let child = self.branch(&next, Step::Cases(v), |_| State::default())?;
+        let child = if start.var_type(v) == Some(&Ty::Nat) {
+            self.solve(next, State::default())?
+        } else {
+            self.branch(&next, Step::Cases(v), |_| State::default())?
+        };
         Some(Proof { step, children: vec![child] })
     }
 
@@ -176,6 +189,64 @@ impl<'a> Search<'a> {
 
     /// A step that must leave exactly one sequent.
     fn extend(&mut self, line: &mut Line, step: Step) -> Option<()> {
+        for note in self.notes(&line.sequent, &step).ok()? {
+            self.apply(line, note)?;
+        }
+        self.apply(line, step)
+    }
+
+    /// What the kernel wants to see among the hypotheses before this step: that
+    /// some values are natural numbers, or smaller than the induction bound. The
+    /// error is a condition that does not follow from the hypotheses.
+    fn notes(&self, s: &Sequent, step: &Step) -> Result<Vec<Step>, Lit> {
+        let mut needed = Vec::new();
+        match step {
+            Step::Use { source, instance, .. } => {
+                let Ok(statement) = self.kernel.statement(source, s) else { return Ok(vec![]) };
+                for (t, v) in instance.iter().zip(&statement.vars) {
+                    self.natural_parts(s, t, &v.ty, &mut needed);
+                }
+                if let (Source::Induction, Some((v, bound))) = (source, s.induction())
+                    && statement.vars[v].ty == Ty::Nat
+                {
+                    let (t, bound) = (instance[v].clone(), bound.clone());
+                    needed.push(Lit::Cmp(Cmp::Lt, Expr::Term(t), Expr::Term(bound)));
+                }
+            }
+            Step::Split(Lit::Atom(p, args)) => {
+                for (t, v) in args.iter().zip(&self.kernel.program().preds[p].params) {
+                    self.natural_parts(s, t, &v.ty, &mut needed);
+                }
+            }
+            Step::Exact { witness, .. } => {
+                for (t, (_, ty)) in witness.iter().zip(s.existentials()) {
+                    self.natural_parts(s, t, ty, &mut needed);
+                }
+            }
+            _ => {}
+        }
+        needed.retain(|l| !s.hyps().contains(l));
+        let note = |l: Lit| match linear::entails(s.hyps(), &l) {
+            Some(e) => Ok(Step::Note(l, e)),
+            None => Err(l),
+        };
+        needed.into_iter().map(note).collect()
+    }
+
+    fn natural_parts(&self, s: &Sequent, t: &Term, ty: &Ty, out: &mut Vec<Lit>) {
+        match t {
+            Term::Var(v) if *ty == Ty::Nat && s.var_type(*v).is_some() => out.push(natural(*v)),
+            Term::Con(c, args) => {
+                let constructors = self.kernel.program().constructors(ty).unwrap_or_default();
+                if let Some((_, types)) = constructors.into_iter().find(|(name, _)| name == c) {
+                    args.iter().zip(&types).for_each(|(a, ty)| self.natural_parts(s, a, ty, out));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply(&mut self, line: &mut Line, step: Step) -> Option<()> {
         let mut left = self.step(&line.sequent, &step)?;
         if left.len() != 1 {
             return None;
@@ -198,10 +269,13 @@ impl<'a> Search<'a> {
         let mut line = Line { sequent, steps: vec![] };
         // 1. Immediate consequences.
         while let Some(step) = self.consequence(&line.sequent, &mut state) {
+            for note in self.notes(&line.sequent, &step).ok()? {
+                self.apply(&mut line, note)?;
+            }
             if self.step(&line.sequent, &step)?.is_empty() {
                 return Some(chain(line.steps, Proof { step, children: vec![] }));
             }
-            self.extend(&mut line, step)?;
+            self.apply(&mut line, step)?;
         }
         // 2. The goal, or a contradiction with a negative hypothesis.
         self.ideas.clear();
@@ -214,6 +288,9 @@ impl<'a> Search<'a> {
             self.stuck.get_or_insert(line.sequent);
             return None;
         };
+        for note in self.notes(&line.sequent, &step).ok()? {
+            self.apply(&mut line, note)?;
+        }
         let last = self.branch(&line.sequent, step, |_| state.clone())?;
         Some(chain(line.steps, last))
     }
@@ -257,8 +334,13 @@ impl<'a> Search<'a> {
         if state.consequences >= MAX_CONSEQUENCES {
             return None;
         }
+        // The time of each step grows with the number of hypotheses.
+        self.budget = self.budget.checked_sub(hyps.len() / 8)?;
         let step = self.instance(s)?;
-        state.consequences += 1;
+        // An instance that names new values can lead to another one, for ever.
+        let names = matches!(&step, Step::Use { source, .. }
+            if self.kernel.statement(source, s).is_ok_and(|t| !t.ex.is_empty()));
+        state.consequences += if names { 4 } else { 1 };
         Some(step)
     }
 
@@ -278,7 +360,9 @@ impl<'a> Search<'a> {
         };
         let inputs = pred.inputs();
         let mut matching = 0;
-        let mut guesses = false;
+        // Counting down from an unknown number would never end.
+        let mut guesses =
+            self.counters.get(p).is_some_and(|i| args.get(*i).is_some_and(|a| !is_number(a)));
         for c in &pred.clauses {
             let mut holes = Holes::new();
             let f = |v: usize| Term::Var(HOLE + v);
@@ -357,8 +441,11 @@ impl<'a> Search<'a> {
         if t.hyps.iter().chain(&t.goals).all(|l| is_cmp(&l)) && t.vars.len() <= 2 {
             let mut near = Default::default();
             s.hyps().iter().chain(goals).filter(is_cmp).for_each(|l| l.vars(&mut near));
-            let integers: Vec<usize> =
-                near.into_iter().filter(|v| s.var_type(*v) == Some(&Ty::Int)).take(8).collect();
+            let integers: Vec<usize> = near
+                .into_iter()
+                .filter(|v| s.var_type(*v).is_some_and(Ty::is_integer))
+                .take(8)
+                .collect();
             for v in 0..t.vars.len() {
                 partial = partial
                     .iter()
@@ -404,7 +491,8 @@ impl<'a> Search<'a> {
         if already_known(s, &goals, &Holes::new()) {
             return None;
         }
-        Some(Step::Use { source: source.clone(), instance, evidence })
+        let step = Step::Use { source: source.clone(), instance, evidence };
+        self.notes(s, &step).is_ok().then_some(step)
     }
 
     // --- 2. Reaching the goal ---
@@ -424,7 +512,11 @@ impl<'a> Search<'a> {
         let f = |v: usize| resolve(&Term::Var(v), &holes);
         let evidence = s.goals().iter().map(|g| evidence(s, &g.map(&f))).collect::<Option<_>>()?;
         let step = Step::Exact { witness, evidence };
-        self.step(s, &step)?;
+        let mut line = line;
+        for note in self.notes(&line.sequent, &step).ok()? {
+            self.apply(&mut line, note)?;
+        }
+        self.step(&line.sequent, &step)?;
         Some(chain(line.steps, Proof { step, children: vec![] }))
     }
 
@@ -487,6 +579,11 @@ impl<'a> Search<'a> {
                 let value = match value {
                     Expr::Term(t) => t,
                     value => {
+                        let hyps = line.sequent.hyps();
+                        if let Some(v) = Definitions::new(hyps).and_then(|d| d.name(&value)) {
+                            holes.insert(*x, Term::Var(v));
+                            return self.achieve(line, holes, tasks);
+                        }
                         let v = Term::Var(line.sequent.var_count());
                         self.extend(&mut line, Step::Let(value))?;
                         v
@@ -523,12 +620,39 @@ impl<'a> Search<'a> {
                     && let Some(source) = self.total(&line.sequent, p, inputs)
                 {
                     let step = Step::Use { source, instance: inputs.to_vec(), evidence: vec![] };
-                    self.extend(&mut line, step)?;
-                    tasks.push_front(Task::Prove { lit, depth });
-                    return self.achieve(line, holes, tasks);
+                    match self.notes(&line.sequent, &step) {
+                        Ok(_) => {
+                            self.extend(&mut line, step)?;
+                            tasks.push_front(Task::Prove { lit, depth });
+                            return self.achieve(line, holes, tasks);
+                        }
+                        // Outside its domain, the function has no result.
+                        Err(l @ Lit::Cmp(Cmp::Ge, ..)) => {
+                            self.idea(&line, Step::Split(l));
+                            return None;
+                        }
+                        // The induction hypothesis is about smaller values only.
+                        Err(_) => {}
+                    }
+                }
+                // Its result has a name: opening the cases again would only count
+                // down for ever.
+                let counts = self.counters.get(p).is_some_and(|i| !is_number(&args[*i]));
+                if counts
+                    && self.totality.contains_key(p)
+                    && let Some(i) = hyps.iter().position(same_call)
+                {
+                    self.idea(&line, Step::Unfold(i));
+                    return None;
                 }
                 let clauses = self.kernel.program().preds[p].clauses.clone();
-                if depth > 0 {
+                // Counting down from an unknown number: two steps, then reason by cases.
+                let enough = if self.counters.get(p).is_some_and(|i| !is_number(&args[*i])) {
+                    MAX_DEPTH - 2
+                } else {
+                    0
+                };
+                if depth > enough {
                     for (case, c) in clauses.iter().enumerate() {
                         let base = self.next_hole;
                         self.next_hole += c.vars.len();
@@ -543,9 +667,9 @@ impl<'a> Search<'a> {
                             continue;
                         }
                         let body: Vec<Lit> = c.body.iter().map(|l| l.map(&f)).collect();
-                        let mut next: VecDeque<Task> = body
+                        let mut next: VecDeque<Task> = with_types(c)
                             .iter()
-                            .map(|l| Task::Prove { lit: l.clone(), depth: depth - 1 })
+                            .map(|l| Task::Prove { lit: l.map(&f), depth: depth - 1 })
                             .collect();
                         let instance = (0..c.vars.len()).map(f).collect();
                         next.push_back(Task::Conclude { pred: p.clone(), case, instance, body });
@@ -587,7 +711,8 @@ impl<'a> Search<'a> {
         }
         let (v, bound) = s.induction()?;
         let statement = self.kernel.statement(&Source::Induction, s).ok()?;
-        let smaller = totality(&statement) == Some(p) && inputs[v].strictly_inside(bound);
+        let smaller = totality(&statement) == Some(p)
+            && (statement.vars[v].ty == Ty::Nat || inputs[v].strictly_inside(bound));
         smaller.then_some(Source::Induction)
     }
 
@@ -606,7 +731,7 @@ impl<'a> Search<'a> {
             (Term::Var(v), other @ (Term::Int(_) | Term::Var(_)))
             | (other @ Term::Int(_), Term::Var(v)) => {
                 let integer = |t: &Term| match t {
-                    Term::Var(v) => line.sequent.var_type(*v) == Some(&Ty::Int),
+                    Term::Var(v) => line.sequent.var_type(*v).is_some_and(Ty::is_integer),
                     _ => true,
                 };
                 if !integer(a) || !integer(b) {
@@ -657,6 +782,18 @@ impl<'a> Search<'a> {
                 _ => None,
             })
         };
+        // A call on a known number: the types and the conditions leave one case.
+        let on_number = line.sequent.hyps().iter().enumerate().position(|(i, h)| match h {
+            Lit::Atom(p, args) => {
+                !state.done.contains(&i)
+                    && self.counters.get(p).is_some_and(|c| is_number(&args[*c]))
+            }
+            _ => false,
+        });
+        if let Some(i) = on_number {
+            state.done.insert(i);
+            return Some((Step::Unfold(i), state));
+        }
         if state.unfolded < 6
             && let Some(i) = to_unfold(self, false, &state)
         {
@@ -664,8 +801,9 @@ impl<'a> Search<'a> {
             state.done.insert(i);
             return Some((Step::Unfold(i), state));
         }
+        let done = |i: &Idea| matches!(i.step, Step::Unfold(h) if state.done.contains(&h));
         let (splits, cases): (Vec<Idea>, Vec<Idea>) =
-            ideas.into_iter().partition(|i| matches!(i.step, Step::Split(_)));
+            ideas.into_iter().filter(|i| !done(i)).partition(|i| matches!(i.step, Step::Split(_)));
         let mut chosen = None;
         if state.split < 8 {
             chosen = splits.into_iter().min_by_key(|i| i.line.len());
@@ -680,6 +818,9 @@ impl<'a> Search<'a> {
             for step in idea.line {
                 self.extend(line, step)?;
             }
+            if let Step::Unfold(i) = idea.step {
+                state.done.insert(i);
+            }
             return Some((idea.step, state));
         }
         if state.unequal < 3
@@ -692,7 +833,7 @@ impl<'a> Search<'a> {
             state.done.insert(i);
             return Some((Step::Unequal(i), state));
         }
-        if state.unfolded_recursive < 3
+        if state.unfolded_recursive < 4
             && let Some(i) = to_unfold(self, true, &state)
         {
             state.unfolded_recursive += 1;
@@ -712,6 +853,33 @@ fn totality(s: &Statement) -> Option<&str> {
     (plain && args.len() == s.vars.len() + 1).then_some(p)
 }
 
+/// The conditions of a case, each followed by what the types say about the
+/// variables it is the first to mention.
+fn with_types(c: &Clause) -> Vec<Lit> {
+    let mut seen = BTreeSet::new();
+    c.head[..c.head.len().saturating_sub(1)].iter().for_each(|t| t.vars(&mut seen));
+    let mentioned = c.body.iter().fold(BTreeSet::new(), |mut all, l| {
+        l.vars(&mut all);
+        all
+    });
+    let is_natural = |v: &usize| c.vars[*v].ty == Ty::Nat;
+    // A variable of the conclusion that has no condition of its own.
+    let mut out: Vec<Lit> =
+        seen.difference(&mentioned).copied().filter(is_natural).map(natural).collect();
+    seen.clear();
+    for l in &c.body {
+        out.push(l.clone());
+        let new = l.var_set();
+        out.extend(new.difference(&seen).copied().filter(is_natural).map(natural));
+        seen.extend(new);
+    }
+    out
+}
+
+fn is_number(t: &Term) -> bool {
+    matches!(t, Term::Int(_))
+}
+
 fn chain(steps: Vec<Step>, last: Proof) -> Proof {
     steps.into_iter().rev().fold(last, |p, step| Proof { step, children: vec![p] })
 }
@@ -729,37 +897,63 @@ fn replacement(i: usize, h: &Lit) -> Option<Step> {
     Some(Step::Replace { var, value, evidence: Evidence::Arithmetic(cs) })
 }
 
+/// What the equalities of the hypotheses say about the integers: some variables
+/// are defined in terms of the others.
+struct Definitions {
+    values: Vec<(usize, Poly)>,
+    /// All the variables of these equalities.
+    met: BTreeSet<usize>,
+}
+
+impl Definitions {
+    fn new(hyps: &[Lit]) -> Option<Self> {
+        let mut out = Definitions { values: vec![], met: BTreeSet::new() };
+        for h in hyps {
+            let Lit::Cmp(Cmp::Eq, a, b) = h else { continue };
+            h.vars(&mut out.met);
+            let p = out.expand(Poly::of(a)?.add_scaled(&Poly::of(b)?, -1)?)?;
+            let alone = p.terms().filter(|(m, k)| m.len() == 1 && k.abs() == 1);
+            let Some((x, k)) = alone.map(|(m, k)| (m[0], k)).last() else { continue };
+            // `k * x + rest = 0`, where k is 1 or -1.
+            let value = Poly::default().add_scaled(&p.add_scaled(&variable(x), -k)?, -k)?;
+            for (_, other) in &mut out.values {
+                *other = replace(other.clone(), x, &value)?;
+            }
+            out.values.push((x, value));
+        }
+        Some(out)
+    }
+
+    /// Without the variables that have a definition.
+    fn expand(&self, p: Poly) -> Option<Poly> {
+        self.values.iter().try_fold(p, |p, (x, value)| replace(p, *x, value))
+    }
+
+    /// A variable that has this value.
+    fn name(&self, value: &Expr) -> Option<usize> {
+        let p = self.expand(Poly::of(value)?)?;
+        self.met.iter().copied().find(|v| self.expand(variable(*v)).as_ref() == Some(&p))
+    }
+}
+
+fn variable(v: usize) -> Poly {
+    Poly::of(&Expr::var(v)).expect("a variable is a polynomial")
+}
+
+fn replace(p: Poly, x: usize, value: &Poly) -> Option<Poly> {
+    let k = p.terms().find(|(m, _)| **m == [x]).map(|(_, k)| k);
+    match k {
+        Some(k) => p.add_scaled(&variable(x), -k)?.add_scaled(value, k),
+        None => Some(p),
+    }
+}
+
 /// Two names for the same integer, such as `x = n + 1` and `y = n + 1`: keep one.
 fn same_integer(hyps: &[Lit]) -> Option<Step> {
-    let var = |v: usize| Poly::of(&Expr::var(v)).expect("a variable is a polynomial");
-    // Each definition gives a variable in terms of the ones that have none.
-    let mut definitions: Vec<(usize, Poly)> = Vec::new();
-    let expand = |mut p: Poly, definitions: &[(usize, Poly)]| {
-        for (x, value) in definitions {
-            let k = p.terms().find(|(m, _)| **m == [*x]).map(|(_, k)| k);
-            if let Some(k) = k {
-                p = p.add_scaled(&var(*x), -k)?.add_scaled(value, k)?;
-            }
-        }
-        Some(p)
-    };
-    let mut met = BTreeSet::new();
-    for h in hyps {
-        let Lit::Cmp(Cmp::Eq, a, b) = h else { continue };
-        h.vars(&mut met);
-        let p = expand(Poly::of(a)?.add_scaled(&Poly::of(b)?, -1)?, &definitions)?;
-        let alone = p.terms().filter(|(m, k)| m.len() == 1 && k.abs() == 1);
-        let Some((x, k)) = alone.map(|(m, k)| (m[0], k)).last() else { continue };
-        // `k * x + rest = 0`, where k is 1 or -1.
-        let value = Poly::default().add_scaled(&p.add_scaled(&var(x), -k)?, -k)?;
-        for (_, other) in &mut definitions {
-            *other = expand(other.clone(), &[(x, value.clone())])?;
-        }
-        definitions.push((x, value));
-    }
+    let definitions = Definitions::new(hyps)?;
     let mut seen: Vec<(usize, Poly)> = Vec::new();
-    for v in met {
-        let p = expand(var(v), &definitions)?;
+    for v in definitions.met.iter().copied() {
+        let p = definitions.expand(variable(v))?;
         let value = match (p.as_constant(), seen.iter().find(|(_, q)| *q == p)) {
             (Some(n), _) => Term::Int(n),
             (None, Some((first, _))) => Term::Var(*first),
@@ -938,7 +1132,7 @@ fn smaller(
             other
         }));
         for c in candidates {
-            if c[v].strictly_inside(bound) && !out.contains(&c) {
+            if (*ty == Ty::Nat || c[v].strictly_inside(bound)) && !out.contains(&c) {
                 out.push(c);
             }
         }

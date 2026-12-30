@@ -120,6 +120,7 @@ pub fn lower_query(
 fn lower_type(t: &ast::TypeExpr) -> Ty {
     match t {
         ast::TypeExpr::Named(n) if n.text == "Int" => Ty::Int,
+        ast::TypeExpr::Named(n) if n.text == "Nat" => Ty::Nat,
         ast::TypeExpr::Named(n) => Ty::Named(n.text.clone()),
         ast::TypeExpr::List(t) => Ty::List(Box::new(lower_type(t))),
     }
@@ -219,6 +220,22 @@ impl<'a> Lowerer<'a> {
         })
     }
 
+    /// The value of an expression where a value of type `expected` is needed. An
+    /// integer used as a natural number gets a second name, of type `Nat`: this
+    /// is what says that it is at least 0.
+    fn term_as(&mut self, e: &ast::Expr, expected: &Ty) -> Term {
+        if *expected != Ty::Nat || matches!(e.kind, ExprKind::Int(_) | ExprKind::Wildcard) {
+            return self.term(e);
+        }
+        if !is_arithmetic(e) && *self.types.of(e) == Ty::Nat {
+            return self.term(e);
+        }
+        let value = self.expr(e);
+        let result = self.temp(&Ty::Nat);
+        self.out.push(Lit::Cmp(Cmp::Eq, Expr::Term(result.clone()), value));
+        result
+    }
+
     fn term(&mut self, e: &ast::Expr) -> Term {
         let ty = self.types.of(e).clone();
         match &e.kind {
@@ -234,9 +251,13 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Constructor(c) => Term::Con(c.clone(), vec![]),
             ExprKind::Record(fields) => {
-                let values: HashMap<&str, Term> =
-                    fields.iter().map(|(n, e)| (n.text.as_str(), self.term(e))).collect();
                 let (name, declared) = self.record(&ty);
+                let types: HashMap<&str, &Ty> =
+                    declared.iter().map(|(f, t)| (f.as_str(), t)).collect();
+                let values: HashMap<&str, Term> = fields
+                    .iter()
+                    .map(|(n, e)| (n.text.as_str(), self.term_as(e, types[n.text.as_str()])))
+                    .collect();
                 Term::Con(name, declared.iter().map(|(f, _)| values[f.as_str()].clone()).collect())
             }
             ExprKind::Field(record, field) => {
@@ -266,7 +287,8 @@ impl<'a> Lowerer<'a> {
                 args[declared.iter().position(|(f, _)| *f == field.text).unwrap()].clone()
             }
             ExprKind::List(items, rest) => {
-                let items: Vec<Term> = items.iter().map(|i| self.term(i)).collect();
+                let Ty::List(item) = &ty else { unreachable!("checked by `types`") };
+                let items: Vec<Term> = items.iter().map(|i| self.term_as(i, item)).collect();
                 let end = match rest {
                     Some(r) => self.term(r),
                     None => Term::Con(NIL.into(), vec![]),
@@ -315,7 +337,7 @@ impl<'a> Lowerer<'a> {
     /// The relation and the arguments of a call, without its result.
     fn call(&mut self, e: &ast::Expr) -> (String, Vec<Term>) {
         match &e.kind {
-            ExprKind::Call(a) => (a.name.text.clone(), self.terms(&a.args)),
+            ExprKind::Call(a) => (a.name.text.clone(), self.terms(a)),
             ExprKind::Binary(BinOp::Concat, l, r) => {
                 let ty = self.types.of(e);
                 let name = append_name(ty);
@@ -326,18 +348,21 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn terms(&mut self, es: &[ast::Expr]) -> Vec<Term> {
-        es.iter().map(|e| self.term(e)).collect()
+    /// The arguments of a call.
+    fn terms(&mut self, a: &ast::Atom) -> Vec<Term> {
+        let params = &self.program.preds[&a.name.text].params;
+        let types: Vec<Ty> = params.iter().map(|p| p.ty.clone()).collect();
+        a.args.iter().zip(&types).map(|(e, ty)| self.term_as(e, ty)).collect()
     }
 
     fn literal(&mut self, l: &Literal) {
         match l {
             Literal::Atom(a) => {
-                let args = self.terms(&a.args);
+                let args = self.terms(a);
                 self.out.push(Lit::Atom(a.name.text.clone(), args));
             }
             Literal::Not(a) => {
-                let args = self.terms(&a.args);
+                let args = self.terms(a);
                 self.out.push(Lit::Not(a.name.text.clone(), args));
             }
             Literal::Compare { op, left, right, .. } => self.compare(*op, left, right),
@@ -352,12 +377,13 @@ impl<'a> Lowerer<'a> {
             let (call, value) = if is_call(left) { (left, right) } else { (right, left) };
             if is_call(call) && !is_arithmetic(value) {
                 let (name, mut args) = self.call(call);
-                args.push(self.term(value));
+                let result = self.types.of(call).clone();
+                args.push(self.term_as(value, &result));
                 self.out.push(Lit::Atom(name, args));
                 return;
             }
         }
-        let lit = if ty == Ty::Int {
+        let lit = if ty.is_integer() {
             let op = match op {
                 CmpOp::Eq => Cmp::Eq,
                 CmpOp::Ne => Cmp::Ne,
@@ -386,10 +412,11 @@ impl<'a> Lowerer<'a> {
         match conclusion {
             Literal::Compare { left, right, .. } => {
                 let ExprKind::Call(a) = &left.kind else { unreachable!("checked by `types`") };
-                head = self.terms(&a.args);
-                head.push(self.term(right));
+                head = self.terms(a);
+                let result = self.types.of(left).clone();
+                head.push(self.term_as(right, &result));
             }
-            Literal::Atom(a) | Literal::Not(a) => head = self.terms(&a.args),
+            Literal::Atom(a) | Literal::Not(a) => head = self.terms(a),
         }
         let head: Vec<Term> = head.iter().map(|t| self.resolve(t)).collect();
         let body: Vec<Lit> =

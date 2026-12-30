@@ -31,11 +31,15 @@ A program is rejected unless all of these hold.
    recursive and whose cases all start from such relations.
 4. **Negation.** `not p(...)` has no unbound variable, and no relation depends on
    its own negation, directly or not (stratification).
-5. **Termination.** Every recursive call receives a structurally smaller term: a
-   strict part of what the caller received, as written in the conclusion of the
-   case. Each relation has one such argument. This covers lists, records that
-   contain lists of themselves (trees), and rules that call each other. A number
-   that decreases does not count: `f(n - 1)` is rejected.
+5. **Termination.** Each recursive relation has one argument that gets strictly
+   smaller at each call, including between rules that call each other:
+   - data: a strict part of what the caller received, as written in the
+     conclusion of the case (lists, and trees made of records and lists);
+   - a `Nat`: a smaller number, according to the conditions of the case that call
+     nothing.
+
+   Neither can go on for ever. An `Int` can, so `f(n - 1)` is rejected on an
+   `Int`, even under a condition such as `n > 0`.
 6. **Cases.** The promise made by the result type is not refuted. Without a proof,
    it is a warning, or an error with `--strict`.
 7. **Hypotheses.** The premises of a `given` list the values of its variables, so

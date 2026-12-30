@@ -69,6 +69,12 @@ pub struct Clause {
     pub conclusion: Literal,
 }
 
+impl Clause {
+    pub fn literals(&self) -> Vec<&Literal> {
+        self.premises.iter().chain([&self.conclusion]).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum LawProof {
     Auto,

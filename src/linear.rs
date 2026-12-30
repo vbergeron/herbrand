@@ -64,6 +64,30 @@ impl Row {
     }
 }
 
+/// Of the inequalities that differ by a number, only the strongest is useful.
+fn without_repetitions(rows: Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let mut at: BTreeMap<Vec<(Monomial, i128)>, usize> = BTreeMap::new();
+    for r in rows {
+        let number = |r: &Row| r.coeffs.get(&vec![]).copied().unwrap_or(0);
+        let unknowns: Vec<(Monomial, i128)> =
+            r.coeffs.iter().filter(|(m, _)| !m.is_empty()).map(|(m, c)| (m.clone(), *c)).collect();
+        if r.equality {
+            out.push(r);
+        } else if unknowns.is_empty() && number(&r) <= 0 {
+            // Always true.
+        } else if let Some(i) = at.get(&unknowns) {
+            if number(&r) > number(&out[*i]) {
+                out[*i] = r;
+            }
+        } else {
+            at.insert(unknowns, out.len());
+            out.push(r);
+        }
+    }
+    out
+}
+
 fn gcd(a: u128, b: u128) -> u128 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
@@ -122,6 +146,7 @@ fn refute(lits: &[(Used, &Lit)]) -> Option<Certificate> {
                 }
             }
         }
+        let next = without_repetitions(next);
         if next.len() > MAX_ROWS {
             return None;
         }

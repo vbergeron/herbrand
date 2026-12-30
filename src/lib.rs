@@ -38,5 +38,6 @@ pub fn query(source: &str, query: &str, limit: usize) -> Result<String, Vec<Diag
     let query = parser::parse_query(query)?;
     let types = types::check_query(&program, &query)?;
     let (vars, lits) = lower::lower_query(&mut core, &query, &types);
+    let lits: Vec<_> = core::naturals(&vars).chain(lits).collect();
     Ok(prolog::emit_query(&core, &vars, &lits, limit))
 }

@@ -23,7 +23,8 @@ to explore; `Kernel::prove` calls it again on the finished proof.
 | `Unfold` | Which case produced this hypothesis? |
 | `Cases` | Which constructor built this value? |
 | `Split` | A condition, or its negation |
-| `Induction` | On a list or a recursive record; always the first step |
+| `Induction` | On a list, a recursive record or a `Nat`; always the first step |
+| `Note` | A consequence of the hypotheses, with its evidence |
 | `Let`, `Replace`, `Equate`, `Unequal` | Equalities and names |
 | `Absurd`, `Contradiction`, `Irreflexive` | The hypotheses cannot hold |
 
@@ -41,7 +42,12 @@ condition is either true or false. The static checks guarantee it, and
 termination makes the emitted Prolog agree with that model.
 
 Induction is on the structure of a value, not on a derivation. The hypothesis is
-the whole law, and it applies only to a strictly smaller value.
+the whole law, and it applies only to a strictly smaller value: a part of it, or a
+smaller `Nat`.
+
+The type `Nat` has two effects in the kernel. A new variable of this type comes
+with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
+hypothesis is present for it, usually after a `Note`.
 
 ## Arithmetic certificates
 
@@ -58,7 +64,8 @@ the kernel must refuse it:
 - **An existence lemma gives an unknown witness**, not a value of our choice.
 - **Refuting `p(c)` for an arbitrary `c`** needs care. A case about one specific
   constant is not excluded just because `c` is unknown.
-- **The induction hypothesis applies only to strictly smaller values.**
+- **The induction hypothesis applies only to strictly smaller values.** For a
+  `Nat`, being smaller is not enough: the value must also be a `Nat`.
 
 ## What must be trusted
 
@@ -75,4 +82,7 @@ counterexample to each one that gets proved. This is evidence, not a proof.
 - It does not invent lemmas. `len(l) != -1` needs `len(l) >= 0` as a law before.
 - Induction is on one variable, for the whole law, without strengthening it.
 - Integers are treated as rationals: `2 * n != 1` is true but not proved.
-- Products are opaque: `n * n >= 0` is true but not proved.
+- Products are opaque: `n * n >= 0` is true but not proved, even for a `Nat`. So is
+  `2 * sum(n) = n * n + n`.
+- Some laws that count by steps of 2 are not proved, such as
+  `even(n) -> not even(n + 1)`.

@@ -12,6 +12,8 @@ use crate::diag::Span;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Ty {
     Int,
+    /// The integers from 0. A value of this type is also an `Int`.
+    Nat,
     Named(String),
     List(Box<Ty>),
     /// Only used while types are being inferred.
@@ -22,11 +24,28 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => write!(f, "Int"),
+            Ty::Nat => write!(f, "Nat"),
             Ty::Named(n) => write!(f, "{n}"),
             Ty::List(t) => write!(f, "[{t}]"),
             Ty::Unknown(_) => write!(f, "?"),
         }
     }
+}
+
+impl Ty {
+    pub fn is_integer(&self) -> bool {
+        matches!(self, Ty::Int | Ty::Nat)
+    }
+}
+
+/// `v >= 0`, written in the only way the kernel recognises.
+pub fn natural(v: usize) -> Lit {
+    Lit::Cmp(Cmp::Ge, Expr::var(v), Expr::int(0))
+}
+
+/// What the types of these variables say about them.
+pub fn naturals(vars: &[Var]) -> impl Iterator<Item = Lit> {
+    vars.iter().enumerate().filter(|(_, v)| v.ty == Ty::Nat).map(|(i, _)| natural(i))
 }
 
 /// Constructor names of lists. They start with a lowercase letter, so they
@@ -106,6 +125,13 @@ pub struct Clause {
     pub body: Vec<Lit>,
 }
 
+impl Clause {
+    /// The conditions, with those that come from the types.
+    pub fn conditions(&self) -> Vec<Lit> {
+        naturals(&self.vars).chain(self.body.iter().cloned()).collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Input,
@@ -159,6 +185,20 @@ pub struct Statement {
     pub goals: Vec<Lit>,
 }
 
+impl Statement {
+    /// The hypotheses, with those that come from the types.
+    pub fn all_hyps(&self) -> Vec<Lit> {
+        naturals(&self.vars).chain(self.hyps.iter().cloned()).collect()
+    }
+
+    /// The goals, with those that come from the types.
+    pub fn all_goals(&self) -> Vec<Lit> {
+        let n = self.vars.len();
+        let types = naturals(&self.ex).map(|l| l.map(&|v| Term::Var(n + v)));
+        types.chain(self.goals.iter().cloned()).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tactic {
     Auto,
@@ -188,7 +228,7 @@ impl Program {
     /// when its values cannot be listed by cases (`Int` and symbols).
     pub fn constructors(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         match ty {
-            Ty::Int | Ty::Unknown(_) => None,
+            Ty::Int | Ty::Nat | Ty::Unknown(_) => None,
             Ty::List(t) => {
                 Some(vec![(NIL.into(), vec![]), (CONS.into(), vec![(**t).clone(), ty.clone()])])
             }
@@ -202,8 +242,12 @@ impl Program {
         }
     }
 
-    /// Can a value of this type contain a smaller value of the same type?
+    /// Is there an order on this type, in which every value has finitely many
+    /// smaller ones below it? For data, the smaller values are those inside.
     pub fn is_inductive(&self, ty: &Ty) -> bool {
+        if *ty == Ty::Nat {
+            return true;
+        }
         let parts = |t: &Ty| -> Vec<Ty> {
             self.constructors(t).unwrap_or_default().into_iter().flat_map(|c| c.1).collect()
         };
@@ -368,7 +412,7 @@ impl Lit {
     /// The equality that suits the type of the operands.
     pub fn equal(ty: &Ty, a: Term, b: Term) -> Lit {
         match ty {
-            Ty::Int => Lit::Cmp(Cmp::Eq, Expr::Term(a), Expr::Term(b)),
+            Ty::Int | Ty::Nat => Lit::Cmp(Cmp::Eq, Expr::Term(a), Expr::Term(b)),
             _ => Lit::Eq(a, b),
         }
     }

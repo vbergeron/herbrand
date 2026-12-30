@@ -30,7 +30,35 @@ A `symbol` has no listed values: two of them can only be compared, with `=` and
 
 Constructors take no arguments for now; use a record to group values.
 
-`Int` and lists `[T]` are built in. There is no user-defined parametric type.
+`Int`, `Nat` and lists `[T]` are built in. There is no user-defined parametric
+type.
+
+### `Int` and `Nat`
+
+`Int` contains all the integers, `Nat` those from 0. Both are handled by
+constraints, unlike the other types, but they are two different types.
+
+- A `Nat` can be used where an `Int` is expected.
+- An `Int` can be used where a `Nat` is expected, which adds a condition: the
+  value is at least 0. Otherwise the relation does not hold, or there is no
+  result. A written number is checked at once: `f(-1)` is an error.
+- `[Nat]` and `[Int]` are not interchangeable.
+- `a - b` is an `Int`. A rule that returns it as a `Nat` has no result when it is
+  negative, and `check` reports the missing case.
+
+A variable is a `Nat` when every relation, list or record that uses it expects a
+`Nat` there. If one of them expects an `Int`, it is an `Int`. A variable used only
+in arithmetic is an `Int`.
+
+A `Nat` lets a rule count down, because it cannot go below 0:
+
+```
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+```
+
+For `n = 0`, the case `next` does not apply: `0 - 1` is not a `Nat`.
 
 ## Facts and inputs
 
@@ -94,8 +122,9 @@ admit law discount_bounded(c, d):
 All variables of a law are universally quantified. Without `by`, the compiler
 tries automatic proof.
 
-`induction` works on a list, or on a record that can contain smaller records of
-the same type. The hypothesis holds for every such part, at any depth. `split` takes a condition without nested calls. In a
+`induction` works on a list, on a record that can contain smaller records of the
+same type, or on a `Nat`. The hypothesis holds for every such part, at any depth,
+or for every smaller `Nat`. `split` takes a condition without nested calls. In a
 law, a call means that its result exists: `discount(c) <= 10` fails for a client
 without a discount.
 

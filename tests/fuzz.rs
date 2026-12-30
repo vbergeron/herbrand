@@ -15,11 +15,12 @@ use herbrand::{check, prolog, search};
 const PROGRAM: &str = "
 symbol Person
 type Colour = Red | Blue
-type Line = { qty: Int, price: Int }
+type Line = { qty: Nat, price: Int }
 type Tree = { colour: Colour, children: [Tree] }
 input a(x: Colour)
 input b(x: Colour, y: Colour)
 input owns(p: Person, x: Colour)
+input stock(x: Colour, n: Nat)
 given one_owner(p, q, x): owns(p, x), owns(q, x) -> p = q
 fact rank(x: Colour): Int
 | rank(Red) = 1
@@ -46,6 +47,24 @@ rule reds(ls: [Colour]): [Colour]
 | empty: reds([]) = []
 | keep: reds([Red, ..l]) = [Red, ..reds(l)]
 | skip: reds([Blue, ..l]) = reds(l)
+rule sum(n: Nat): Nat
+| zero: sum(0) = 0
+| next: sum(n) = n + sum(n - 1)
+rule third(n: Nat): Nat
+| small: n < 3 -> third(n) = 0
+| next: third(n + 3) = third(n) + 1
+rule abs(n: Int): Nat
+| neg: n < 0 -> abs(n) = 0 - n
+| pos: abs(n) = n
+rule minus(a: Nat, b: Nat): Nat?
+| only: minus(a, b) = a - b
+rule double(n: Nat)
+| zero: double(0)
+| next: double(n - 2) -> double(n)
+rule first(n: Nat, ls: [Colour]): [Colour]
+| stop: first(0, _) = []
+| end: n > 0 -> first(n, []) = []
+| next: first(n, [x, ..l]) = [x, ..first(n - 1, l)]
 rule even(ls: [Colour])
 | empty: even([])
 | next: odd(l) -> even([_, ..l])
@@ -94,7 +113,11 @@ impl Writer {
     }
 
     fn integer(&mut self) -> String {
-        match self.0.below(15) {
+        match self.0.below(20) {
+            15 | 16 => format!("sum({})", self.pick(&["m", "n", "m - 1", "n + 1"])),
+            17 => format!("third({})", self.pick(&["m", "n", "n + 3"])),
+            18 => format!("abs({})", self.pick(&["m", "n", "m - n"])),
+            19 => self.pick(&["minus(m, n)", "minus(n, 1)", "len(first(n, l))"]).into(),
             10 => format!("count({}, {})", self.pick(&["m", "n", "0"]), self.list()),
             11 => self.pick(&["left(t)", "size(t)"]).into(),
             12 => format!("sizes({})", self.forest()),
@@ -109,7 +132,13 @@ impl Writer {
     }
 
     fn literal(&mut self) -> String {
-        match self.0.below(11) {
+        match self.0.below(13) {
+            11 => format!(
+                "{}({})",
+                self.pick(&["double", "not double"]),
+                self.pick(&["m", "n", "n - 1", "m + 2"])
+            ),
+            12 => format!("stock({}, {})", self.colour(), self.pick(&["m", "n", "m + 1"])),
             9 => format!("{}({})", self.pick(&["even", "odd", "not even", "not odd"]), self.list()),
             10 => format!("{} = {}", self.forest(), self.forest()),
             0 => format!("a({})", self.colour()),
@@ -149,6 +178,7 @@ impl Writer {
             0 if vars.contains(&"l") => " by induction(l)",
             1 if vars.contains(&"f") => " by induction(f)",
             2 if vars.contains(&"t") => " by induction(t)",
+            2 | 3 if body.contains("sum(n)") || body.contains("double(n)") => " by induction(n)",
             _ => "",
         };
         format!("law {name}({}): {body}{by}", vars.join(", "))

@@ -27,6 +27,7 @@ guiding reference, especially on removing control from the logic.
 | Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
 | `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
 | Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
+| `Nat` and `Int` are two types, both handled by constraints | A `Nat` has a lowest value, which lets a recursion count down |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -36,6 +37,9 @@ language. Each can still be changed.
 
 | Choice | Reason |
 | --- | --- |
+| An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
+| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
+| A variable used as both is an `Int` | A law must not silently forget the negative values |
 | Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
 | A call in a law or a negation must have a result | Same reading as `f(a) = g(b)` |
 | The order of conditions has no meaning | Rules are logic; the compiler orders them |

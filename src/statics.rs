@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::*;
 use crate::diag::Diag;
-use crate::kernel::arith::Poly;
+use crate::kernel::Evidence;
+use crate::kernel::arith::{Poly, is_absurd};
+use crate::linear;
 
 /// Checks the program and sorts the body of each clause, so that every
 /// condition comes after the ones that give a value to its inputs.
@@ -158,12 +160,27 @@ impl Modes {
     ) -> (Vec<usize>, Vec<&'a Lit>) {
         let mut left: Vec<usize> = (0..body.len()).collect();
         let mut order = Vec::new();
-        while let Some(at) = left.iter().position(|i| self.ready(&body[*i], known)) {
+        loop {
+            let lits: Vec<&Lit> = left.iter().map(|i| &body[*i]).collect();
+            let Some(at) = self.next(&lits, known) else { break };
             let i = left.remove(at);
             body[i].vars(known);
             order.push(i);
         }
         (order, left.into_iter().map(|i| &body[i]).collect())
+    }
+
+    /// The condition to evaluate now. The ones that call nothing come first: they
+    /// may avoid a call, and a recursion can need them to stop.
+    pub fn next<L: std::borrow::Borrow<Lit>>(
+        &self,
+        lits: &[L],
+        known: &BTreeSet<usize>,
+    ) -> Option<usize> {
+        let ready = |i: &usize| self.ready(lits[*i].borrow(), known);
+        let calls = |i: &usize| matches!(lits[*i].borrow(), Lit::Atom(..) | Lit::Not(..));
+        let all = 0..lits.len();
+        all.clone().find(|i| !calls(i) && ready(i)).or_else(|| all.clone().find(ready))
     }
 
     /// Can this condition be evaluated now? If so, it gives a value to all its
@@ -257,33 +274,66 @@ pub fn recursive(program: &Program) -> BTreeSet<String> {
     names.map(|n| n.to_string()).collect()
 }
 
+/// The position of one input argument for each relation of a group.
+type Measure = BTreeMap<String, usize>;
+
+/// For each recursive relation, the input argument that gets smaller at each
+/// call. `None` for a group of relations where this cannot be shown.
+pub fn measures(program: &Program) -> Vec<(Vec<String>, Option<Measure>)> {
+    let recursive = recursive(program);
+    let groups = dependency_order(program).into_iter().filter(|g| recursive.contains(&g[0]));
+    groups
+        .map(|group| {
+            let mut chosen = BTreeMap::new();
+            let found = decreasing(program, &group, &mut chosen);
+            (group, found.then_some(chosen))
+        })
+        .collect()
+}
+
 /// Chooses one input argument for each relation of the group, so that every call
-/// inside the group receives a strictly smaller term than the caller had. The
-/// size of that term then bounds the number of calls.
-fn decreasing<'a>(
-    program: &'a Program,
-    group: &'a [String],
-    chosen: &mut BTreeMap<&'a str, usize>,
-) -> bool {
+/// inside the group receives a strictly smaller value than the caller had. There
+/// is no infinite sequence of such values, so the calls stop.
+fn decreasing(program: &Program, group: &[String], chosen: &mut Measure) -> bool {
     let Some(name) = group.get(chosen.len()) else { return true };
     (0..program.preds[name].inputs()).any(|i| {
-        chosen.insert(name, i);
-        let fits = chosen.keys().all(|caller| {
-            program.preds[*caller].clauses.iter().all(|c| {
+        chosen.insert(name.clone(), i);
+        let fits = chosen.iter().all(|(caller, i)| {
+            let ty = &program.preds[caller].params[*i].ty;
+            program.preds[caller].clauses.iter().all(|c| {
                 c.body.iter().all(|l| match l {
-                    Lit::Atom(callee, args) => chosen
-                        .get(callee.as_str())
-                        .is_none_or(|j| args[*j].strictly_inside(&c.head[chosen[caller]])),
+                    Lit::Atom(callee, args) => chosen.get(callee).is_none_or(|j| {
+                        // Numbers are compared to numbers, and data to data.
+                        let same =
+                            (*ty == Ty::Nat) == (program.preds[callee].params[*j].ty == Ty::Nat);
+                        same && is_smaller(c, &args[*j], &c.head[*i], ty)
+                    }),
                     _ => true,
                 })
             })
         });
         let found = fits && decreasing(program, group, chosen);
         if !found {
-            chosen.remove(name.as_str());
+            chosen.remove(name);
         }
         found
     })
+}
+
+/// Do the conditions of the case say that `t` is smaller than `bound`? Those
+/// that call nothing are checked before any call.
+fn is_smaller(c: &Clause, t: &Term, bound: &Term, ty: &Ty) -> bool {
+    if *ty != Ty::Nat {
+        return t.strictly_inside(bound);
+    }
+    let conditions: Vec<Lit> =
+        c.conditions().into_iter().filter(|l| matches!(l, Lit::Cmp(..))).collect();
+    let less = Lit::Cmp(Cmp::Lt, Expr::Term(t.clone()), Expr::Term(bound.clone()));
+    let Some(Evidence::Arithmetic(found)) = linear::entails(&conditions, &less) else {
+        return false;
+    };
+    // The search for a certificate is not trusted, its verification is.
+    matches!(found.as_slice(), [c] if is_absurd(&conditions, Some(&less.negated()), c))
 }
 
 fn recursion(program: &Program, diags: &mut Vec<Diag>) {
@@ -312,9 +362,8 @@ fn recursion(program: &Program, diags: &mut Vec<Diag>) {
     if !diags.is_empty() {
         return;
     }
-    let recursive = recursive(program);
-    for group in dependency_order(program) {
-        if !recursive.contains(&group[0]) || decreasing(program, &group, &mut BTreeMap::new()) {
+    for (group, measure) in measures(program) {
+        if measure.is_some() {
             continue;
         }
         let name = &group[0];
@@ -326,7 +375,8 @@ fn recursion(program: &Program, diags: &mut Vec<Diag>) {
         let message = format!("rule {name}: cannot show that the recursion{through} stops");
         diags.push(Diag::new(program.preds[name].span, message).help(
             "one argument must get smaller at each call: take a value apart in the conclusion, \
-             such as `[x, ..rest]`, and make the call on one of its parts",
+             such as `[x, ..rest]`, and make the call on one of its parts; or count down with \
+             a `Nat`, which cannot go below 0",
         ));
     }
 }
