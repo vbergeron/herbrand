@@ -12,7 +12,7 @@
 
 pub mod arith;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::core::*;
@@ -50,8 +50,30 @@ pub enum Source {
     /// A case of a relation, read as `body -> head`.
     Clause(String, usize),
     Theorem(TheoremId),
-    /// The statement being proved, for a strictly smaller value.
-    Induction,
+    /// The statement being proved, for something strictly smaller. For
+    /// `Measure::Int`, the evidence shows `t >= 0` then `t < bound`, where `t` is
+    /// the new value; for the others, there is none to give.
+    Induction(Vec<Evidence>),
+}
+
+/// What gets smaller in an induction. None of these can decrease for ever.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// The size of a variable: the new value is a strict part of it.
+    Data(usize),
+    /// An integer variable, going down but never below 0.
+    Int(usize),
+    /// The height of the derivation of a premise: the new one comes from inside.
+    Derivation(usize),
+}
+
+/// How a hypothesis compares with the derivation that an induction is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// It is this derivation.
+    Upto,
+    /// It is strictly inside.
+    Below,
 }
 
 /// Why a literal holds.
@@ -98,8 +120,8 @@ pub enum Step {
     Irreflexive(usize),
     /// The arithmetic hypotheses have no solution.
     Absurd(Certificate),
-    /// First step only: allows `Source::Induction` on this variable.
-    Induction(usize),
+    /// First step only: allows `Source::Induction`.
+    Induction(Measure),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,8 +133,8 @@ pub struct Proof {
 #[derive(Debug, Clone)]
 struct InductionHyp {
     statement: Rc<Statement>,
-    var: usize,
-    /// The value that instances must be strictly smaller than.
+    measure: Measure,
+    /// The present value of the variable. Not used for a derivation.
     bound: Term,
 }
 
@@ -123,6 +145,8 @@ pub struct Sequent {
     /// `None` for the existential variables of the goal.
     vars: Vec<Option<Ty>>,
     hyps: Vec<Lit>,
+    /// Only for the hypotheses about which something is known.
+    marks: BTreeMap<usize, Mark>,
     ex: Vec<(usize, Ty)>,
     goals: Vec<Lit>,
     induction: Option<InductionHyp>,
@@ -138,6 +162,7 @@ impl Sequent {
         Sequent {
             vars: free.chain(s.ex.iter().map(|_| None)).collect(),
             hyps: naturals(&s.vars).chain(s.hyps.iter().cloned()).collect(),
+            marks: BTreeMap::new(),
             ex: (s.vars.len()..).zip(&s.ex).map(|(i, v)| (i, v.ty.clone())).collect(),
             goals: s.goals.clone(),
             induction: None,
@@ -173,9 +198,14 @@ impl Sequent {
         self.vars.get(v)?.as_ref()
     }
 
-    /// The induction variable of the statement, and its current value.
-    pub fn induction(&self) -> Option<(usize, &Term)> {
-        self.induction.as_ref().map(|i| (i.var, &i.bound))
+    /// The measure of the induction, and the present value of its variable.
+    pub fn induction(&self) -> Option<(Measure, &Term)> {
+        self.induction.as_ref().map(|i| (i.measure, &i.bound))
+    }
+
+    /// Is this hypothesis strictly inside the derivation of the induction?
+    pub fn is_below(&self, hyp: usize) -> bool {
+        self.marks.get(&hyp) == Some(&Mark::Below)
     }
 
     /// New variables, with what their types say about them.
@@ -225,10 +255,8 @@ impl Sequent {
                 for (t, v) in instance.iter().zip(&statement.vars) {
                     self.has_type(kernel, t, &v.ty)?;
                 }
-                if let (Source::Induction, Some(i)) = (source, &self.induction)
-                    && !self.is_smaller(&instance[i.var], &i.bound, &statement.vars[i.var].ty)
-                {
-                    return Err("the induction hypothesis needs a strictly smaller value");
+                if let (Source::Induction(order), Some(i)) = (source, &self.induction) {
+                    self.is_smaller(i, instance, evidence, order)?;
                 }
                 let witnesses = next.fresh(&statement.ex);
                 let f = |v: usize| match v.checked_sub(instance.len()) {
@@ -257,6 +285,12 @@ impl Sequent {
                     let mut s = HashMap::new();
                     if !args.iter().zip(&c.head).all(|(a, h)| unify(a, &h.map(&f), &mut s)) {
                         continue;
+                    }
+                    // What is inside a derivation is strictly smaller.
+                    if self.marks.contains_key(h) {
+                        let new = (branch.hyps.len()..).zip(&c.body);
+                        let atoms = new.filter(|(_, l)| matches!(l, Lit::Atom(..)));
+                        branch.marks.extend(atoms.map(|(i, _)| (i, Mark::Below)));
                     }
                     branch.hyps.extend(c.body.iter().map(|l| l.map(&f)));
                     branch.substitute(&s);
@@ -339,25 +373,57 @@ impl Sequent {
             },
             Step::Absurd(c) if is_absurd(&self.hyps, None, c) => Ok(vec![]),
             Step::Absurd(_) => Err("the arithmetic certificate is wrong"),
-            Step::Induction(v) => {
+            Step::Induction(measure) => {
                 let Some(statement) = self.root.clone() else {
                     return Err("induction must be the first step");
                 };
-                if self.var_type(*v).is_none() {
-                    return Err("unknown variable");
-                }
-                next.induction = Some(InductionHyp { statement, var: *v, bound: Term::Var(*v) });
+                let bound = match *measure {
+                    Measure::Data(v) => {
+                        self.var_type(v).ok_or("unknown variable")?;
+                        Term::Var(v)
+                    }
+                    Measure::Int(v) => {
+                        self.integer(&Expr::var(v))?;
+                        Term::Var(v)
+                    }
+                    Measure::Derivation(i) => {
+                        let Some(Lit::Atom(..)) = statement.hyps.get(i) else {
+                            return Err("this premise is not a relation");
+                        };
+                        // The premises come after what the types say.
+                        let first = self.hyps.len() - statement.hyps.len();
+                        next.marks.insert(first + i, Mark::Upto);
+                        Term::Int(0)
+                    }
+                };
+                next.induction = Some(InductionHyp { statement, measure: *measure, bound });
                 Ok(vec![next])
             }
         }
     }
 
-    /// The order used by induction. It has no infinite descent: natural numbers
-    /// are compared by value, and other data by inclusion. A natural number must
-    /// be smaller according to a hypothesis; `Use` checks that it is one.
-    fn is_smaller(&self, t: &Term, bound: &Term, ty: &Ty) -> bool {
-        let less = || Lit::Cmp(Cmp::Lt, Expr::Term(t.clone()), Expr::Term(bound.clone()));
-        if *ty == Ty::Nat { self.assumes(&less()) } else { t.strictly_inside(bound) }
+    /// The order used by induction. It has no infinite descent.
+    fn is_smaller(
+        &self,
+        i: &InductionHyp,
+        instance: &[Term],
+        evidence: &[Evidence],
+        order: &[Evidence],
+    ) -> Res<()> {
+        let ok = match (i.measure, order) {
+            (Measure::Data(v), []) => instance[v].strictly_inside(&i.bound),
+            (Measure::Int(v), [low, high]) => {
+                let new = || Expr::Term(instance[v].clone());
+                let positive = Lit::Cmp(Cmp::Ge, new(), Expr::int(0));
+                let less = Lit::Cmp(Cmp::Lt, new(), Expr::Term(i.bound.clone()));
+                self.holds(&positive, low).is_ok() && self.holds(&less, high).is_ok()
+            }
+            (Measure::Derivation(p), []) => {
+                matches!(evidence[p], Evidence::Hyp(h) if self.is_below(h))
+            }
+            _ => false,
+        };
+        if ok { Ok(()) } else { Err("the induction hypothesis needs something strictly smaller") }
     }
 
     fn holds(&self, l: &Lit, evidence: &Evidence) -> Res<()> {
@@ -516,7 +582,7 @@ impl Kernel {
                 let c = self.pred(p)?.clauses.get(*i).ok_or("unknown case")?;
                 Ok(clause_statement(p, c))
             }
-            Source::Induction => match &at.induction {
+            Source::Induction(_) => match &at.induction {
                 Some(i) => Ok((*i.statement).clone()),
                 None => Err("there is no induction hypothesis"),
             },

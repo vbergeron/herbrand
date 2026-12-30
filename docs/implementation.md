@@ -44,8 +44,8 @@ law has to repeat it.
 
 | Step | Result | Of the target | Already proved in Rocq |
 | --- | --- | --- | --- |
-| 1. Kernel | The Rust kernel follows `formal/Kernel.v` | | All of it |
-| 2. Types | Any type is a shape and conditions | | `Types.v` |
+| 1. Induction (**done**) | The kernel knows three measures | | All of it |
+| 2. Types | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v` |
 | 3. `where` | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, except a result that depends on parameters: plain literals of the case |
 | 4. Choices | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
 | 5. Relations in `where`, type parameters | | `len` | Conditions: yes. Using a generic law at `A = [Int]`: **to prove first** |
@@ -58,60 +58,52 @@ law has to repeat it.
 ```
 
 Steps 1 and 2 are the foundation: they replace what `Nat` does by hand today, and
-add no syntax. After them, each step is mostly syntax and one more case in the
-translation. 4, 5 and 6 can change order when the real rules arrive.
+add no syntax. After them, the kernel is finished: each step is mostly syntax and one
+more case in the translation. 4, 5 and 6 can change order when the real rules arrive.
 
-## Step 1. The kernel, once and for all
+## Step 1. Induction (done)
 
-The kernel changes in this step only. Everything else in the plan is above it.
-
-| Rust today, `src/kernel/mod.rs` | After, as in `formal/Kernel.v` |
+| Rust, `src/kernel/mod.rs` | Rocq, `formal/Kernel.v` |
 | --- | --- |
-| Terms have a `Ty`, `Nat` included | `Shape { Int, Named, List }`; `has_type` is `tshape` |
-| `core::naturals` adds `n >= 0` when a sequent is built | No knowledge of conditions: they are literals of the statement |
-| `Source::Induction` | Carries the evidence for `0 <= t` and `t < bound` |
-| `Step::Induction(var)` | `Induction(Measure)`, with `Data(x)`, `Int(x)`, `Derivation(premise)` |
-| `hyps: Vec<Lit>` | Each hypothesis has a mark: `Plain`, `Upto`, `Below` |
-| `Unfold` | Marks the relations inside as `Below` |
+| `Step::Induction(Measure)`, with `Data`, `Int`, `Derivation` | `start`, with `MData`, `MInt`, `MDeriv` |
+| `Source::Induction(evidence)` | `SInd low high` |
+| `Sequent::marks`, only for `Upto` and `Below` | The mark of each hypothesis |
+| `Unfold` marks what it finds | `child` |
 
-Unchanged: `Theorem`, the evidence, `arith.rs`, and the other steps. `Equate` keeps
-its unification, which Rocq cuts into `Inject`, `Clash` and `Subst`.
+The forged proofs of `types.md` about induction are in `tests/kernel.rs`: removing
+any of the guards makes the right test fail. `fuzz_derivations` writes random laws
+proved this way, and finds a counterexample when the guard on `Below` is removed.
 
-Around it, the least that keeps the rest working:
+## Step 2. Types
 
-- `lower` and `verify` write `n >= 0` in statements and cases, where `naturals` adds
-  it today. An unknown of the goal gives one more goal.
-- `Program` keeps the declared types next to the shapes, for the termination check,
-  the evaluator and messages. The kernel does not read them.
-- `search` drops `natural_parts`, and tries induction on a derivation when the other
-  forms fail. The syntax `by induction(even(n))` waits for the owner's answer.
+Taking `Nat` out of the kernel cannot be done alone. Today, opening a `[Nat]` gives
+an element with `x >= 0`, because the kernel reads the type. Without it, only
+`valid_[Nat](l)` gives this condition. So both come together, in this order:
 
-Two pull requests: shapes and integers, then marks and derivations.
+1. **Types above.** One new module, `src/types/conditions.rs`, follows
+   `formal/Types.v`:
 
-**Done when**
+   | Function | Role |
+   | --- | --- |
+   | `Type { Int, Named, List, Where(Type, literals) }` | What the type checker handles |
+   | `shape(T)` | What the kernel sees |
+   | `cond(T, t)` | The literals; asks for `valid_T` when needed |
+   | `included(A, B)`, `common(A, B)` | Inclusion, and the closest common type |
 
-- `Nat` does not appear in `src/kernel`;
-- the proofs of `formal/Examples.v`, accepted and forged, are in `tests/kernel.rs`,
-  and removing a guard makes a test fail;
-- `even(n) -> not even(n + 1)` is proved, `even(n) -> even(n + 1)` is false;
-- every case of `tests/cases` gives the same answer.
+2. **Generated relations.** `lower` generates `valid_T` for lists, records and trees
+   alike, and places the literals as in "Where the literals go". An `input` gives a
+   generated `given`. An unknown of the goal gives one more goal. At this point the
+   conditions are there twice, and the kernel has not changed.
+3. **The kernel forgets `Nat`.** Terms have a `Shape { Int, Named, List }`;
+   `has_type` is `tshape`, and `core::naturals` disappears. `Program` keeps the
+   declared types next to the shapes, for the termination check, the evaluator and
+   messages: the kernel does not read them. `search` drops `natural_parts`.
+4. **`Nat` is a declaration**, `n: Int where n >= 0`. `types/naturals.rs` becomes the
+   pass that finds the closest common type of any two types, and inclusion is
+   accepted inside lists and records.
 
-## Step 2. Types above the kernel
+Around it:
 
-One new module, `src/types/conditions.rs`, follows `formal/Types.v`:
-
-| Function | Role |
-| --- | --- |
-| `Type { Int, Named, List, Where(Type, literals) }` | What the type checker handles |
-| `shape(T)` | What the kernel sees |
-| `cond(T, t)` | The literals; asks for `valid_T` when needed |
-| `included(A, B)`, `common(A, B)` | Inclusion, and the closest common type |
-
-- `Nat` becomes a declaration, `n: Int where n >= 0`. `Ty::Nat`, `core::naturals` and
-  `types/naturals.rs` disappear: the pass that separates `Nat` from `Int` becomes the
-  one that finds the closest common type of any two types.
-- `lower` generates `valid_T`, for lists, records and trees alike, and places the
-  literals as in "Where the literals go". An `input` gives a generated `given`.
 - `verify` proves the inclusions that the program uses, by the ordinary search.
 - `prolog` emits `valid_T` only where a call can produce a value without knowing the
   condition: see "Reading backwards".
@@ -119,7 +111,8 @@ One new module, `src/types/conditions.rs`, follows `formal/Types.v`:
 - Messages name the type of the user, never `valid_...`.
 
 **Done when** the string `Nat` is only in the predeclared type, the termination
-check and messages, and these cases pass:
+check and messages, every case of `tests/cases` gives the same answer unless marked
+**Decided**, and these cases pass:
 
 | Program | Expected |
 | --- | --- |
@@ -189,9 +182,9 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
 
 | Risk | Watch |
 | --- | --- |
-| Conditions add hypotheses, and slow the search down | Time of `./check.sh` before and after steps 1 and 2 |
+| Conditions add hypotheses, and slow the search down | Time of `./check.sh` before and after step 2 |
 | The search does not find proofs through `valid_T` | The cases with trees of step 2, written first |
-| Rust and Rocq drift apart | The shared examples of step 1 |
+| Rust and Rocq drift apart | The same forged proofs on both sides |
 
 ## Answers needed
 
