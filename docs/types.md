@@ -19,7 +19,7 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 
 | Need | Today |
 | --- | --- |
-| Use a `[Nat]` where an `[Int]` is expected | Refused |
+| Use a `[Nat]` where an `[Int]` is expected | Refused, until step 1 below |
 | A choice between values: a rate or an amount | Constructors take no argument |
 | `len` for every type of list | One copy for each type |
 | "A rebate that does not exceed the price" | A law next to the type |
@@ -99,20 +99,86 @@ says so today. Proposed: for each case, prove that the conditions imply the type
 of the result. Without a proof it is a warning, or an error with `--strict`; with
 a counterexample it is an error. Here the author must write `a >= b`.
 
-### One type for another
+## One type for another
+
+LF has no subtyping, and none is added: a value would have several types, and the
+kernel would have to choose. Instead, **a value has one shape**, and a condition is
+a relation on this shape:
+
+```
+nat      : Int → Type                    evidence that n >= 0
+Nat      = Σ n : Int. nat n
+[Nat]    = Σ l : [Int]. all nat l        `all`: every element satisfies it
+```
+
+`Int`, a symbol, a record, a type with constructors and `[A]` are shapes. Going
+from `Nat` to `Int` forgets the evidence. It is erased anyway, so nothing happens
+at run time. In the other direction, the evidence is needed.
+
+### Inclusion
 
 - `T where P` is included in `T`. `Percent` is thus included in `Nat`, and `Nat` in
   `Int`.
+- `[A]` is included in `[B]` when `A` is included in `B`. This is safe because a
+  list never changes. So a `[Nat]` is accepted as an `[Int]` (**decided**).
 - Inclusion follows declarations only. It never needs a proof, so the answer is
   always yes or no. A type written `n: Int where n >= 5` is not included in `Nat`:
   declare it from `Nat`.
-- `[A]` is included in `[B]` when `A` is included in `B`.
-- In the other direction, a single value gets the condition added. A list is
-  refused: the condition would be about every element.
-- A variable of a law has the type that all its uses expect. If they differ, it has
-  the shape without conditions, as for `Int` and `Nat` today.
-- A type that no value satisfies, such as `n: Int where n > 0, n < 0`, is an error:
-  every law about it would be proved.
+- Where the inclusion goes the wrong way, the condition is added: `n >= 0` for an
+  `Int` used as a `Nat` (decided), and in the same way `all nat l` for an `[Int]`
+  used as a `[Nat]`. An `[Int]` with a negative element then gives no result, and a
+  promise `: B` reports the missing case.
+- Two different shapes never match: it is an error.
+
+Written by hand as relations, these inclusions are ordinary laws that Herbrand
+already proves. With `nats` and `percents` for "every element is ...":
+
+| Law | Today |
+| --- | --- |
+| `percents(l) -> nats(l)` | Proved |
+| `nats(l) -> total(l) >= 0` | Proved |
+| `nats(a), nats(b) -> nats(a ++ b)` | Proved |
+| `nats(l) -> percents(l)` | False: `l = [101]` |
+
+### The closest common type
+
+Each type is declared from a single other one, so two types of the same shape
+always have a closest common type. It is used wherever several types meet:
+
+| Types that meet | Result |
+| --- | --- |
+| `Nat` and `Nat` | `Nat` |
+| `Percent` and `Nat` | `Nat` |
+| `Nat` and `Int` | `Int` |
+
+- **A variable of a law** takes the closest common type of its uses. For `Int` and
+  `Nat`, it is `Int`, as already decided.
+- **A type parameter** too: appending two `[Nat]` gives a `[Nat]`, not an `[Int]`.
+
+### Reading backwards
+
+Inclusion is about values that are given to a relation. In another direction, the
+same argument is **produced**, and the relation knows nothing about the condition.
+With `total(l: [Int])`:
+
+| Query | Answer |
+| --- | --- |
+| `total([a, b]) = 1, a = 3`, elements in `Int` | `b = -2` |
+| The same, elements in `Nat` | None |
+
+So a condition stays attached to the variable, and applies to whatever gives it a
+value. It can be left out only when the value is known before the call, and comes
+from an included type.
+
+### In the kernel
+
+The kernel only knows shapes and hypotheses. It has no rule of subtyping, and needs
+one fact about `all`: if `A` is included in `B`, then `all A l` gives `all B l`.
+Taking a list apart gives the condition on its first element, and `all` on the
+rest. `Nat` is no longer a special case, except for counting down.
+
+A type that no value satisfies, such as `n: Int where n > 0, n < 0`, is an error:
+every law about it would be proved.
 
 ## Choices
 
@@ -135,6 +201,7 @@ rule len(l: [a]): Nat
 A lowercase name in the place of a type stands for any type. The only thing to do
 with a value of type `a` is to compare it with `=` or `!=`. A law about `len` is
 proved once, for a type of which nothing is known, not even that it has a value.
+In a call, `a` is the closest common type of what it receives.
 
 `type Pair(a, b)` is left out for now.
 
@@ -263,6 +330,8 @@ stays as it is.
 
 - **A condition must not be forgotten** when a value is built: the record
   `{ price: 1, rebate: 5 }` is not a `Sale`.
+- **Reading backwards, a condition must not be forgotten.** A list of `Nat` found by
+  `total(l) = 3` contains no negative number, although `total` accepts them.
 - **A list hides its elements.** The kernel may only use the condition on an
   element after taking the list apart.
 - **The induction hypothesis on a type with a condition** applies to a smaller value
@@ -279,7 +348,7 @@ stays as it is.
 
 Each step is useful alone, and leaves the existing examples unchanged unless said.
 
-1. Inclusion of `[Nat]` in `[Int]`.
+1. One shape for each value, with `all` for lists: `[Nat]` is accepted as an `[Int]`.
 2. `where` without calls, for records, other shapes and results. The new check on
    results changes the answer for some programs with `?`.
 3. Constructors with a value.

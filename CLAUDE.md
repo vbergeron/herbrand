@@ -33,8 +33,8 @@ New to the project? Start with `docs/handoff.md`.
 ## Current step
 
 Milestone 2 in `docs/roadmap.md`: port real rules. It needs the owner's rule
-base. Choices made during milestone 1 without the owner are listed in
-`docs/decisions.md` and wait for a review.
+base. The choices of milestone 1 are reviewed; the type system to come is described
+in `docs/types.md`.
 
 The tests that run Prolog need `swipl` (`apt-get install swi-prolog-nox`);
 without it they are skipped, and say so.
