@@ -39,6 +39,9 @@ guiding reference, especially on removing control from the logic.
 | A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
 | An admitted law with a counterexample is an error | Rule 3 of admitted laws |
 | Contradictory `given`s are refused | Everything would be provable. When only empty data satisfies them, it is a warning |
+| The relation is the base of the type system, on the model of LF: see `docs/types.md` | Rules are relations; a function is one with a promise |
+| Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
+| A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1, to be reviewed
@@ -48,14 +51,14 @@ language. Each can still be changed.
 
 | Choice | Reason |
 | --- | --- |
-| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
+| `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use. `docs/types.md` proposes to accept a `[Nat]` as an `[Int]` |
 
 ## Considered and rejected
 
 | Option | Why not |
 | --- | --- |
 | Facts modelled as `:= True` in Rocq | Makes every instance provable, so proofs say nothing about the data |
-| Full calculus of constructions | Not needed for first-order rules |
+| Full calculus of constructions, or a core based on functions as in Lean | Not needed for first-order rules; types would have to compute with total functions |
 | Scryer Prolog for execution | Attractive for embedding, but less mature than SWI. May be revisited |
 | Unrestricted negation, as in ASP | Several models or none; the rules here are deterministic |
 | A single keyword for `given` and `law` | An unprovable law could silently become an assumption |
