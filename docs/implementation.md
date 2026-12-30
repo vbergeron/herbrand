@@ -74,8 +74,8 @@ The forged proofs of `types.md` about induction are in `tests/kernel.rs`: removi
 any of the guards makes the right test fail. `fuzz_derivations` writes random laws
 proved this way, and finds a counterexample when the guard on `Below` is removed.
 
-**Before step 2**: written proofs, described in [proofs.md](proofs.md). The laws about
-conditions will need them.
+**Before step 2**: written proofs, described in [proofs.md](proofs.md). Done, except the
+proofs of promises, which the laws about conditions will need.
 
 ## Step 2. Types
 
@@ -195,5 +195,5 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
 | --- | --- |
 | A result that can disappear: an error? Proposed: yes | Step 3 |
 | The syntax of `where` in a result | Step 3 |
-| `by induction(even(n))` | Nothing: the search tries it alone |
+| `induction even(n)` | Done, in `proof` blocks |
 | The syntax of `reads` | Step 6 |

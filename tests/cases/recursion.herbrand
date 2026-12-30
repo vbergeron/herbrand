@@ -12,15 +12,19 @@ rule size(t: Tree): Int
 rule sizes(ts: [Tree]): Int
 | none: sizes([]) = 0
 | some: sizes([t, ..rest]) = size(t) + sizes(rest)
-law forest(ts): sizes(ts) >= 0
-law tree(t): size(t) >= 1
-law concat(a, b): sizes(a ++ b) = sizes(a) + sizes(b)
+law forest(ts): sizes(ts) >= 0 proof auto
+law tree(t): size(t) >= 1 proof auto
+law concat(a, b): sizes(a ++ b) = sizes(a) + sizes(b) proof auto
 
 === proved
 rule sizes(ts: [Tree]): Int
 | none: sizes([]) = 0
 | some: sizes([t, ..rest]) = 1 + sizes(t.children) + sizes(rest)
-law forest(ts): sizes(ts) >= 0 by induction(ts)
+law forest(ts): sizes(ts) >= 0
+proof
+  induction ts
+  | []: auto
+  | [x, ..r]: auto
 
 === proved
 rule flip(t: Tree): Tree
@@ -31,9 +35,9 @@ rule flips(ts: [Tree]): [Tree]
 rule sum(ts: [Tree]): Int
 | none: sum([]) = 0
 | some: sum([t, ..r]) = t.value + sum(t.children) + sum(r)
-law twice(ts): flips(flips(ts)) = ts
-law twice_one(t): flip(flip(t)) = t
-law opposite(ts): sum(flips(ts)) = 0 - sum(ts)
+law twice(ts): flips(flips(ts)) = ts proof auto
+law twice_one(t): flip(flip(t)) = t proof auto
+law opposite(ts): sum(flips(ts)) = 0 - sum(ts) proof auto
 
 === false: the law l is false
 rule size(t: Tree): Int
@@ -41,7 +45,10 @@ rule size(t: Tree): Int
 rule sizes(ts: [Tree]): Int
 | none: sizes([]) = 0
 | some: sizes([t, ..rest]) = size(t) + sizes(rest)
-law l(t): size(t) = 1 by induction(t)
+law l(t): size(t) = 1
+proof
+  induction t
+  auto
 
 === false: `sizes` promises a result (: Int), but no case covers
 rule sizes(ts: [Tree]): Int
@@ -53,11 +60,17 @@ rule sizes(ts: [Tree]): Int
 rule left(t: Tree): Int
 | leaf: left({ value: _, children: [] }) = 0
 | node: left({ value: _, children: [c, .._] }) = 1 + left(c)
-law positive(t): left(t) >= 0 by induction(t)
-law positive_auto(t): left(t) >= 0
+law positive(t): left(t) >= 0
+proof
+  induction t
+  auto
+law positive_auto(t): left(t) >= 0 proof auto
 
-=== error 1: no smaller value can be found inside `c`
-law l(c): c = Red -> c != Blue by induction(c)
+=== unproved: no smaller value can be found inside `c`
+law l(c): c = Red -> c != Blue
+proof
+  induction c
+  auto
 
 # `t.children` takes `t` apart, and the induction still works on `t`.
 === proved
@@ -66,7 +79,10 @@ rule size(t: Tree): Int
 rule sizes(ts: [Tree]): Int
 | none: sizes([]) = 0
 | some: sizes([t, ..rest]) = size(t) + sizes(rest)
-law l(t): size(t) = sizes(t.children) + 1 by induction(t)
+law l(t): size(t) = sizes(t.children) + 1
+proof
+  induction t
+  auto
 
 # --- Rules that call each other ---
 
@@ -76,8 +92,8 @@ rule even(l: [C])
 | next: odd(l) -> even([_, ..l])
 rule odd(l: [C])
 | next: even(l) -> odd([_, ..l])
-law not_both(l): even(l), odd(l) -> 1 = 2
-law one_of_them(l): not even(l) -> odd(l)
+law not_both(l): even(l), odd(l) -> 1 = 2 proof auto
+law one_of_them(l): not even(l) -> odd(l) proof auto
 
 # The smaller argument is not at the same place in both rules.
 === proved
@@ -94,13 +110,17 @@ rule sub(l: [C], a: Int): Int
 rule count(n: Int, l: [C]): Int
 | none: count(n, []) = n
 | some: count(n, [_, ..r]) = count(n + 1, r)
-law from(n, l): count(n, l) = n + count(0, l) by induction(l)
+law from(n, l): count(n, l) = n + count(0, l)
+proof
+  induction l
+  | []: auto
+  | [x, ..r]: auto
 
 === proved
 rule rev(l: [C], done: [C]): [C]
 | none: rev([], d) = d
 | some: rev([x, ..r], d) = rev(r, [x, ..d])
-law concat(a, b, d): rev(a ++ b, d) = rev(b, rev(a, d))
+law concat(a, b, d): rev(a ++ b, d) = rev(b, rev(a, d)) proof auto
 
 # --- The recursion may not stop ---
 

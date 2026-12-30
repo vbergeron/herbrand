@@ -77,11 +77,61 @@ impl Clause {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LawProof {
-    Auto,
-    Induction(Name),
-    Split(Box<Literal>),
-    /// `admit law`: no proof at all.
+    /// `admit law`: used without a proof.
     Admitted,
+    /// Not written yet.
+    Missing,
+    Script(Script),
+}
+
+/// Tactics applied in order. If the last one leaves several cases, each has a
+/// branch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Script {
+    pub tactics: Vec<Tactic>,
+    pub branches: Vec<Branch>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Branch {
+    pub label: Label,
+    pub span: Span,
+    /// `with n = m`: the variable `n` of the rule is called `m`.
+    pub renamed: Vec<(Name, Name)>,
+    pub script: Script,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Label {
+    /// The case of a rule, `yes` or `no`.
+    Case(String),
+    /// How a value is built: `Vip`, `[]`, `[x, ..r]` or `{ qty: q, price: p }`.
+    Shape(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tactic {
+    pub span: Span,
+    pub kind: TacticKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TacticKind {
+    /// On a variable, or on a premise.
+    Induction(Expr),
+    /// How a variable is built, or which case gave a fact.
+    Cases(Expr),
+    Split(Literal),
+    Use {
+        name: Name,
+        case: Option<Name>,
+        args: Vec<Expr>,
+    },
+    Have(Literal),
+    Compute,
+    Auto,
+    /// `?`
+    Hole,
 }
 
 #[derive(Debug, Clone, PartialEq)]

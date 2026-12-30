@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::ast::LawProof;
 use crate::diag::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -199,22 +200,18 @@ impl Statement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Tactic {
-    Auto,
-    Induction(usize),
-    /// On the derivation of a premise. The language has no syntax for it yet.
-    Derivation(usize),
-    Split(Lit),
-}
+/// The variables of a header that the statement does not mention.
+pub const UNUSED: usize = 1 << 39;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Law {
     pub name: String,
     pub span: Span,
     pub statement: Statement,
-    /// `None` for `admit law`.
-    pub tactic: Option<Tactic>,
+    /// The value of each variable of the header. A field access replaces a record
+    /// by its fields; those that are not used have a number above `UNUSED`.
+    pub header: Vec<(String, Term)>,
+    pub proof: LawProof,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -337,7 +334,7 @@ impl Program {
         }
     }
 
-    fn show_expr(&self, e: &Expr, inner: bool, name: &dyn Fn(usize) -> String) -> String {
+    pub fn show_expr(&self, e: &Expr, inner: bool, name: &dyn Fn(usize) -> String) -> String {
         match e {
             Expr::Term(t) => self.show(t, name),
             Expr::Bin(op, a, b) => {

@@ -10,6 +10,7 @@ pub mod linear;
 pub mod lower;
 pub mod parser;
 pub mod prolog;
+pub mod script;
 pub mod search;
 pub mod statics;
 pub mod types;
@@ -21,7 +22,7 @@ use diag::Diag;
 pub fn analyse(source: &str) -> Result<core::Program, Vec<Diag>> {
     let program = parser::parse(source)?;
     let types = types::check(&program)?;
-    let mut core = lower::lower(&program, &types)?;
+    let mut core = lower::lower(&program, &types);
     statics::check(&mut core)?;
     Ok(core)
 }

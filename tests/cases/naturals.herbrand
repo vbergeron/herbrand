@@ -10,32 +10,35 @@ input stock(n: Nat)
 # --- Counting down ---
 
 === proved
-law at_least(n): sum(n) >= n
-law natural(n): sum(n) >= 0
-law step(n): sum(n + 1) = sum(n) + n + 1
+law at_least(n): sum(n) >= n proof auto
+law natural(n): sum(n) >= 0 proof auto
+law step(n): sum(n + 1) = sum(n) + n + 1 proof auto
 
 === proved
 rule pow(n: Nat): Int
 | zero: pow(0) = 1
 | next: pow(n + 1) = 2 * pow(n)
-law positive(n): pow(n) >= 1 by induction(n)
-law grows(n): pow(n + 1) > pow(n)
+law positive(n): pow(n) >= 1
+proof
+  induction n
+  auto
+law grows(n): pow(n + 1) > pow(n) proof auto
 
 # Steps of 2: the case `next` does not apply to 1, because 1 - 2 is not a `Nat`.
 === proved
 rule even(n: Nat)
 | zero: even(0)
 | next: even(n - 2) -> even(n)
-law four(n): n = 4 -> even(n)
-law five(n): n = 5 -> not even(n)
-law or_next(n): not even(n) -> even(n + 1)
+law four(n): n = 4 -> even(n) proof auto
+law five(n): n = 5 -> not even(n) proof auto
+law or_next(n): not even(n) -> even(n + 1) proof auto
 
 === proved
 rule take(n: Nat, l: [Int]): [Int]
 | stop: take(0, _) = []
 | end: n > 0 -> take(n, []) = []
 | next: take(n, [x, ..l]) = [x, ..take(n - 1, l)]
-law empty(n): take(n, []) = []
+law empty(n): take(n, []) = [] proof auto
 
 === proved
 rule up(n: Nat): Int
@@ -44,7 +47,7 @@ rule up(n: Nat): Int
 rule down(n: Nat): Int
 | zero: down(0) = 0
 | next: down(n) = up(n - 1) - 1
-law bounded(n): up(n) <= 1
+law bounded(n): up(n) <= 1 proof auto
 
 # The bound can come from the conditions.
 === valid
@@ -115,7 +118,7 @@ rule before(n: Nat): Nat
 === proved
 rule before(n: Nat): Nat?
 | only: before(n) = n - 1
-law l(n): n >= 1 -> before(n) + 1 = n
+law l(n): n >= 1 -> before(n) + 1 = n proof auto
 
 === false: two results
 rule f(n: Nat): Nat
@@ -128,24 +131,28 @@ rule f(n: Nat): Nat
 rule abs(n: Int): Nat
 | neg: n < 0 -> abs(n) = 0 - n
 | pos: n >= 0 -> abs(n) = n
-law above(n): abs(n) >= n
-law same(n): stock(n) -> abs(n) = n
-law with_sum(n): sum(abs(n)) >= n
+law above(n): abs(n) >= n proof auto
+law same(n): stock(n) -> abs(n) = n proof auto
+law with_sum(n): sum(abs(n)) >= n proof auto
 
 # `n` is an `Int`, because `debt` accepts any integer.
 === false: the law l is false: n = -
-law l(n): debt(n) -> stock(n) by split(n > 0)
+law l(n): debt(n) -> stock(n)
+proof
+  split n > 0
+  | yes: auto
+  | no: auto
 
 === false: the law l is false: n = -
-law l(n): debt(n) -> sum(n) >= 0
+law l(n): debt(n) -> sum(n) >= 0 proof auto
 
 === proved
-law l(n): debt(n), n >= 0 -> sum(n) >= 0
-law m(n): stock(n) -> n >= 0
-law o(n): debt(n), stock(n) -> n > -1
+law l(n): debt(n), n >= 0 -> sum(n) >= 0 proof auto
+law m(n): stock(n) -> n >= 0 proof auto
+law o(n): debt(n), stock(n) -> n > -1 proof auto
 
 === false: the law l is false
-law l(n): stock(n) -> n >= 1
+law l(n): stock(n) -> n >= 1 proof auto
 
 === error 1: expected a value of type Nat, found -1
 law l(n): sum(-1) = n -> n = 0
@@ -175,8 +182,8 @@ type Line = { qty: Nat, price: Nat }
 rule count(ls: [Line]): Nat
 | none: count([]) = 0
 | some: count([l, ..rest]) = l.qty + count(rest)
-law more(l, ls): count([l, ..ls]) >= count(ls)
-law natural(ls): count(ls) >= 0
+law more(l, ls): count([l, ..ls]) >= count(ls) proof auto
+law natural(ls): count(ls) >= 0 proof auto
 
 === false: no case covers
 type Line = { qty: Nat, price: Nat }
@@ -190,7 +197,7 @@ rule lengths(ls: [[Int]]): [Nat]
 rule length(l: [Int]): Nat
 | none: length([]) = 0
 | some: length([_, ..r]) = length(r) + 1
-law same(a): length(lengths_of(a)) = length(lengths_of(a))
+law same(a): length(lengths_of(a)) = length(lengths_of(a)) proof auto
 rule lengths_of(ls: [[Int]]): [Int]
 | only: lengths_of(_) = []
 
@@ -201,25 +208,25 @@ rule lengths_of(ls: [[Int]]): [Int]
 rule even(n: Nat)
 | zero: even(0)
 | next: even(n - 2) -> even(n)
-law alternate(n): even(n) -> not even(n + 1)
-law alternate_too(n): even(n + 1) -> not even(n)
+law alternate(n): even(n) -> not even(n + 1) proof auto
+law alternate_too(n): even(n + 1) -> not even(n) proof auto
 
 === false: n = 0
 rule even(n: Nat)
 | zero: even(0)
 | next: even(n - 2) -> even(n)
-law next(n): even(n) -> even(n + 1)
+law next(n): even(n) -> even(n + 1) proof auto
 
 # True for 0 only: the hypothesis must not be used on `even(n)` itself.
 === false: n = 2
 rule even(n: Nat)
 | zero: even(0)
 | next: even(n - 2) -> even(n)
-law zero(n): even(n) -> n = 0
+law zero(n): even(n) -> n = 0 proof auto
 
 # Two arguments change together.
 === proved
 rule triple(n: Nat, m: Nat)
 | zero: triple(0, 0)
 | next: triple(n - 1, m - 3) -> triple(n, m)
-law product(n, m): triple(n, m) -> m = 3 * n
+law product(n, m): triple(n, m) -> m = 3 * n proof auto

@@ -25,7 +25,8 @@ All three are tests: `tests/cases` and `tests/fuzz.rs`.
 
 First, proofs written with tactics by an agent: [proofs.md](proofs.md). Then the type
 system, specified in [types.md](types.md), planned in [implementation.md](implementation.md).
-Real rules can be tried as soon as proofs can be written, and will order the rest.
+Laws can be proved this way already; the promises of the rules cannot yet. Real rules can
+be tried now, and will order the rest.
 
 ## M2. Real rules
 

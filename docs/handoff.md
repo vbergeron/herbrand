@@ -18,9 +18,8 @@ came from a sentence like that, not from a long answer.
   derivation is implemented.
 - The next work is described step by step in [implementation.md](implementation.md).
   Step 1 is done.
-- The present focus is [proofs.md](proofs.md): proofs written with tactics, by an agent.
-  It is a proposal, to be validated by the owner before any code. Step 2 of the types
-  comes after.
+- Proofs are written with tactics, by an agent: [proofs.md](proofs.md). The proofs of
+  promises are next, then step 2 of the types.
 - Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
   the design, and will order the last steps of the plan.
 
@@ -28,6 +27,8 @@ came from a sentence like that, not from a long answer.
 
 - Restricting the language makes proofs simpler. Between accepting more programs and
   keeping a clear meaning, keep the clear meaning.
+- An unproved law costs a search for a counterexample, up to a second: this is what makes
+  tests slow, not the proofs.
 - The first prover contained unsound reasoning that looked right. It was found by
   rereading, before any test did.
 - A false statement that stays unproved is worth as much as a true one that passes.

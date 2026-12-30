@@ -244,22 +244,10 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
             c.statement(vars, clause);
             c.finish(&clause.literals(), types, diags);
         }
-        Decl::Law { name, vars, clause, proof } => {
+        Decl::Law { name, vars, clause, .. } => {
             let mut c = Clauses::new(env, format!("law {}", name.text));
             c.statement(vars, clause);
-            let mut literals = clause.literals();
-            match proof {
-                LawProof::Induction(v) if !c.vars.contains_key(&v.text) => {
-                    c.undeclared(&v.text, v.span)
-                }
-                LawProof::Split(l) => {
-                    c.no_wildcard(l, "in `split`");
-                    c.literal(l);
-                    literals.push(l);
-                }
-                _ => {}
-            }
-            c.finish(&literals, types, diags);
+            c.finish(&clause.literals(), types, diags);
         }
         Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } => {}
     }

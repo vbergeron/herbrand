@@ -315,7 +315,7 @@ therefore trusted, as it is today.
 
 ## Gain: induction on a derivation
 
-**Implemented** in the kernel, without syntax. It gives the natural proof of this law,
+**Implemented**. It gives the natural proof of this law,
 since `even` moves by steps of 2:
 
 ```
@@ -328,7 +328,7 @@ With derivations as values, by induction on the derivation of `even n`:
 - `next`, from `d : even (n - 2)`: by hypothesis there is no `even (n - 1)`. A
   derivation of `even (n + 1)` can only come from `next`, so it contains one.
 
-Proposed: `by induction(even(n))`, where `even(n)` is a premise of the law. It is
+Written `induction even(n)`, where `even(n)` is a premise of the law. It is
 sound because a derivation is finite. Induction on a variable, already decided,
 stays as it is.
 

@@ -166,7 +166,7 @@ law bad5(x): x = Red";
     let mut kernel = herbrand::check(&format!("{PROGRAM}{good}"), Mode::Normal).unwrap().kernel;
     let (_, laws) = setup(&format!("{good}{bad}"));
     for good in &laws[..3] {
-        let proof = search::prove(&kernel, &good.statement, &Tactic::Auto).unwrap();
+        let proof = search::prove(&kernel, &good.statement).unwrap();
         for bad in &laws[3..] {
             assert!(kernel.prove("bad", bad.statement.clone(), &proof).is_err());
         }

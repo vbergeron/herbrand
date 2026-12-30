@@ -88,16 +88,6 @@ rule f(x: Int)
 rule g(x: Int)
 | a: not f(x) -> g(x)
 
-# --- Tactics ---
-
-=== error 1: no smaller value can be found inside `x`
-law l(x): x = 1 by induction(x)
-
-=== error 3: `split` needs a simple condition
-rule f(x: Int): Int
-| a: f(x) = x
-law l(x): x = 1 by split(f(x) >= 1)
-
 # --- Termination ---
 
 === error 1: cannot show that the recursion stops

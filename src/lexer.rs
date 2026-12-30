@@ -30,7 +30,7 @@ pub struct Token {
 }
 
 const KEYWORDS: &[&str] =
-    &["symbol", "type", "fact", "input", "given", "rule", "law", "admit", "by", "not"];
+    &["symbol", "type", "fact", "input", "given", "rule", "law", "admit", "proof", "not"];
 
 // Longest first: the first match wins.
 const SYMBOLS: &[&str] = &[

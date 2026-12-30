@@ -1,9 +1,12 @@
 # Writing proofs
 
-Status: the direction is **decided** by the owner: an agent writes proofs with
-tactics, instead of a search that keeps growing. Everything else here is
-**proposed**, and nothing is implemented. The core is checked in Rocq, in
-[`formal/Script.v`](../formal/Script.v).
+Status: **decided** by the owner, and implemented, except the proofs of promises. The
+core is checked in Rocq, in [`formal/Script.v`](../formal/Script.v).
+
+- An agent writes proofs with tactics, instead of a search that keeps growing.
+- **A law without a proof is a warning, or an error with `--strict`.** The search never
+  runs on a law by itself: one writes `proof auto`.
+- Every command checks the proofs: `check`, `prove`, `emit` and `query`.
 
 ## Why
 
@@ -11,7 +14,7 @@ An agent is good at what the search does badly: choosing an idea, and stating th
 that is missing. It may be wrong as often as it likes, since the kernel checks every
 step. In exchange, a proof must be written, readable, and quick to check again.
 
-The present search proves `even(n) -> not even(n + 1)` with more than 100 steps, by
+The search proves `even(n) -> not even(n + 1)` with more than 100 steps, by
 trying small numbers one after the other. The idea takes 8 lines:
 
 ```
@@ -31,13 +34,13 @@ proof
 
 | Tactic | Effect |
 | --- | --- |
-| `induction a`, `induction even(n)` | First line only. On a variable or on a premise; one branch for each constructor or case |
+| `induction a`, `induction even(n)` | First line only. On a variable or on a premise; one branch for each constructor or case. On an integer there is no branch: the law can be used for any smaller value from 0 |
 | `cases a`, `cases even(n)` | How was this value built? Which case gave this fact? |
 | `split t >= 50` | Two branches, `yes` and `no` |
 | `use name(x, y)` | An instance of a law, a `given`, a case (`shipping.free(t)`), or the law itself under induction |
 | `have x <= y` | A consequence of the facts, by arithmetic. Anything harder is a separate law |
 | `compute` | Opens the calls that only one case can answer |
-| `auto` | The present search, for a small goal |
+| `auto` | The search, on what is left. As the only tactic, it also tries the possible inductions |
 | `?` | Not finished: shows what is left |
 
 Four rules replace the rest:
@@ -53,8 +56,29 @@ Four rules replace the rest:
    to the proofs that must consider it.
 4. **Equalities are applied at once**, and a value such as `n - 2` needs no name.
 
+A branch where nothing is left, or lines after the end of a proof, are reported: remove
+them.
+
 New variables take the names of the rule, or of the pattern: `| [x, ..r]:`. If a name
-is taken, the branch must rename it: `| next with n = m:`.
+is taken, the branch must rename it: `| next with b = s:`. It need not when the value can
+be written another way, such as `n - 2`.
+
+`use` a case with the arguments of the rule, not its variables: `use even.next(n + 2)`
+gives `even(n + 2)`.
+
+One tactic per line. The `|` of the branches of one tactic are in the same column, and
+what belongs to a branch is on its right.
+
+The search does not find this one:
+
+```
+law difference(a, b): even(a), even(a + b), b >= 0 -> even(b)
+proof
+  induction even(a)
+  | next:
+    cases even(a + b)
+    use difference(a - 2, b)
+```
 
 Two more examples:
 
@@ -78,8 +102,11 @@ proof
 
 - **Arithmetic.** Nobody wants to write that `t >= 50` and `t < 50` contradict each
   other. The solver gives a certificate, and the kernel checks it.
-- **Counterexamples.** They come first: no agent should work on a false law.
-- **`auto`**, as it is today. It receives no new heuristics, and can shrink later.
+- **Counterexamples.** A law that is not proved is tested on small data. If it is false,
+  only that is reported: no agent should work on a false law.
+- **The promises of the rules**, tried by the search.
+
+`auto` receives no new heuristics, and can shrink later.
 
 ## The loop of an agent
 
@@ -87,31 +114,36 @@ There is no session to keep open. The agent edits the file and runs:
 
 ```
 $ herbrand prove rules.herbrand alternate
-law alternate, branch next, line 9: `use alternate(n)` does not apply
-  `even(n)` is not smaller than the premise of the induction
-  smaller: even(n - 2)
+warning: the law alternate: `even(n)` is not smaller than the premise of the induction
+  --> rules.herbrand:12:9
+   |
+12 |     use alternate(n)
+   |         ^^^^^^^^^
+   help: smaller: `even(n - 2)`
 
 facts
   n >= 0
-  n - 2 >= 0
   even(n)
-  even(n - 2)      smaller
+  n - 2 >= 0
+  n >= 2
+  even(n - 2)      (smaller)
 goal
   not even(n + 1)
+
+UNPROVED  alternate
 ```
 
 - All the branches are reported at once, each with its first error or its `?`.
 - A message says what is missing: the premise that is not among the facts, or the
   branch that is not covered.
-- `check` runs every proof. A `?` is never accepted, and a law with one is never used
-  by another.
-- `--json` gives the same content.
+- A law that is not proved is never used by another.
+- The command succeeds only when the law is proved. `--json` gives the same content.
+- `check --explain` shows the same thing for all the laws.
 
 ## Promises
 
-`rule total(ls: [Line]): Int` states two laws: there is a result, and only one. Most of
-them are easy, so `auto` still tries them. When it fails, the proof is written after the
-rule: `proof total: exists` or `proof total: unique`, then tactics.
+`rule total(ls: [Line]): Int` states two laws: there is a result, and only one. The search
+tries them. *Not implemented yet*: when it fails, the proof is written after the rule: `proof total: exists` or `proof total: unique`, then tactics.
 
 ## What Rocq says
 
@@ -136,18 +168,10 @@ can refuse a good proof, not accept a bad one.
 
 ## Steps
 
-1. `proof` blocks, the tactics, and `herbrand prove`. **Done when** the three proofs
-   above are accepted, and each kind of error has a case in `tests/cases`.
-2. Proofs of promises. `by induction(a)` and `by split(c)` disappear: there is one way
-   to write a proof. The present cases move to `proof` blocks, without changing a law.
+1. `proof` blocks, the tactics, and `herbrand prove`. **Done**: `src/script.rs`, with
+   the examples in `tests/cases/scripts.herbrand` and random scripts in `tests/fuzz.rs`.
+2. **Next**: proofs of promises, as above.
 3. An agent proves laws about real rules. What it struggles with decides what comes
    next: a tactic, a message, or a type.
 
-The kernel does not change.
-
-## Questions for the owner
-
-1. **A law without `proof`**: is it reported as unproved, or does `auto` try it?
-   Proposed: unproved, after looking for a counterexample. One writes `proof auto` to ask
-   for the search. Checking is then fast, and nothing depends on a hidden heuristic.
-2. **The syntax** above.
+The kernel did not change.

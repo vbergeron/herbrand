@@ -6,7 +6,8 @@ works.
 
 ## Two separate parts
 
-- **Search** looks for a proof. It may use any heuristic and may be wrong.
+- **Tactics and search** give a proof. Tactics are written by hand or by an agent
+  ([proofs.md](proofs.md)). The search may use any heuristic. Both may be wrong.
 - **Kernel** checks the proof found, using a short list of rules.
 
 A bug in the search can lose a proof. It must not be able to validate a false
@@ -50,10 +51,10 @@ law, and the kernel checks each use of it:
 | `Int` | An integer, with evidence that it is smaller and at least 0 |
 | `Derivation` | A premise obtained by `Unfold` from the premise of the law |
 
-For the last one, the kernel marks what `Unfold` finds inside the derivation. The
-search tries it last, on premises that are relations without a result, and there is no
-syntax for it. It gives a short proof of `even(n) -> not even(n + 1)`, but the search
-finds another one first, by induction on `n`, with more than 100 steps.
+For the last one, the kernel marks what `Unfold` finds inside the derivation. It is
+written `induction even(n)`, and gives a short proof of `even(n) -> not even(n + 1)`.
+`auto` tries it last: it finds another proof first, by induction on `n`, with more than
+100 steps.
 
 The type `Nat` has two effects in the kernel. A new variable of this type comes
 with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
@@ -104,7 +105,7 @@ counterexample to each one that gets proved. This is evidence, not a proof.
 - Induction is on one variable, for the whole law, without strengthening it.
 - Integers are treated as rationals: `2 * n != 1` is true but not proved.
 - Products are only tried when they involve products that already appear, and up to
-  a limit. `n * n >= 0` needs `by split(n >= 0)` when `n` is an `Int`.
+  a limit. `n * n >= 0` needs `split n >= 0` when `n` is an `Int`.
 - A theorem is not applied to values that come from a long chain of theorems.
   Otherwise a law about `q + 1` would lead to `q + 2`, and so on.
 - Induction on a derivation is not tried for a premise with a result, such as

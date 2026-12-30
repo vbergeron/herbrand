@@ -24,10 +24,21 @@ rule total(ls: [Line]): Int
 
 law shipping_bounded(t):
   shipping(t) <= 5
+proof
+  split t >= 50
+  | yes: compute
+  | no: compute
 
 law vip_gets_ten(c):
   client(c, Vip) -> discount(c) = 10
+proof
+  use discount.vip(c)
 
 law total_concat(a, b):
   total(a ++ b) = total(a) + total(b)
-  by induction(a)
+proof
+  induction a
+  | []: compute
+  | [x, ..r]:
+    use total_concat(r, b)
+    compute

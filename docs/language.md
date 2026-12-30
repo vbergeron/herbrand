@@ -114,25 +114,29 @@ given one_segment(c, s1, s2):
 
 law total_concat(a, b):
   total(a ++ b) = total(a) + total(b)
-  by induction(a)
+proof
+  induction a
+  | []: compute
+  | [x, ..r]:
+    use total_concat(r, b)
+    compute
 
 admit law discount_bounded(c, d):
   discount(c) = d -> d <= 10
 ```
 
-All variables of a law are universally quantified. Without `by`, the compiler
-tries automatic proof.
+All variables of a law are universally quantified. The proof is
+written with tactics, described in [proofs.md](proofs.md); `proof auto` asks for a
+search.
 
-`induction` works on a list, on a record that can contain smaller records of the
-same type, or on a `Nat`. The hypothesis holds for every such part, at any depth,
-or for every smaller `Nat`. `split` takes a condition without nested calls. In a
-law, a call means that its result exists: `discount(c) <= 10` fails for a client
+In a law, a call means that its result exists: `discount(c) <= 10` fails for a client
 without a discount.
 
 `given` and `law` are not interchangeable. A `given` cannot be proved, because
 nothing in the program controls the outside world; it is required of the data. A
-`law` must follow from the rules and the hypotheses. An unproved law is a warning,
-or an error with `--strict`; it is never a silent assumption.
+`law` must follow from the rules and the hypotheses. A law that is not
+proved, or that has no proof, is a warning, or an error with `--strict`; it is never a
+silent assumption.
 
 ### Admitted laws (proposed)
 
@@ -165,7 +169,8 @@ decl     = "symbol" Upper
          | "input" lower "(" params ")"
          | "rule"  header { "|" lower ":" clause }
          | "given" lower "(" vars ")" ":" clause
-         | [ "admit" ] "law" lower "(" vars ")" ":" clause [ "by" tactic ] ;
+         | "law" lower "(" vars ")" ":" clause [ "proof" script ]
+         | "admit" "law" lower "(" vars ")" ":" clause ;
 header   = lower "(" params ")" [ ":" type [ "?" ] ] ;
 params   = param { "," param } ;     param = lower ":" type ;
 type     = Upper | "[" type "]" ;
@@ -175,9 +180,13 @@ clause   = [ literals "->" ] conclusion ;
 literals = literal { "," literal } ;
 literal  = [ "not" ] atom | expr cmp expr ;
 cmp      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
-tactic   = "auto" | "induction" "(" lower ")" | "split" "(" literal ")" ;
+script   = tactic { tactic } { "|" branch ":" script } ;
+branch   = lower [ "with" lower "=" lower { "," lower "=" lower } ] | expr ;
+tactic   = "induction" expr | "cases" expr | "split" literal | "have" literal
+         | "use" lower [ "." lower ] "(" exprs ")" | "compute" | "auto" | "?" ;
 ```
 
-`admit law` takes no `by`. Expressions cover variables, integers such as `5` or
+`admit law` takes no `proof`. In a script, columns matter: see [proofs.md](proofs.md).
+Expressions cover variables, integers such as `5` or
 `-5`, constructors,
 records, field access, lists, `+`, `-`, `*`, `++` and calls to functional rules.
