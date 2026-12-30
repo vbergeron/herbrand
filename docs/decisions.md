@@ -30,6 +30,7 @@ guiding reference, especially on removing control from the logic.
 | Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
 | `Nat` and `Int` are two types, both handled by constraints | A `Nat` has a lowest value, which lets a recursion count down |
 | A variable used both as an `Int` and as a `Nat` is an `Int` | A law must not silently forget the negative values |
+| The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Certificates can multiply constraints | Rules are full of `quantity * price`; checking a product stays simple |
 | Language before platform | Storage and reactivity are postponed |
 
@@ -43,7 +44,6 @@ language. Each can still be changed.
 | An `Int` used as a `Nat` adds the condition `>= 0` | A relation on `Nat` has no tuple with -1; missing cases are still reported |
 | `[Nat]` is not `[Int]` | Otherwise the type of a list would depend on its use |
 | Induction on the structure of a value, by a variable | `by induction(a)` names a variable, not a derivation |
-| The order of conditions has no meaning | Rules are logic; the compiler orders them |
 | Non-recursive rules can be listed | "Any number of answers" would be useless otherwise |
 | `split` refuses nested calls | "No" would mix "another result" and "no result" |
 | A failed law says *false* only with a counterexample | The search is incomplete: failing proves nothing |
