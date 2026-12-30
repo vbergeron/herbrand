@@ -159,6 +159,10 @@ terminate and to give plain values; a reversed query may return a constraint
 such as "t is at most 49". It may also run
 forever after its last answer, when it looks for a list or a tree of unknown size.
 
+An answer with constraints is printed only if some numbers satisfy it. When neither an
+example nor a contradiction is found, it ends with `(no example found)`. A query stops after
+10 answers, or after 1000 sets of constraints that nothing satisfies.
+
 ## Grammar sketch (proposed)
 
 ```

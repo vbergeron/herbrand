@@ -483,6 +483,100 @@ fn queries_run_in_both_directions() {
     }
 }
 
+const NOTE: &str = "   (no example found)";
+
+/// Prolog alone would print conditions that contradict each other as an answer.
+#[test]
+fn impossible_answers_are_not_printed() {
+    if !has_swipl() {
+        return;
+    }
+    let source = "type Kind = Food | Book | Other
+rule same(k: Kind): Kind
+| only: same(k) = k
+rule len(l: [Int]): Nat
+| none: len([]) = 0
+| some: len([_, ..r]) = len(r) + 1";
+    for (query, answer) in [
+        ("x < y, y < x", "no\n"),
+        ("x < y, y < z, z < x", "no\n"),
+        ("2 * x = 2 * y + 1", "no\n"),
+        ("x * x = 2", "no\n"),
+        ("x < y", "x <= y+ -1\n"),
+        ("x > 5000, x < y", "x >= 5001, x <= y+ -1, y >= 5002\n"),
+        ("k != Food, k != Other", "k != Food, k != Other\n"),
+        ("k != Food, k != Other, k != Book", "no\n"),
+        ("a != Food, a != Other, b != Book", "a != Food, a != Other, b != Book\n"),
+    ] {
+        assert_eq!(swipl(&herbrand::query(source, query, 10).unwrap()), answer, "{query}");
+    }
+    // Neither an example nor a proof that there is none: the answer says so.
+    let unknown = swipl(&herbrand::query(source, "x * x = 2 * y * y, x > 0", 10).unwrap());
+    assert!(unknown.trim_end().ends_with(NOTE), "{unknown}");
+    // Every list is refused, and there is always a longer one.
+    let endless = "len(l) = n, x < y, y < x + n - n";
+    let endless = swipl(&herbrand::query(source, endless, 10).unwrap());
+    assert!(endless == "no\n" || endless.starts_with("... stopped after 1000"), "{endless}");
+}
+
+/// A wrong `no` would hide an answer: random conditions, compared with a search in a box.
+#[test]
+fn random_conditions_are_judged_correctly() {
+    if !has_swipl() {
+        return;
+    }
+    let one = |seed: u64| {
+        let mut rng = Random(seed * 7919 + 1);
+        let boxed = seed.is_multiple_of(2);
+        let mut conditions: Vec<(i64, i64, i64, i64, &str)> = Vec::new();
+        for _ in 0..2 + rng.below(3) {
+            let mut k = |n: usize| rng.below(2 * n + 1) as i64 - n as i64;
+            let (a, b, c, d) = (k(3), k(3), if k(2) == 0 { k(1) } else { 0 }, k(12));
+            conditions.push((a, b, c, d, ["=", "<", "<=", ">", ">=", "!="][rng.below(6)]));
+        }
+        let mut text: Vec<String> = conditions
+            .iter()
+            .map(|(a, b, c, d, op)| format!("{a} * x + {b} * y + {c} * x * y {op} {d}"))
+            .collect();
+        if boxed {
+            text.push("x >= -9, x <= 9, y >= -9, y <= 9".into());
+        }
+        let query = text.join(", ");
+        let size = if boxed { 9 } else { 60 };
+        let holds = |x: i64, y: i64| {
+            conditions.iter().all(|(a, b, c, d, op)| {
+                let left = a * x + b * y + c * x * y;
+                match *op {
+                    "=" => left == *d,
+                    "<" => left < *d,
+                    "<=" => left <= *d,
+                    ">" => left > *d,
+                    ">=" => left >= *d,
+                    _ => left != *d,
+                }
+            })
+        };
+        let exists = (-size..=size).any(|x| (-size..=size).any(|y| holds(x, y)));
+        let answer = swipl(&herbrand::query("symbol S", &query, 10).unwrap());
+        assert!(!answer.is_empty(), "{query}");
+        assert!(!(exists && answer == "no\n"), "a wrong `no`: {query}");
+        if boxed {
+            assert_eq!(exists, answer != "no\n", "{query}: {answer}");
+            assert!(!answer.contains(NOTE), "{query}: {answer}");
+        }
+        (answer == "no\n") as usize
+    };
+    let refused: usize = std::thread::scope(|s| {
+        let one = &one;
+        let threads: Vec<_> = (0..4)
+            .map(|t| s.spawn(move || (0..15).map(|i| one(4 * i + t)).sum::<usize>()))
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    eprintln!("{refused} of 60 have no answer");
+    assert!((5..55).contains(&refused), "the test is too easy: {refused}");
+}
+
 #[test]
 fn listing_a_rule_terminates() {
     if !has_swipl() {
