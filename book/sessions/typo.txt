@@ -1,0 +1,14 @@
+$ herbrand check typo.herbrand
+error: rule gold, case only: the variable `points` is used only once
+ --> typo.herbrand:6:19
+  |
+6 | | only: client(c, points), point >= 100 -> gold(c)
+  |                   ^^^^^^
+  help: write `_` if its value does not matter; otherwise check the spelling
+
+error: rule gold, case only: the variable `point` is used only once
+ --> typo.herbrand:6:28
+  |
+6 | | only: client(c, points), point >= 100 -> gold(c)
+  |                            ^^^^^
+  help: write `_` if its value does not matter; otherwise check the spelling

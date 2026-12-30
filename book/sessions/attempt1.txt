@@ -1,0 +1,28 @@
+$ herbrand prove attempt1.herbrand alternate
+warning: the law alternate: this part of the proof is left to write
+ --> attempt1.herbrand:9:11
+  |
+9 |   | zero: ?
+  |           ^
+
+facts
+  even(0)
+goal
+  not even(1)
+
+warning: the law alternate: this part of the proof is left to write
+  --> attempt1.herbrand:10:11
+   |
+10 |   | next: ?
+   |           ^
+
+facts
+  n >= 0
+  even(n)
+  n - 2 >= 0
+  n >= 2
+  even(n - 2)      (smaller)
+goal
+  not even(n + 1)
+
+UNPROVED  alternate

@@ -1,0 +1,4 @@
+$ herbrand check lemma.herbrand
+proved    positive
+proved    never_minus_one
+ok

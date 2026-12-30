@@ -1,0 +1,3 @@
+rule sum(n: Int): Int
+| zero: sum(0) = 0
+| next: n != 0 -> sum(n) = n + sum(n - 1)

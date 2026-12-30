@@ -1,0 +1,2 @@
+$ herbrand query shop.herbrand 'total([{ qty: 2, price: 10 }, { qty: 6, price: 5 }]) = t'
+t = 50

@@ -1,0 +1,10 @@
+$ herbrand check missing.herbrand
+warning: the law never_minus_one: `auto` does not find a proof
+ --> missing.herbrand:7:7
+  |
+7 | proof auto
+  |       ^^^^
+  help: write the first tactic yourself: `induction`, `cases`, `split` or `use`
+
+UNPROVED  never_minus_one
+ok, with 1 warning

@@ -45,6 +45,8 @@ both places.
 
 The book is in `book/`, written with [Typst](https://typst.app). A new keyword or tactic
 also goes in `book/syntax/herbrand.sublime-syntax`; a test compares them.
+Its programs and the commands it prints are files, run by `tests/book.rs`: see
+`book/README.md`.
 
 ## Testing
 

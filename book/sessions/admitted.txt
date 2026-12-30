@@ -1,0 +1,4 @@
+$ herbrand check admitted.herbrand
+ADMITTED  never_negative (no proof)
+proved    shifted (if never_negative holds)
+ok

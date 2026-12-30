@@ -1,0 +1,14 @@
+$ herbrand check paradox.herbrand
+error: rule allowed, case only: `allowed` depends on its own negation
+ --> paradox.herbrand:6:3
+  |
+6 | | only: not blocked(p), admin(p) -> allowed(p)
+  |   ^^^^
+  help: `not blocked(...)` needs `blocked` to be complete before `allowed` starts
+
+error: rule blocked, case only: `blocked` depends on its own negation
+ --> paradox.herbrand:9:3
+  |
+9 | | only: not allowed(p), admin(p) -> blocked(p)
+  |   ^^^^
+  help: `not allowed(...)` needs `allowed` to be complete before `blocked` starts

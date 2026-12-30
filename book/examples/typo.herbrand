@@ -1,0 +1,6 @@
+symbol Person
+
+input client(id: Person, points: Nat)
+
+rule gold(c: Person)
+| only: client(c, points), point >= 100 -> gold(c)

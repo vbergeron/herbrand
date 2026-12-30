@@ -1,0 +1,10 @@
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+
+law alternate(n):
+  even(n) -> not even(n + 1)
+proof
+  induction even(n)
+  | zero: ?
+  | next: ?

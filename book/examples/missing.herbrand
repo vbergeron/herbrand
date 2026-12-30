@@ -1,0 +1,7 @@
+rule len(l: [Int]): Int
+| none: len([]) = 0
+| some: len([_, ..r]) = len(r) + 1
+
+law never_minus_one(l):
+  len(l) != -1
+proof auto

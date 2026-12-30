@@ -1,0 +1,17 @@
+rule len(l: [Int]): Int
+| none: len([]) = 0
+| some: len([_, ..r]) = len(r) + 1
+
+law positive(l):
+  len(l) >= 0
+proof
+  induction l
+  | []: compute
+  | [_, ..r]:
+    use positive(r)
+    compute
+
+law never_minus_one(l):
+  len(l) != -1
+proof
+  use positive(l)
