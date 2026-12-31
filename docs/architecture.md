@@ -43,7 +43,8 @@ change what the rules compute. A rule that breaks its promise is always refused.
 to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs.md).
 
 The crate `history/` keeps versions of data. It knows nothing about the language: see
-[connectors.md](connectors.md#history).
+[connectors.md](connectors.md#history). The crate `base/` is the only one that uses both: it keeps the
+rules and the data in a folder, and asks SWI-Prolog.
 
 ## Emitted Prolog
 

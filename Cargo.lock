@@ -55,7 +55,12 @@ dependencies = [
 [[package]]
 name = "herbrand"
 version = "0.1.0"
+
+[[package]]
+name = "herbrand-base"
+version = "0.1.0"
 dependencies = [
+ "herbrand",
  "herbrand-history",
 ]
 

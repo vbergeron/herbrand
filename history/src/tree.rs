@@ -4,7 +4,7 @@
 //! objects below it:
 //!
 //! ```text
-//! H 1 level   length item   length item   ...
+//! T 1 level   length item   length item   ...
 //! ```
 //!
 //! `1` is the version of the format, and a block has the level 0. A length has seven bits in
@@ -20,18 +20,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 
-use crate::store::Store;
+use crate::bytes::{Reader, part};
+use crate::store::{Store, wrong};
 use crate::{Changes, Digest};
 
 /// How many bytes an object has, on average.
 const SIZE: u64 = 4096;
 
-const HEADER: [u8; 2] = [b'H', 1];
+const HEADER: [u8; 2] = [b'T', 1];
 
-/// Writes a table, and gives its name. The rows must be different, and always in the same
-/// order.
+/// Writes a table, and gives its name. The rows must be different, and sorted as bytes.
 pub fn write<R: AsRef<[u8]>>(
-    store: &mut impl Store,
+    store: &dyn Store,
     rows: impl IntoIterator<Item = R>,
 ) -> io::Result<Digest> {
     let mut level = 0;
@@ -43,21 +43,55 @@ pub fn write<R: AsRef<[u8]>>(
     Ok(names[0])
 }
 
-/// The rows of a table, in the order in which they were written.
+/// The rows of a table, sorted.
 pub fn read(
-    store: &impl Store,
+    store: &dyn Store,
     name: Digest,
     row: &mut impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
+    blocks(store, name)?.iter().flat_map(Object::items).try_for_each(row)
+}
+
+/// The same table with some rows more and some less. A row that is already there, or that is
+/// not, changes nothing.
+pub fn change(store: &dyn Store, table: Digest, changes: &Changes<Vec<u8>>) -> io::Result<Digest> {
+    let blocks = blocks(store, table)?;
+    let mut rows: BTreeSet<&[u8]> = blocks.iter().flat_map(Object::items).collect();
+    changes.removed.iter().for_each(|row| _ = rows.remove(&row[..]));
+    rows.extend(changes.added.iter().map(|row| &row[..]));
+    write(store, rows)
+}
+
+fn blocks(store: &dyn Store, name: Digest) -> io::Result<Vec<Object>> {
     let object = Object::get(store, name)?;
     if object.level == 0 {
-        return object.items().try_for_each(row);
+        return Ok(vec![object]);
     }
-    object.children()?.into_iter().try_for_each(|child| read(store, child, row))
+    let mut found = Vec::new();
+    for child in object.children()? {
+        found.extend(blocks(store, child)?);
+    }
+    Ok(found)
+}
+
+/// Adds the names of all the objects of a table. The blocks are not read.
+pub fn objects(store: &dyn Store, name: Digest, found: &mut BTreeSet<Digest>) -> io::Result<()> {
+    if !found.insert(name) {
+        return Ok(());
+    }
+    let object = Object::get(store, name)?;
+    for child in object.level.checked_sub(1).map_or(Ok(vec![]), |_| object.children())? {
+        if object.level == 1 {
+            found.insert(child);
+        } else {
+            objects(store, child, found)?;
+        }
+    }
+    Ok(())
 }
 
 /// What changed between two tables. The parts that are equal are not read.
-pub fn diff(store: &impl Store, from: Digest, to: Digest) -> io::Result<Changes<Vec<u8>>> {
+pub fn diff(store: &dyn Store, from: Digest, to: Digest) -> io::Result<Changes<Vec<u8>>> {
     let mut sides = [BTreeMap::new(), BTreeMap::new()];
     let mut names = [vec![from], vec![to]];
     loop {
@@ -96,7 +130,7 @@ pub fn diff(store: &impl Store, from: Digest, to: Digest) -> io::Result<Changes<
 }
 
 fn write_level<R: AsRef<[u8]>>(
-    store: &mut impl Store,
+    store: &dyn Store,
     level: u8,
     items: impl IntoIterator<Item = R>,
 ) -> io::Result<Vec<Digest>> {
@@ -105,8 +139,7 @@ fn write_level<R: AsRef<[u8]>>(
     let mut names = Vec::new();
     for item in items {
         let item = item.as_ref();
-        write_length(&mut bytes, item.len());
-        bytes.extend(item);
+        part(&mut bytes, item);
         if is_last(item) {
             names.push(store.put(&bytes)?);
             bytes.truncate(start.len());
@@ -134,7 +167,7 @@ struct Object {
 }
 
 impl Object {
-    fn get(store: &impl Store, name: Digest) -> io::Result<Object> {
+    fn get(store: &dyn Store, name: Digest) -> io::Result<Object> {
         let bytes = store.get(&name)?;
         Object::parse(bytes).ok_or_else(|| wrong(format!("{name} is not a part of a table")))
     }
@@ -142,13 +175,12 @@ impl Object {
     fn parse(bytes: Vec<u8>) -> Option<Object> {
         let rest = bytes.strip_prefix(&HEADER)?;
         let level = *rest.first()?;
-        let mut at = HEADER.len() + 1;
+        let mut reader = Reader(&rest[1..]);
         let mut items = Vec::new();
-        while at < bytes.len() {
-            let len = read_length(&bytes, &mut at)?;
-            let end = at.checked_add(len).filter(|end| *end <= bytes.len())?;
-            items.push(at..end);
-            at = end;
+        while reader.end().is_none() {
+            let len = reader.part()?.len();
+            let end = bytes.len() - reader.0.len();
+            items.push(end - len..end);
         }
         Some(Object { level, bytes, items })
     }
@@ -161,29 +193,4 @@ impl Object {
         let name = |item: &[u8]| Digest::try_from(item).map_err(|()| wrong("not a digest".into()));
         self.items().map(name).collect()
     }
-}
-
-pub(crate) fn wrong(message: String) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-fn write_length(out: &mut Vec<u8>, mut n: usize) {
-    while n >= 128 {
-        out.push(n as u8 | 128);
-        n >>= 7;
-    }
-    out.push(n as u8);
-}
-
-fn read_length(bytes: &[u8], at: &mut usize) -> Option<usize> {
-    let mut n = 0;
-    for shift in (0..usize::BITS).step_by(7) {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        n |= usize::from(byte & 127) << shift;
-        if byte & 128 == 0 {
-            return Some(n);
-        }
-    }
-    None
 }
