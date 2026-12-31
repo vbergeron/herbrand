@@ -148,7 +148,7 @@ silent assumption.
 ## Queries
 
 ```
-? total([{ qty: q, price: 10 }]) = 50      -- q = 5
+total([{ qty: q?, price: 10 }]) = 50      -- q? = 5
 ```
 
 The command is `herbrand query FILE QUERY`. A query
@@ -159,8 +159,13 @@ terminate and to give plain values; a reversed query may return a constraint
 such as "t is at most 49". It may also run
 forever after its last answer, when it looks for a list or a tree of unknown size.
 
-The value of a `symbol` is written between double quotes, in a query and in its answers:
-`client("c42", s)`. A program cannot contain one, because these values come from the data.
+A variable ends with `?`, in a query and in its answers. Another name in lowercase is the value
+of a `symbol`: `client(c42, s?)`. Double quotes are for the symbols that do not read as a
+name, such as `"Jean Dupont"`, `"2024-001"`, `"Vip"` or a keyword. An answer can be used in the
+next query.
+
+In a program, every name in lowercase is a variable, so there is no mark. A program cannot name
+a symbol, because these values come from the data.
 
 A query that depends on an `input` needs data. Without it, this is an error, because `no`
 would be misleading. Each answer is printed once.
@@ -195,6 +200,9 @@ branch   = lower [ "with" lower "=" lower { "," lower "=" lower } ] | expr ;
 tactic   = "induction" expr | "cases" expr | "split" literal | "have" literal
          | "use" lower [ "." lower ] "(" exprs ")" | "compute" | "auto" | "?" ;
 ```
+
+A query is `literals`, where a variable is `lower "?"` and a symbol is `lower` or a text between
+double quotes.
 
 `admit law` takes no `proof`. In a script, columns matter: see [proofs.md](proofs.md).
 Expressions cover variables, integers such as `5` or

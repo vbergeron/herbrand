@@ -47,7 +47,7 @@ fn a_program_and_a_history_fit_together() {
     let merge = h.merge("main", "promo", "", Time(30)).unwrap().unwrap();
     assert_eq!(
         h.version(merge).unwrap().conflict.as_ref().unwrap()[0].to_string(),
-        r#"`one_segment` is broken by the data: c = "c42", s = Partner, t = Vip"#
+        "`one_segment` is broken by the data: c = c42, s = Partner, t = Vip"
     );
     // Nobody can ask it a question, but the last valid version is still there.
     assert!(world(&rules, &h.state(merge).unwrap()).is_err());
@@ -63,11 +63,11 @@ fn a_program_and_a_history_fit_together() {
         let id = h.as_of(branch, Time(time)).unwrap().unwrap();
         let state = h.state(id).unwrap();
         swipl::run(
-            &world(&rules, &state).unwrap().query("client(c, s), rebate(c) = r", 10).unwrap(),
+            &world(&rules, &state).unwrap().query("client(c?, s?), rebate(c?) = r?", 10).unwrap(),
         )
     };
-    assert_eq!(ask("main", 15), "c = \"c42\", s = Standard, r = 0\n");
-    assert_eq!(ask("main", 25), "c = \"c42\", s = Vip, r = 10\n");
-    assert_eq!(ask("main", 40), "c = \"c42\", s = Partner, r = 0\n");
-    assert_eq!(ask("promo", 25), "c = \"c42\", s = Partner, r = 0\n");
+    assert_eq!(ask("main", 15), "c? = c42, s? = Standard, r? = 0\n");
+    assert_eq!(ask("main", 25), "c? = c42, s? = Vip, r? = 10\n");
+    assert_eq!(ask("main", 40), "c? = c42, s? = Partner, r? = 0\n");
+    assert_eq!(ask("promo", 25), "c? = c42, s? = Partner, r? = 0\n");
 }

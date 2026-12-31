@@ -9,6 +9,7 @@ use std::fmt;
 use crate::ast::*;
 use crate::core::Ty;
 use crate::diag::{Diag, Span};
+use crate::lexer::is_bare_symbol;
 
 mod naturals;
 
@@ -647,7 +648,7 @@ impl<'a> Clauses<'a> {
         out.append(&mut self.diags);
     }
 
-    /// A text between quotes is the value of a `symbol`, and of nothing else.
+    /// A symbol is the value of a type declared with `symbol`, and of nothing else.
     fn symbols(&mut self) {
         for (span, text, ty) in std::mem::take(&mut self.symbols) {
             let ty = self.resolve(&ty);
@@ -655,14 +656,20 @@ impl<'a> Clauses<'a> {
                 self.env.types.get(n).is_some_and(Option::is_none)
                     && !self.env.constructors.values().any(|t| t == n)
             };
-            if matches!(&ty, Ty::Unknown(_)) || matches!(&ty, Ty::Named(n) if symbol(n)) {
+            if matches!(&ty, Ty::Named(n) if symbol(n)) {
                 continue;
             }
             let constructor = self.env.constructors.get(&text).map(|t| Ty::Named(t.clone()));
-            let d = self.error(span, format!("expected a value of type {ty}, found a symbol"));
-            if constructor == Some(ty) {
-                d.help = Some(format!("write `{text}` without quotes"));
-            }
+            let help = if constructor.as_ref() == Some(&ty) {
+                Some(format!("write `{text}` without quotes"))
+            } else {
+                is_bare_symbol(&text).then(|| format!("write `{text}?` for a variable"))
+            };
+            let message = match ty {
+                Ty::Unknown(_) => format!("the type of the symbol `{text}` cannot be determined"),
+                _ => format!("expected a value of type {ty}, found the symbol `{text}`"),
+            };
+            self.error(span, message).help = help;
         }
     }
 

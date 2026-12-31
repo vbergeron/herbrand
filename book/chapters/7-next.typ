@@ -79,7 +79,7 @@ to be sure of it.
 $ git clone https://github.com/vbergeron/herbrand
 $ cd herbrand
 $ cargo run -- check book/examples/shop.herbrand
-$ cargo run -- query book/examples/shop.herbrand 'shipping(t) = 3'
+$ cargo run -- query book/examples/shop.herbrand 'shipping(t?) = 3'
 ```
 
 `check` needs only Rust, and `query` also needs SWI-Prolog. Then take one rule of your own

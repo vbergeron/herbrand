@@ -9,7 +9,7 @@
 //! let row = client.row([("id", "c42".into()), ("segment", "Vip".into())]).unwrap();
 //!
 //! let world = rules.world([("client", [&row])]).unwrap();
-//! let prolog = world.query(r#"client("c42", s)"#, 10).unwrap();
+//! let prolog = world.query(r#"client(c42, s?)"#, 10).unwrap();
 //! # assert!(prolog.contains(r#"client('"c42"', vip)."#));
 //! ```
 //!

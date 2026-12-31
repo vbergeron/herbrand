@@ -110,12 +110,12 @@ fn the_rules_and_the_data_have_their_own_time() {
         let id = data.as_of("main", Time(data_at)).unwrap().unwrap();
         let state = data.state(id).unwrap();
         let world = world(&r, &state).map_err(|p| p[0].to_string())?;
-        let query = world.query("rebate(\"c42\") = r", 10).unwrap();
+        let query = world.query("rebate(c42) = r?", 10).unwrap();
         Ok(if swipl::available() { swipl::run(&query) } else { "skipped".into() })
     };
     let expect = |rules, data, want: &str| match ask(rules, data) {
         Ok(got) if got == "skipped" => {}
-        Ok(got) => assert_eq!(got, format!("r = {want}\n"), "{rules:?} on {data}"),
+        Ok(got) => assert_eq!(got, format!("r? = {want}\n"), "{rules:?} on {data}"),
         Err(e) => assert_eq!(e, want, "{rules:?} on {data}"),
     };
     // What was answered at the time, and what the new rules would have answered.
@@ -129,7 +129,7 @@ fn the_rules_and_the_data_have_their_own_time() {
     expect(("main", 30), 45, "15");
     // These cannot be combined, and the answer says why.
     expect(("main", 40), 20, "there is no data for `blocked`");
-    expect(("main", 30), 60, "`client` cannot contain client(\"c42\", Staff)");
+    expect(("main", 30), 60, "`client` cannot contain client(c42, Staff)");
 }
 
 /// Rules merge like data, one declaration at a time. What the compiler and the proofs

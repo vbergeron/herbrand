@@ -26,6 +26,7 @@ guiding reference, especially on removing control from the logic.
 | A call without a result makes the condition false, even under `not` | Same reading as `f(a) = g(b)` |
 | The promises `: B` and `: B?` are proved like laws | Types check the shape of a result, not that exactly one exists |
 | Unproved is a warning, or an error in strict mode | A correct rule must not be blocked by an incomplete search |
+| In a query, `s?` is a variable and `c42` a symbol; a symbol that is not a simple name has double quotes | Without a mark, `client(c42, s)` would list every customer. In a rule, every name is a variable, so no mark is needed |
 | `query` answers with a warning when a law is false; `check` and `emit` refuse | A law does not change the answers, and asking helps to understand the failure |
 | Structural recursion is accepted: each call gets a strictly smaller term | It always stops, and the proof by induction follows the same shape |
 | `Nat` and `Int` are two types, both handled by constraints | A `Nat` has a lowest value, which lets a recursion count down |

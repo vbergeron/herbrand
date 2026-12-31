@@ -56,18 +56,22 @@ fn questions_are_answered_from_the_data() {
     ];
     let world = world(&rules, &clients, &orders).unwrap();
     for (query, answer) in [
-        ("client(c, Vip)", "c = \"c42\"\n"),
-        ("client(\"c42\", s)", "s = Vip\n"),
-        ("client(\"c42\", Standard)", "no\n"),
-        ("client(\"nobody\", s)", "no\n"),
-        ("client(c, s), c != \"c42\"", "c = \"Vip\", s = Standard\n"),
-        ("spent(p, n)", "p = \"Vip\", n = 17\np = \"new\", n = 0\n"),
-        ("order(\"c42\", ls)", "ls = [{ qty: 1, price: 7 }]\n"),
+        ("client(c?, Vip)", "c? = c42\n"),
+        ("client(c42, s?)", "s? = Vip\n"),
+        ("client(\"c42\", s?)", "s? = Vip\n"),
+        ("client(c42, Standard)", "no\n"),
+        ("client(nobody, s?)", "no\n"),
+        ("client(c?, s?), c? != c42", "c? = \"Vip\", s? = Standard\n"),
+        ("client(\"Vip\", Standard)", "yes\n"),
+        // The same name can be a symbol and a variable.
+        ("client(c42, c42?)", "c42? = Vip\n"),
+        ("spent(p?, n?)", "p? = \"Vip\", n? = 17\np? = new, n? = 0\n"),
+        ("order(c42, ls?)", "ls? = [{ qty: 1, price: 7 }]\n"),
         (
-            "order(p, ls), total(ls) > 10, not client(p, Vip)",
-            "p = \"Vip\", ls = [{ qty: 2, price: 10 }, { qty: 1, price: -3 }]\n",
+            "order(p?, ls?), total(ls?) > 10, not client(p?, Vip)",
+            "p? = \"Vip\", ls? = [{ qty: 2, price: 10 }, { qty: 1, price: -3 }]\n",
         ),
-        ("total([]) = t", "t = 0\n"),
+        ("total([]) = t?", "t? = 0\n"),
     ] {
         assert_eq!(swipl::run(&world.query(query, 10).unwrap()), answer, "{query}");
     }
@@ -97,6 +101,13 @@ fn a_symbol_can_be_any_text() {
         "\u{200b}",
         "-- no",
         "nil",
+        "not",
+        "c42",
+        "c_4",
+        "c-4",
+        "4c",
+        "_c",
+        "cÉ",
         "[]",
         "vip",
         "Vip",
@@ -108,14 +119,17 @@ fn a_symbol_can_be_any_text() {
     ];
     let clients = names.map(|n| client(&rules, n, "Vip"));
     let world = world(&rules, &clients, &[]).unwrap();
-    let all = swipl::run(&world.query("client(c, Vip)", 100).unwrap());
-    let shown: BTreeSet<&str> = all.lines().map(|l| l.strip_prefix("c = ").unwrap()).collect();
+    let all = swipl::run(&world.query("client(c?, Vip)", 100).unwrap());
+    let shown: BTreeSet<&str> = all.lines().map(|l| l.strip_prefix("c? = ").unwrap()).collect();
     assert_eq!(shown.len(), names.len(), "{all}");
     // All at once: each answer, used as a question, gives one yes.
     let again: Vec<String> = shown.iter().map(|s| format!("client({s}, Vip)")).collect();
     assert_eq!(swipl::run(&world.query(&again.join(", "), 10).unwrap()), "yes\n");
     for name in names {
-        assert!(shown.contains(format!("{name:?}").as_str()), "{name:?}");
+        // Without quotes when it reads as a name.
+        let bare = ["nil", "vip", "c42", "c_4"].contains(&name);
+        let want = if bare { name.to_string() } else { format!("{name:?}") };
+        assert!(shown.contains(want.as_str()), "{want}");
     }
 }
 
@@ -130,7 +144,7 @@ fn an_answer_is_given_once() {
         (0..50).map(|i| client(&rules, &format!("a{i}"), "Standard")).collect();
     clients.push(client(&rules, "z", "Vip"));
     let world = world(&rules, &clients, &[]).unwrap();
-    assert_eq!(swipl::run(&world.query("client(_, s)", 10).unwrap()), "s = Standard\ns = Vip\n");
+    assert_eq!(swipl::run(&world.query("client(_, s?)", 10).unwrap()), "s? = Standard\ns? = Vip\n");
 }
 
 #[test]
@@ -152,8 +166,8 @@ fn wrong_data_is_refused() {
     assert_eq!(
         refused(world(&rules, &[vip.clone(), standard], &[order(&rules, "b", &[(1, -5)])])),
         [
-            r#"`one_segment` is broken by the data: c = "a", s = Standard, t = Vip"#,
-            r#"`sold` is broken by the data: c = "b", ls = [{ qty: 1, price: -5 }]"#,
+            r#"`one_segment` is broken by the data: c = a, s = Standard, t = Vip"#,
+            r#"`sold` is broken by the data: c = b, ls = [{ qty: 1, price: -5 }]"#,
         ]
     );
     let big =
@@ -164,7 +178,7 @@ fn wrong_data_is_refused() {
     );
     assert_eq!(
         refused(world(&rules, &[], std::slice::from_ref(&vip))),
-        [r#"`order` cannot contain client("a", Vip)"#]
+        [r#"`order` cannot contain client(a, Vip)"#]
     );
     // The program changed: `Vip` is now a name, or does not exist.
     for segment in ["symbol Segment", "type Segment = Gold | Standard"] {
@@ -173,7 +187,7 @@ fn wrong_data_is_refused() {
         let other = Rules::new(&source).unwrap();
         assert_eq!(
             refused(other.world([("client", [&vip])])),
-            [r#"`client` cannot contain client("a", Vip)"#]
+            [r#"`client` cannot contain client(a, Vip)"#]
         );
     }
 }
@@ -186,24 +200,32 @@ fn a_question_must_make_sense() {
         let d = world.query(query, 10).unwrap_err().remove(0);
         (d.message, d.help.unwrap_or_default())
     };
-    let (message, help) = error("client(c, \"Vip\")");
-    assert!(message.ends_with("expected a value of type Segment, found a symbol"), "{message}");
+    let (message, help) = error("client(c?, \"Vip\")");
+    assert!(message.ends_with("of type Segment, found the symbol `Vip`"), "{message}");
     assert_eq!(help, "write `Vip` without quotes");
-    assert!(
-        error("total(\"a\") = 1").0.ends_with("expected a value of type [Line], found a symbol")
-    );
-    assert!(error("\"a\" = \"a\"").0.ends_with("cannot be determined"));
-    assert!(error("client(c42, Vip), client(\"c42, Vip)").0.contains("no closing"));
-    assert!(error("client(\"\\q\", s)").0.contains("must be followed by"));
+    // A forgotten `?`.
+    for (query, message, name) in [
+        ("client(c?, s)", "expected a value of type Segment, found the symbol `s`", "s"),
+        ("total(ls) = 1", "expected a value of type [Line], found the symbol `ls`", "ls"),
+        ("total([]) = t", "expected a value of type Int, found the symbol `t`", "t"),
+        ("x = y", "the type of the symbol `x` cannot be determined", "x"),
+        ("l.qty = 3", "the symbol `l` has no field", "l"),
+    ] {
+        let (found, help) = error(query);
+        assert!(found.ends_with(message), "{query}: {found}");
+        assert_eq!(help, format!("write `{name}?` for a variable"));
+    }
+    assert!(error("client(c42?, Vip), client(\"c42, Vip)").0.contains("no closing"));
+    assert!(error("client(\"\\q\", s?)").0.contains("must be followed by"));
     for code in ["\\u", "\\u{", "\\u{}", "\\u{+41}", "\\u{d800}", "\\u{110000}", "\\u{41"] {
-        assert!(error(&format!("client(\"{code}\", s)")).0.contains("character code"), "{code}");
+        assert!(error(&format!("client(\"{code}\", s?)")).0.contains("character code"), "{code}");
     }
     // Without data, `no` would be misleading, even through a rule.
-    for query in ["client(c, Vip)", "not client(\"a\", Vip)", "spent(p, n)"] {
+    for query in ["client(c?, Vip)", "not client(a, Vip)", "spent(p?, n?)"] {
         let d = rules.query(query, 10).unwrap_err().remove(0);
         assert!(d.message.starts_with("this question needs the rows of"), "{query}: {}", d.message);
     }
-    assert!(rules.query("total([]) = t", 10).is_ok());
+    assert!(rules.query("total([]) = t?", 10).is_ok());
 }
 
 /// Random data: the same verdict, and the same answers, as the reference evaluator.
@@ -247,13 +269,13 @@ fn prolog_and_the_evaluator_agree_on_random_data() {
             .call(&data, "spent", &[None, None])
             .unwrap()
             .iter()
-            .map(|t| format!("p = {}, n = {}", show(&t[0]), show(&t[1])))
+            .map(|t| format!("p? = {}, n? = {}", show(&t[0]), show(&t[1])))
             .collect();
         want.sort();
         if want.is_empty() {
             want.push("no".into());
         }
-        let got = swipl::run(&world.query("spent(p, n)", 100).unwrap());
+        let got = swipl::run(&world.query("spent(p?, n?)", 100).unwrap());
         let mut got: Vec<&str> = got.lines().collect();
         got.sort();
         assert_eq!(got, want);
@@ -278,12 +300,13 @@ fn strict_mode_answers_only_when_every_law_is_proved() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/book/examples/unproved.herbrand");
     let ask = |options: &[&str]| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_herbrand"));
-        let out = command.args(["query", file, "shipping(60) = s"]).args(options).output().unwrap();
+        let out =
+            command.args(["query", file, "shipping(60) = s?"]).args(options).output().unwrap();
         let text = |bytes| String::from_utf8(bytes).unwrap();
         (out.status.success(), text(out.stdout), text(out.stderr))
     };
     let (ok, answer, message) = ask(&[]);
-    assert!(ok && answer == "s = 0\n" && message.starts_with("warning: the law small"));
+    assert!(ok && answer == "s? = 0\n" && message.starts_with("warning: the law small"));
     let (ok, answer, message) = ask(&["--strict"]);
     assert!(!ok && answer.is_empty() && message.starts_with("error: the law small"));
 }

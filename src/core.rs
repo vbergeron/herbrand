@@ -9,6 +9,7 @@ use std::fmt;
 
 use crate::ast::LawProof;
 use crate::diag::Span;
+use crate::lexer::is_bare_symbol;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Ty {
@@ -53,6 +54,13 @@ pub fn naturals(vars: &[Var]) -> impl Iterator<Item = Lit> {
 /// cannot clash with a constructor of the program.
 pub const NIL: &str = "nil";
 pub const CONS: &str = "cons";
+
+/// A symbol always has its quotes in a term, so it is never a constructor. They are shown
+/// only when a query needs them.
+pub fn show_symbol(name: &str) -> &str {
+    let inside = name.strip_prefix('"').and_then(|n| n.strip_suffix('"'));
+    inside.filter(|n| is_bare_symbol(n)).unwrap_or(name)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Term {
@@ -292,7 +300,7 @@ impl Program {
                         .collect();
                     format!("{{ {} }}", fields.join(", "))
                 }
-                _ => c.clone(),
+                _ => show_symbol(c).into(),
             },
         }
     }

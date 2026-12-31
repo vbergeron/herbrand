@@ -57,7 +57,7 @@ law sure(t): shipping(t) <= 5 proof auto
 == What the computer answers
 
 ```
-$ herbrand query examples/pricing.herbrand 'total([{ qty: q, price: 10 }]) = 50'
+$ herbrand query examples/pricing.herbrand 'total([{ qty: q?, price: 10 }]) = 50'
 q = 5
 ```
 

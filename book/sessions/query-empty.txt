@@ -1,2 +1,2 @@
-$ herbrand query shop.herbrand 'to_pay(a) = x, to_pay(b) = y, a < b, x > y'
+$ herbrand query shop.herbrand 'to_pay(a?) = x?, to_pay(b?) = y?, a? < b?, x? > y?'
 no

@@ -69,7 +69,7 @@ let row = client.row([("id", "c42".into()), ("segment", "Vip".into())])?;
 ```rust
 let rules = Rules::new(source)?;
 let world = rules.world([("client", &rows)])?;   // every type, every `given`
-let prolog = world.query("client(\"c42\", s)", 10)?;
+let prolog = world.query("client(c42, s?)", 10)?;
 ```
 
 Only `Rules::world` makes a `World`, so no question is ever asked about data that breaks a
@@ -162,10 +162,10 @@ A merge starts from the common ancestor, and applies what each side added and re
 form sets, so a merge never fails. Then each `given` is checked, as for any commit:
 
 ```
-ancestor   client("c42", Standard)
-branch a   client("c42", Vip)
-branch b   client("c42", Partner)
-merge      client("c42", Vip), client("c42", Partner)     in conflict: one_segment
+ancestor   client(c42, Standard)
+branch a   client(c42, Vip)
+branch b   client(c42, Partner)
+merge      client(c42, Vip), client(c42, Partner)     in conflict: one_segment
 ```
 
 **The conflicts are those that the program declares.** There is no other notion of conflict,
@@ -210,7 +210,7 @@ of the command:
 
 ```
 $ herbrand data  shop.herbrand --data ./rows          check the data, and nothing else
-$ herbrand query shop.herbrand --data ./rows 'client(c, Vip)'
+$ herbrand query shop.herbrand --data ./rows 'client(c?, Vip)'
 ```
 
 Rejected: `input client(...) from "postgres://..."`. It mixes the meaning of the rules with
@@ -292,7 +292,7 @@ From Rust, `Rules::world` refuses the data, and gives one example for each broke
 With files, **proposed: refuse everything, and report every problem** (the first 20, and their number).
 
 ```
-error: `one_segment` is broken by the data: c = "c42", s1 = Vip, s2 = Standard
+error: `one_segment` is broken by the data: c = c42, s1 = Vip, s2 = Standard
  --> rows/client.jsonl:1
  --> rows/client.jsonl:7
 ```
@@ -305,10 +305,14 @@ conditions already have to list the values of its variables, so this query alway
 
 ## Names in a query
 
-`client("c42", s)` needs a way to write a symbol. Implemented between double quotes, in queries
-only. **The owner would prefer no quotes**, closer to the rules. Open: without them, `c42` is a
-variable, and `client(c42, s)` lists every customer. A program still cannot name a customer: a rule about one person belongs in the
-data. Answers use the same form: `c = "c42"`.
+**Decided by the owner, and implemented**: in a query, a variable ends with `?`, and another
+name in lowercase is a symbol: `client(c42, s?)`. Double quotes are for the symbols that do not
+read as a name, such as `"Jean Dupont"`. Answers use the same form: `c? = c42`.
+
+A program still cannot name a customer: a rule about one person belongs in the data.
+
+A forgotten `?` is an error, unless a symbol is expected there: `client(c, Vip)` asks about a
+customer called `c`, and the answer is `no`.
 
 ## Without data
 
@@ -327,7 +331,7 @@ error: this question needs the rows of `client`
 | 0 | Values, in `src/data.rs` | Done: `tests/data.rs` |
 | 0b | Commits, branches, merges and time, in memory, in `history/` | Done: random histories in `history/tests` |
 | 1 | The error above | Done: `tests/world.rs` |
-| 2 | Symbols between quotes, in queries and answers | Done: an answer can be pasted into the next question |
+| 2 | Symbols in queries and answers | Done: an answer can be pasted into the next question |
 | 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
 | 4 | Each `given` checked, in Rust | Done, with the reference evaluator. To do: an index |
 | 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
@@ -348,6 +352,5 @@ building anything for speed.
 
 1. Is the connection described outside the program?
 2. Does one wrong row refuse the whole load?
-3. How is a symbol written in a query, if not between double quotes?
-4. Which source comes first: PostgreSQL, files, or the facts of an existing Prolog
+3. Which source comes first: PostgreSQL, files, or the facts of an existing Prolog
    program? It decides step 6, and whether `lookup` is urgent.
