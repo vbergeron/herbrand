@@ -32,9 +32,9 @@ jobs:
           - part: rust
             ignore: ":!formal :!docs :!*.md"
           - part: book
-            ignore: ":!formal :!docs :!*.md :!src :!tests :!examples :!history :!Cargo.*"
+            ignore: ":!formal :!docs :!*.md :!src :!tests :!examples :!history :!base :!Cargo.*"
           - part: formal
-            ignore: ":!book :!docs :!*.md :!src :!tests :!examples :!history :!Cargo.*"
+            ignore: ":!book :!docs :!*.md :!src :!tests :!examples :!history :!base :!Cargo.*"
     env:
       RUSTUP_TOOLCHAIN: "1.100.1"
       TYPST: "0.15.1"

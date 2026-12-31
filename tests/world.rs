@@ -38,7 +38,7 @@ fn order(rules: &Rules, by: &str, lines: &[(i64, i64)]) -> Row {
         .unwrap()
 }
 
-fn world<'a>(rules: &'a Rules, clients: &[Row], orders: &[Row]) -> Result<World<'a>, Vec<Invalid>> {
+fn world(rules: &Rules, clients: &[Row], orders: &[Row]) -> Result<World, Vec<Invalid>> {
     rules.world([("client", clients), ("order", orders)])
 }
 

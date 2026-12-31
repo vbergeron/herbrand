@@ -74,7 +74,7 @@ let prolog = world.query("client(c42, s?)", 10)?;
 
 Only `Rules::world` makes a `World`, so no question is ever asked about data that breaks a
 `given`. A version of the history becomes a world in one line, so "as of" needs nothing more:
-`tests/history.rs` asks the same question at two times and on two branches.
+`base/tests/base.rs` asks the same question at several times and on two branches.
 
 Rows remember neither the program nor its version, so `world` checks their types again. This
 is what makes an old commit safe after the program changed.
@@ -96,8 +96,8 @@ This needs a valid starting point: after a conflict, the check is complete again
 changes, on a program with six kinds of `given`, get the same verdict as a complete check.
 
 `history/` gives these changes to its caller at each version, and accepts them with
-`History::change`. `tests/history.rs` puts the two together, and keeps each valid `World`, so a
-question about it checks nothing.
+`History::change`. The crate `base/` puts the two together, and keeps the last valid `World`s in
+memory, so work that goes on only checks what changes.
 
 ### Looking up rows
 
@@ -125,16 +125,15 @@ size of the data:
 | 100,000 | 0.5 s | 0.12 s | 0.14 s |
 | 200,000 | 1.1 s | 0.24 s | 0.27 s |
 
-Before, the complete check of 32,000 customers took 7 s. A query on them takes 1.2 s: this is
-SWI-Prolog, which has its own index, and must read the whole program each time.
+Before, the complete check of 32,000 customers took 7 s.
 
 ## History
 
-**Implemented** in memory, in the crate `history/`. It does not depend on Herbrand, nor
-Herbrand on it: the compiler guarantees it. It stores sets of anything that has an order, and
-receives three things from its caller: what a valid version satisfies, a note for each
-version, and the time. `tests/history.rs` puts the two together, with the types and each
-`given` as what must be satisfied. The table below is that use of it.
+**Implemented** in the crate `history/`, in memory or in a folder. It does not depend on
+Herbrand, nor Herbrand on it: the compiler guarantees it. Its caller says how rows and notes are
+written as bytes, what a valid version satisfies, and what time it is. The crate `base/` is the
+only one that knows both: it says that the types and each `given` must be satisfied. The table
+below is that use of it.
 
 | Git | Herbrand |
 | --- | --- |
@@ -178,14 +177,9 @@ classic mistake: a price corrected today may apply from last month.
 
 ### What is kept
 
-A version is made of its parents, its time, its note and its tables. A table is the full set
-of its rows. A table that a commit does not replace is shared with the parent and takes no
-room; but one row that changes means another copy of the whole table.
-
-`compress` replaces these copies by the rows added and removed since the parent. Nothing is
-lost, and every question has the same answer. One version out of 32 stays whole, and the tip
-of each branch too, so reading stays fast. 300 versions of a table of 1,000 rows, with one row
-replaced each time, go from 300,500 rows to about 13,000.
+A version is made of its parents, its time, its note, its conflict and the digest of each table.
+Its own name is the digest of all this. Two versions share the blocks of rows that are equal, so
+one row more costs a few kB, whatever the size of the table.
 
 `prune(main, limit)` forgets what was recorded before a time, and cannot be undone.
 `prune_dry_run` takes the same arguments, changes nothing, and tells which versions and
@@ -198,8 +192,13 @@ branches would be lost.
 - The other branches merge as before. Random histories check this.
 
 So some versions older than the limit stay: those that were current at the limit, those where
-two branches part, and the last valid one behind a conflict. The dry run lists them. This matters for **personal data**: pruning
+two branches part, the last valid one behind a conflict, and the rules that the data left was
+checked with. The dry run lists them. This matters for **personal data**: pruning
 does not erase a row that is still in one of these versions, or in a recent one.
+
+The disk has its space back with `sweep`, which deletes the objects that no history uses. It is
+refused while another program uses the folder. `Base::prune` does both, for the rules and the
+data.
 
 ### Merging
 
@@ -232,12 +231,13 @@ the past, and so the answers of "as of".
 ### Storage
 
 **Decided by the owner**: a folder of files named by their digest, written here, with the rules
-and the data in the same folder. The parts below are **implemented** in `history/`, but
-`History` does not use them yet.
+and the data in the same folder. **Implemented** in `history/`, and used by `base/`.
 
 ```
 objects/7c/21...   an object, in the file that has its digest as a name
-branches/main      the digest where the branch is
+roots/data         the digest of the last state of a history: its branches, and what was pruned
+prolog/            files compiled by SWI-Prolog, which can be deleted
+checked/           pairs of rules and data that fit together, which can be deleted
 ```
 
 - **Tables** (`history/src/tree.rs`) are cut into blocks of about 4 kB, with nodes above. The
@@ -245,20 +245,44 @@ branches/main      the digest where the branch is
   reads the blocks that differ.
 - **Rows** are written by `Row::bytes` and read by `Row::read`. Each value has a tag for its
   kind, so an old row can be read without its program. `client(c42, Vip)` takes 10 bytes.
-- **A crash** can leave objects that nothing uses, never a branch that leads to something
+- **A crash** can leave objects that nothing uses, never a history that leads to something
   incomplete. A test stops the program before each change of the disk, and damages what the
   system had not promised to keep.
-- **Two programs at once**: a branch only moves from where the program saw it.
+- **Two programs at once**: a history only moves from where the program saw it. Otherwise the
+  operation is refused, and the program opens the history again.
+- **A pair of rules and data** that was checked is remembered, by the digests of both and of the
+  program that checked. Whoever can write in the folder can forge this, or a version without
+  its conflict.
 
 Measured on a table of 200,000 customers: 0.05 s to write it, 0.0001 s to find the one row that
 changed, 0.06 s to read all the rows.
 
-To do, in this order:
+### Asking SWI-Prolog
 
-1. The versions as objects, named by their digest instead of a number. `History::compress` then
-   goes away, because equal blocks are shared, and `prune` also deletes objects.
-2. The verdicts, named as said in [versions.md](versions.md).
-3. The command `herbrand query` on a folder, with a time for the data and one for the rules.
+**Decided by the owner, and implemented** in `base/src/prolog.rs`. Reading rows as a text is what
+takes time. So the rules are compiled in one file (`.qlf`), and each table in another. The
+digest of the table names its file: it is made once, for all the versions that have these rows.
+A question then loads the rules, and only the tables that can change its answer.
+
+Measured with 200,000 customers and as many orders:
+
+| | Time |
+| --- | --- |
+| Write the folder, with the complete check | 2 s |
+| First question about the customers | 3.5 s |
+| The next ones, at any time in the past where these rows were there | 0.4 s |
+| One customer more | 0.2 s |
+| First question after that | 3 s |
+| Open the folder | less than 1 ms |
+
+A table that changes is compiled again as a whole. Not done: to keep the old file and add the
+changes beside it. The answers would come in another order, depending on what was compiled
+before, and `limit` would then show different ones.
+
+Proposed for later: a SWI-Prolog that stays open, for a service with many questions.
+
+To do: the command `herbrand query` on a folder, with a time for the data and one for the rules.
+It first needs a way to load rows: see [below](#where-a-connection-is-described).
 
 Rejected:
 

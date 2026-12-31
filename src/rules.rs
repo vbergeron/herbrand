@@ -17,9 +17,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::ast;
-use crate::core::{self, Kind, Lit, Pred, Program, Statement, Ty, TypeDef, Var};
+use crate::core::{self, Kind, Lit, Pred, Program, Statement, Term, Ty, TypeDef, Var};
 use crate::data::{Row, Schema, Value};
 use crate::diag::{Diag, Span};
 use crate::eval::{self, Evaluator, GaveUp};
@@ -27,15 +28,17 @@ use crate::relation::Relation;
 use crate::{lower, parser, prolog, statics, types};
 
 /// A program that passed every check that needs no proof.
+#[derive(Clone)]
 pub struct Rules {
-    syntax: ast::Program,
-    core: Program,
+    // Shared by the copies, which cost nothing.
+    syntax: Arc<ast::Program>,
+    core: Arc<Program>,
 }
 
 /// Data that a program accepts. Only [`Rules`] makes one: every `input` has its rows,
 /// their types are right, and every `given` holds. So every law that is proved holds too.
-pub struct World<'a> {
-    rules: &'a Rules,
+pub struct World {
+    rules: Rules,
     tables: BTreeMap<String, BTreeSet<Row>>,
     /// The same rows, for the evaluator.
     rows: eval::World,
@@ -82,7 +85,7 @@ impl Rules {
         let types = types::check(&syntax)?;
         let mut core = lower::lower(&syntax, &types);
         statics::check(&mut core)?;
-        Ok(Rules { syntax, core })
+        Ok(Rules { syntax: syntax.into(), core: core.into() })
     }
 
     pub fn core(&self) -> &Program {
@@ -90,7 +93,7 @@ impl Rules {
     }
 
     pub(crate) fn into_core(self) -> Program {
-        self.core
+        Arc::unwrap_or_clone(self.core)
     }
 
     pub fn schema(&self) -> Schema<'_> {
@@ -102,7 +105,7 @@ impl Rules {
     pub fn world<'r, N: AsRef<str>, R: IntoIterator<Item = &'r Row>>(
         &self,
         tables: impl IntoIterator<Item = (N, R)>,
-    ) -> Result<World<'_>, Vec<Invalid>> {
+    ) -> Result<World, Vec<Invalid>> {
         self.holds(self.tables(tables)?, None)
     }
 
@@ -113,9 +116,9 @@ impl Rules {
     /// changed. If they did not change, it is not checked at all.
     pub fn world_after<'r, N: AsRef<str>, R: IntoIterator<Item = &'r Row>>(
         &self,
-        before: &World<'_>,
+        before: &World,
         tables: impl IntoIterator<Item = (N, R)>,
-    ) -> Result<World<'_>, Vec<Invalid>> {
+    ) -> Result<World, Vec<Invalid>> {
         self.holds(self.tables(tables)?, Some(before))
     }
 
@@ -170,8 +173,8 @@ impl Rules {
     fn holds(
         &self,
         tables: BTreeMap<String, BTreeSet<Row>>,
-        before: Option<&World<'_>>,
-    ) -> Result<World<'_>, Vec<Invalid>> {
+        before: Option<&World>,
+    ) -> Result<World, Vec<Invalid>> {
         let mut rows = eval::World::new();
         let mut changed = eval::World::new();
         let nothing = (BTreeSet::new(), Relation::default());
@@ -215,7 +218,11 @@ impl Rules {
                 Err(GaveUp) => problems.push(Invalid::TooLarge { given: name }),
             }
         }
-        if problems.is_empty() { Ok(World { rules: self, tables, rows }) } else { Err(problems) }
+        if problems.is_empty() {
+            Ok(World { rules: self.clone(), tables, rows })
+        } else {
+            Err(problems)
+        }
     }
 
     /// Does the value have this type, in this program?
@@ -251,11 +258,7 @@ impl Rules {
         data: Option<&eval::World>,
         limit: usize,
     ) -> Result<String, Vec<Diag>> {
-        let mut core = self.core.clone();
-        let query = parser::parse_query(text)?;
-        let types = types::check_query(&self.syntax, &query)?;
-        let (vars, lits) = lower::lower_query(&mut core, &query, &types);
-        let lits: Vec<_> = core::naturals(&vars).chain(lits).collect();
+        let Question { core, vars, lits, .. } = self.question(text)?;
         if data.is_none()
             && let Some(input) = input_needed(&core, &lits)
         {
@@ -268,13 +271,64 @@ impl Rules {
         }
         Ok(prolog::emit_query(&core, data, &vars, &lits, limit))
     }
+
+    /// Checks a query, to answer it with files that are compiled once and used again.
+    pub fn question(&self, text: &str) -> Result<Question, Vec<Diag>> {
+        let mut core = Program::clone(&self.core);
+        let query = parser::parse_query(text)?;
+        let types = types::check_query(&self.syntax, &query)?;
+        let (vars, lits) = lower::lower_query(&mut core, &query, &types);
+        let lits: Vec<_> = core::naturals(&vars).chain(lits).collect();
+        Ok(Question { core, vars, lits })
+    }
+}
+
+/// A query that makes sense for some rules.
+///
+/// Whoever answers it must know that the rows satisfy each `given`, as [`Rules::world`]
+/// checks: a [`World`] is the simplest way.
+pub struct Question {
+    core: Program,
+    vars: Vec<Var>,
+    lits: Vec<Lit>,
+}
+
+impl Question {
+    /// The rules, as a Prolog file. It is often the same for two questions.
+    pub fn rules(&self) -> String {
+        prolog::emit_separately(&self.core)
+    }
+
+    /// The tables whose rows can change the answer.
+    pub fn inputs(&self) -> Vec<String> {
+        let mut names = reached(&self.core, &self.lits);
+        names.retain(|name| self.core.preds[name].kind == Kind::Input);
+        names.into_iter().collect()
+    }
+
+    /// The rows of one of these tables, as a Prolog file.
+    pub fn table<'r>(&self, input: &str, rows: impl IntoIterator<Item = &'r Row>) -> String {
+        let rows: Vec<Vec<Term>> = rows.into_iter().map(Row::terms).collect();
+        prolog::emit_table(input, self.core.preds[input].params.len(), &rows)
+    }
+
+    /// The Prolog program that answers, from the files of the rules and of each table that
+    /// it needs. They can be compiled.
+    pub fn program(&self, files: &[&str], limit: usize) -> String {
+        prolog::emit_query_on(files, &self.core, &self.vars, &self.lits, limit)
+    }
 }
 
 fn terms(rows: &BTreeSet<Row>) -> Relation {
     rows.iter().map(Row::terms).collect()
 }
 
-impl<'a> World<'a> {
+impl World {
+    /// Are these exactly the inputs of the program?
+    pub fn has_inputs<'n>(&self, names: impl IntoIterator<Item = &'n String>) -> bool {
+        names.into_iter().eq(self.tables.keys())
+    }
+
     /// The same data after a change: for each `input`, the rows to add and those to remove.
     /// Only what the change can touch is checked, so this is much faster than
     /// [`Rules::world`]. Both accept the same data, but may not give the same example of a
@@ -282,7 +336,7 @@ impl<'a> World<'a> {
     pub fn change<'r, N: AsRef<str>, R: IntoIterator<Item = &'r Row>>(
         &self,
         changes: impl IntoIterator<Item = (N, R, R)>,
-    ) -> Result<World<'a>, Vec<Invalid>> {
+    ) -> Result<World, Vec<Invalid>> {
         let mut problems = Vec::new();
         let mut tables = self.tables.clone();
         for (name, added, removed) in changes {

@@ -1,5 +1,5 @@
 [workspace]
-members = ["history"]
+members = ["base", "history"]
 
 [package]
 name = "herbrand"
@@ -9,10 +9,6 @@ publish = false
 description = "A small typed logic language for business rules"
 
 [dependencies]
-
-# Only the tests put the two together: neither knows the other.
-[dev-dependencies]
-herbrand-history = { path = "history" }
 
 # The proof search is slow without optimisation.
 [profile.dev]

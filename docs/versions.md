@@ -2,8 +2,8 @@
 
 Status: the owner wants to **choose the time of the rules and the time of the data
 separately**, and has decided that **a conflict is recorded**, not refused. What is decided is
-listed [below](#decided-by-the-owner); the rest is **proposed**. A prototype works in
-memory: `tests/versions.rs`.
+listed [below](#decided-by-the-owner). **Implemented** in the crate `base/`, for programs in
+Rust; the command cannot do it yet.
 
 ## Two histories
 
@@ -106,11 +106,9 @@ Herbrand depends on it.
 **Implemented:**
 
 - `Digest::of(parts)` writes the length of each part before it. A digest can be a part of another.
-- `History::digests(id, bytes)` gives one digest for each table of a version. The note and the
-  time are left out, so the same rows have the same digests on two branches.
+- `Version::tables` has one digest for each table. The note and the time are left out, so the
+  same rows have the same digests on two branches.
 - `Row::bytes` writes a row in a fixed way. The symbol `"Vip"` and the choice `Vip` differ.
-
-About 0.2 s for 400,000 rows. The digests are not kept yet: each call computes them again.
 
 ## Checking less when the rules change
 
@@ -131,20 +129,7 @@ edits of the rules and of the rows get the same verdict as a complete check. Wit
 customers and as many orders, adding a rule that no `given` uses takes 0.6 s instead of 1 s:
 what remains is to read the types of the rows, and to compare the tables.
 
-Open, for the storage: to remember a verdict on disk, name it by the digest of the scope and of
-the tables it reads (`tests/versions.rs` shows how). The name must also contain the version of
-the checker, so that a bug that is fixed does not leave wrong verdicts behind. The proofs of the
-laws could be remembered in the same way.
+A pair that was checked is remembered on disk: see [Storage](connectors.md#storage). Proposed: to
+remember each `given` by the digest of its scope, and the proofs of the laws in the same way.
 
 Tables are cut into blocks that versions share: see [Storage](connectors.md#storage).
-
-## What it changes for storage and the index
-
-- Storage has to write two kinds of rows, declarations and data. A declaration is a text, so
-  the format of the rows must not assume `input` rows.
-- The note of a version of the data must name a version of the rules, in a way that is still
-  right after a restart. The numbers of today are only valid in memory. A digest of the
-  content is right after a restart: see below.
-- Pruning the rules must keep the versions that the data still names.
-- An index belongs to a pair, or to the data alone. It should not be stored: it can be computed
-  again.
