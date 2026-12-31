@@ -2,8 +2,6 @@
 //! emitted Prolog must agree with the reference evaluator.
 
 use std::collections::BTreeSet;
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 use herbrand::analyse;
 use herbrand::ast::LawProof;
@@ -12,6 +10,8 @@ use herbrand::eval::{Evaluator, Gen, Random};
 use herbrand::kernel::{Kernel, Measure};
 use herbrand::verify::Mode;
 use herbrand::{check, prolog, script, search};
+
+mod swipl;
 
 const PROGRAM: &str = "
 symbol Person
@@ -324,43 +324,6 @@ fn fuzz_derivations() {
 
 // --- Prolog against the reference evaluator ---
 
-fn has_swipl() -> bool {
-    let found = Command::new("swipl").arg("--version").stdout(Stdio::null()).status().is_ok();
-    // In CI, a missing SWI-Prolog must not look like a success.
-    assert!(found || std::env::var_os("CI").is_none(), "swipl is not installed");
-    if !found {
-        eprintln!("SKIPPED: swipl is not installed");
-    }
-    found
-}
-
-fn swipl(program: &str) -> String {
-    let mut child = Command::new("swipl")
-        .args([
-            "-q",
-            "-f",
-            "none",
-            "-g",
-            "load_files(user:program, [stream(user_input)])",
-            "-t",
-            "halt",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // In a thread: Prolog may block on its output before it has read everything.
-    let mut stdin = child.stdin.take().unwrap();
-    let text = program.to_string();
-    let writer = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap().unwrap();
-    let errors = String::from_utf8(out.stderr).unwrap();
-    assert!(errors.is_empty(), "{errors}\n{program}");
-    String::from_utf8(out.stdout).unwrap()
-}
-
 fn prolog_term(t: &Term) -> String {
     match t {
         Term::Var(_) => unreachable!("values have no variables"),
@@ -379,7 +342,7 @@ fn prolog_term(t: &Term) -> String {
 
 #[test]
 fn prolog_agrees_with_the_evaluator() {
-    if !has_swipl() {
+    if !swipl::available() {
         return;
     }
     let core = analyse(PROGRAM).unwrap();
@@ -446,7 +409,7 @@ fn prolog_agrees_with_the_evaluator() {
             }
         }
     }
-    let answers = swipl(&script);
+    let answers = swipl::run(&script);
     let answers: Vec<&str> = answers.lines().collect();
     assert_eq!(answers.len(), expected.len());
     for (i, (got, want)) in answers.iter().zip(&expected).enumerate() {
@@ -459,7 +422,7 @@ fn prolog_agrees_with_the_evaluator() {
 
 #[test]
 fn queries_run_in_both_directions() {
-    if !has_swipl() {
+    if !swipl::available() {
         return;
     }
     let source = include_str!("../examples/pricing.herbrand");
@@ -479,13 +442,114 @@ fn queries_run_in_both_directions() {
         ),
     ] {
         let program = herbrand::query(source, query, 10).unwrap();
-        assert_eq!(swipl(&program), answer, "{query}");
+        assert_eq!(swipl::run(&program), answer, "{query}");
     }
+}
+
+const NOTE: &str = "   (no example found)";
+
+/// Prolog alone would print conditions that contradict each other as an answer.
+#[test]
+fn impossible_answers_are_not_printed() {
+    if !swipl::available() {
+        return;
+    }
+    let source = "type Kind = Food | Book | Other
+rule same(k: Kind): Kind
+| only: same(k) = k
+rule len(l: [Int]): Nat
+| none: len([]) = 0
+| some: len([_, ..r]) = len(r) + 1";
+    for (query, answer) in [
+        ("x < y, y < x", "no\n"),
+        ("x < y, y < z, z < x", "no\n"),
+        ("2 * x = 2 * y + 1", "no\n"),
+        ("x * x = 2", "no\n"),
+        ("x < y", "x <= y+ -1\n"),
+        ("x > 5000, x < y", "x >= 5001, x <= y+ -1, y >= 5002\n"),
+        ("k != Food, k != Other", "k != Food, k != Other\n"),
+        ("k != Food, k != Other, k != Book", "no\n"),
+        ("a != Food, a != Other, b != Book", "a != Food, a != Other, b != Book\n"),
+    ] {
+        assert_eq!(swipl::run(&herbrand::query(source, query, 10).unwrap()), answer, "{query}");
+    }
+    // Neither an example nor a proof that there is none: the answer says so.
+    let unknown = swipl::run(&herbrand::query(source, "x * x = 2 * y * y, x > 0", 10).unwrap());
+    assert!(unknown.trim_end().ends_with(NOTE), "{unknown}");
+    // Every list is refused, and there is always a longer one.
+    let endless = "len(l) = n, x < y, y < x + n - n";
+    let endless = swipl::run(&herbrand::query(source, endless, 10).unwrap());
+    assert!(endless == "no\n" || endless.starts_with("... stopped after 1000"), "{endless}");
+}
+
+/// A wrong `no` would hide an answer: random conditions, compared with a search in a box.
+#[test]
+fn random_conditions_are_judged_correctly() {
+    if !swipl::available() {
+        return;
+    }
+    let one = |seed: u64| {
+        let mut rng = Random(seed * 7919 + 1);
+        let boxed = seed.is_multiple_of(2);
+        let mut conditions: Vec<(i64, i64, i64, i64, &str)> = Vec::new();
+        for _ in 0..2 + rng.below(3) {
+            let mut k = |n: usize| rng.below(2 * n + 1) as i64 - n as i64;
+            let (a, b, c, d) = (k(3), k(3), if k(2) == 0 { k(1) } else { 0 }, k(12));
+            conditions.push((a, b, c, d, ["=", "<", "<=", ">", ">=", "!="][rng.below(6)]));
+        }
+        let mut text: Vec<String> = conditions
+            .iter()
+            .map(|(a, b, c, d, op)| format!("{a} * x + {b} * y + {c} * x * y {op} {d}"))
+            .collect();
+        if boxed {
+            text.push("x >= -9, x <= 9, y >= -9, y <= 9".into());
+        }
+        let query = text.join(", ");
+        let size = if boxed { 9 } else { 60 };
+        let holds = |x: i64, y: i64| {
+            conditions.iter().all(|(a, b, c, d, op)| {
+                let left = a * x + b * y + c * x * y;
+                match *op {
+                    "=" => left == *d,
+                    "<" => left < *d,
+                    "<=" => left <= *d,
+                    ">" => left > *d,
+                    ">=" => left >= *d,
+                    _ => left != *d,
+                }
+            })
+        };
+        let exists = (-size..=size).any(|x| (-size..=size).any(|y| holds(x, y)));
+        let answer = swipl::run(&herbrand::query("symbol S", &query, 10).unwrap());
+        assert!(!answer.is_empty(), "{query}");
+        assert!(!(exists && answer == "no\n"), "a wrong `no`: {query}");
+        if boxed {
+            assert_eq!(exists, answer != "no\n", "{query}: {answer}");
+            assert!(!answer.contains(NOTE), "{query}: {answer}");
+        }
+        (answer == "no\n") as usize
+    };
+    let refused: usize = std::thread::scope(|s| {
+        let one = &one;
+        let threads: Vec<_> = (0..4)
+            .map(|t| s.spawn(move || (0..15).map(|i| one(4 * i + t)).sum::<usize>()))
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    eprintln!("{refused} of 60 have no answer");
+    assert!((5..55).contains(&refused), "the test is too easy: {refused}");
+}
+
+/// Answers a query when this `input`, the only one, has no rows.
+fn no_rows(source: &str, input: &str, query: &str) -> String {
+    let rules = herbrand::rules::Rules::new(source).unwrap();
+    let rows: [herbrand::data::Row; 0] = [];
+    rules.world([(input, &rows)]).unwrap().query(query, 10).unwrap()
 }
 
 #[test]
 fn listing_a_rule_terminates() {
-    if !has_swipl() {
+    if !swipl::available() {
         return;
     }
     // Without its input, `len` would list all lists before `known` is asked.
@@ -498,13 +562,13 @@ rule short(l: [C])
 | only: len(l) = n, n < 3, known(l) -> short(l)
 rule any(n: Int)
 | only: short(l), len(l) = n -> any(n)";
-    let program = herbrand::query(source, "any(n)", 10).unwrap();
-    assert_eq!(swipl(&program), "no\n");
+    let program = no_rows(source, "known", "any(n)");
+    assert_eq!(swipl::run(&program), "no\n");
 }
 
 #[test]
 fn names_of_the_prolog_system_are_safe() {
-    if !has_swipl() {
+    if !swipl::available() {
         return;
     }
     let source = "type Op = Is | Mod | Dynamic | In | Table | Xor
@@ -531,6 +595,6 @@ rule call(x: Int): Int
         // A negation never guesses: it waits for a value.
         ("mod(a) = 1", "not is(a, Mod)\n"),
     ] {
-        assert_eq!(swipl(&herbrand::query(source, query, 10).unwrap()), answer, "{query}");
+        assert_eq!(swipl::run(&no_rows(source, "is", query)), answer, "{query}");
     }
 }

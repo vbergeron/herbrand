@@ -55,7 +55,7 @@ This comes from _constraints_. A comparison such as `t >= 50` is not a test that
 
 == What to expect
 
-Three limits are worth knowing.
+Four limits are worth knowing.
 
 *Only the declared direction is guaranteed to end.* `sum(100) = s` always gets an answer.
 `sum(n) = 5050` is a legitimate question, but nothing guarantees that the
@@ -66,16 +66,23 @@ numbers whose product is 6, the answer leaves some work to the reader:
 
 #session("query-product")
 
-*An answer with conditions is a candidate.* Nobody has checked that some value satisfies
-all of them. Here is the surprise of the first chapter, put to the corrected shop: is there
-an order that is larger, and costs less?
+*Sometimes, Herbrand cannot tell.* An answer with conditions is only printed after a check:
+Herbrand looks for numbers that satisfy it, or for a reason why there are none. For most
+questions, one of the two succeeds. Here is the surprise of the first chapter, put to the
+corrected shop: is there an order that is larger, and costs less?
 
 #session("query-empty")
 
-The first line asks for `b <= a - 1` and `a <= b - 1` at the same time, which no numbers can
-do. The second one is empty too, though it takes longer to see. Both lines are honest: "if
-there is an answer, it is here". There is none, and we know it for certain, but not from this
-query. We know it from the law `fair`.
+Multiplications can defeat this check. Can the square of `x`, above 0, be twice another square? The
+Greeks knew that it cannot. Herbrand looks, finds nothing, and says so:
+
+#session("query-unknown")
+
+The names that start with `_` are unknowns that the question did not name.
+
+*A query leaves no trace.* The `no` above agrees with the law `fair`, but it comes from a
+search by Prolog, today, for one question. The law has a proof that the kernel checked, and
+that is checked again each time the rules change.
 
 #key[A query explores. A law concludes.]
 

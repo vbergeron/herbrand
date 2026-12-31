@@ -16,7 +16,7 @@ pub const TACTICS: &[&str] = &["induction", "cases", "split", "use", "have", "co
 const DECL_START: &[&str] = &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
-    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0 };
+    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: false };
     let mut decls = Vec::new();
     let mut diags = Vec::new();
     while p.peek() != &Tok::Eof {
@@ -42,7 +42,7 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
 
 /// Parses a query: conditions separated by commas.
 pub fn parse_query(source: &str) -> Result<Vec<Literal>, Vec<Diag>> {
-    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0 };
+    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: true };
     let query = p.comma_list(Parser::literal).map_err(|d| vec![d])?;
     if p.peek() != &Tok::Eof {
         return Err(vec![p.unexpected("`,` or the end of the query")]);
@@ -54,6 +54,8 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
+    /// A query can name a symbol, a program cannot.
+    query: bool,
 }
 
 /// An expression with its height.
@@ -561,6 +563,15 @@ impl Parser {
             Tok::Int(n) => {
                 self.advance();
                 ExprKind::Int(n)
+            }
+            Tok::Text(_) if !self.query => {
+                return Err(Diag::new(span, "a program cannot name a value of a `symbol`").help(
+                    "these values come from the data; use a `type` for values that the rules know",
+                ));
+            }
+            Tok::Text(text) => {
+                self.advance();
+                ExprKind::Symbol(text)
             }
             Tok::Sym("-") => {
                 self.advance();

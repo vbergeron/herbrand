@@ -1,0 +1,342 @@
+# Connectors
+
+Status: **proposed**, except this, **decided** by the owner:
+
+- loading data comes before the proofs of promises;
+- the data has a history with branches, as in Git, with the time of each version, and one can
+  ask for the data "as of" a time;
+- this history is a brick of its own, separate from the rest of the code: `history/`;
+- the inputs of one program can come from different sources;
+- the Rust API that creates values comes first, and does not depend on any source. A first
+  version is in `src/data.rs`.
+
+A connector gives the rows of the `input` relations: customers, orders, prices. From Rust,
+`query` runs on them. The command `herbrand query` cannot load any yet.
+
+## What the language requires
+
+The API follows from the meaning of a program ([semantics.md](semantics.md)), not from what
+databases offer.
+
+1. **A missing row is information.** `not client(c, Vip)` is true when the row is absent. So
+   an incomplete answer is worse than none: a cut connection must never look like a short
+   table.
+2. **All the rows describe one moment.** Laws speak about one world. A customer read before a
+   change, and their orders after it, may form a world that never existed. Several sources
+   have no common moment: the commit defines it, see below.
+3. **The data satisfies the types and each `given`.** Laws rely on it. Once this is checked,
+   every law proved without `admit law` holds for this data, provided that the connector told
+   the truth.
+4. **A relation is a set.** The order of the rows has no meaning, and a row given twice counts
+   once.
+
+A connector is therefore not trusted for the shape of its rows, which is checked. It is
+trusted to be truthful and complete, and nothing can check that from here.
+
+## Creating values
+
+```
+source ──> Raw ──> Table::row ──> Row ──> commit
+        any source    types       typed    given
+```
+
+`Raw` is what a source gives: a number, a text, a list or a record. `Row` is what the program
+accepts. Only `Table::row` makes one, so no code can forget the check.
+
+```rust
+let client = Schema::new(&program).table("client").unwrap();
+let row = client.row([("id", "c42".into()), ("segment", "Vip".into())])?;
+```
+
+- **The type decides, not the source.** The text `Vip` is a `Segment` in one column and the
+  name of a person in another. A source never has to know.
+- **All the problems are reported**, each with its place: `lines[2].price: expected an
+  integer, found "10"`. The source adds the file or the table.
+- **Nothing is converted silently.** The text `"10"` is not a number. `Raw` has no `null`, no
+  decimal and no boolean: whoever writes the connector decides what they mean.
+- **One value, one form.** Fields follow the order of the declaration, and values are ordered.
+  Sets, comparisons and hashes rely on this.
+- A symbol keeps its quotes inside the program: a customer called `Vip` is not the choice
+  `Vip`.
+
+## Asking a question about data
+
+**Implemented** in `src/rules.rs`:
+
+```rust
+let rules = Rules::new(source)?;
+let world = rules.world([("client", &rows)])?;   // every type, every `given`
+let prolog = world.query("client(\"c42\", s)", 10)?;
+```
+
+Only `Rules::world` makes a `World`, so no question is ever asked about data that breaks a
+`given`. A version of the history becomes a world in one line, so "as of" needs nothing more:
+`tests/history.rs` asks the same question at two times and on two branches.
+
+Rows remember neither the program nor its version, so `world` checks their types again. This
+is what makes an old commit safe after the program changed.
+
+**Measured** on the shop of the book, with 32,000 customers and as many orders: 8 s to check
+the data, and 1.2 s for a query. The check is quadratic, because the evaluator reads the whole
+table for each row. An index is needed before 100,000 rows.
+
+## History
+
+**Implemented** in memory, in the crate `history/`. It does not depend on Herbrand, nor
+Herbrand on it: the compiler guarantees it. It stores sets of anything that has an order, and
+receives three things from its caller: what every version must satisfy, a note for each
+version, and the time. `tests/history.rs` puts the two together, with each `given` as what must
+be satisfied. The table below is that use of it.
+
+| Git | Herbrand |
+| --- | --- |
+| Blob | A row |
+| Tree | A world: for each `input`, a set of rows |
+| Commit | A world that was checked, its parents, and where each input came from |
+| Branch | A name for a commit, which only moves forward |
+| `git merge --no-ff` | The only way to merge |
+
+- **A commit is a world that satisfies the types and each `given`.** Anything else is refused.
+  So the proved laws hold at every commit, on every branch.
+- **A commit is complete.** Each `input` is either loaded again or taken from the parent, and
+  the commit says which. An input that was never loaded is not an empty one.
+- **Sources stay separate.** A commit can take `client` from a database and `order` from a
+  file. It records the source and the version of each. Nobody can prove that they agree, but
+  a `given` between them is checked.
+- **A difference is made of rows**, added and removed. The same question at two commits shows
+  what changed for the business.
+
+### Time
+
+`as_of("main", t)` is what `main` contained at the time `t`: its last commit that is not later.
+
+- **A merge counts from the day of the merge.** Data written on a draft at 10 and merged at 30
+  was not in `main` at 20. This is why there is no fast-forward: it would rewrite the past of
+  the branch.
+- **Time never goes back** along a branch. Otherwise "as of" would have two answers. A clock
+  that jumps back is an error, not a silent reordering.
+- **The caller gives the time**, so a test or a replay always gives the same history.
+
+This is the time when a version was *recorded*. The date from which a price *applies* is
+another notion, and belongs to the data, as a column that rules can read. Mixing them is a
+classic mistake: a price corrected today may apply from last month.
+
+### What is kept
+
+A version is made of its parents, its time, its note and its tables. A table is the full set
+of its rows. A table that a commit does not replace is shared with the parent and takes no
+room; but one row that changes means another copy of the whole table.
+
+`compress` replaces these copies by the rows added and removed since the parent. Nothing is
+lost, and every question has the same answer. One version out of 32 stays whole, and the tip
+of each branch too, so reading stays fast. 300 versions of a table of 1,000 rows, with one row
+replaced each time, go from 300,500 rows to about 13,000.
+
+`prune(main, limit)` forgets what was recorded before a time, and cannot be undone.
+`prune_dry_run` takes the same arguments, changes nothing, and tells which versions and
+branches would be lost.
+
+- From the limit on, "as of" answers as before. Before it, it is an error, never a wrong
+  answer.
+- A branch whose last version is lost is deleted, **even if it was never merged**. The main
+  branch, which the caller names, is never deleted.
+- The other branches merge as before. Random histories check this.
+
+So some versions older than the limit stay: those that were current at the limit, and those
+where two branches part. The dry run lists them. This matters for **personal data**: pruning
+does not erase a row that is still in one of these versions, or in a recent one.
+
+### Merging
+
+A merge starts from the common ancestor, and applies what each side added and removed. Rows
+form sets, so this step never fails. Then each `given` is checked, as for any commit:
+
+```
+ancestor   client("c42", Standard)
+branch a   client("c42", Vip)
+branch b   client("c42", Partner)
+merge      client("c42", Vip), client("c42", Partner)     refused by one_segment
+```
+
+**The conflicts are those that the program declares.** There is no other notion of conflict,
+and nothing to configure. If no `given` forbids two segments, both rows are kept, and this is
+what the program said. The price is that a missing `given` is silent here: the difference must
+be shown.
+
+Two branches merged into each other in a crossed way have no single common ancestor. This is
+refused, instead of choosing one.
+
+### Open
+
+- What a commit means after the types or a `given` changed. Proposed: a commit names the
+  schema it was checked with, and is checked again before it is used with another one.
+- Where the history is stored: see [Storage](#storage).
+
+### Storage
+
+The history needs little: write a value under its hash, read it, and move a branch in one
+step. Today it is only in memory. **Proposed** for the disk:
+
+| Option | For | Against |
+| --- | --- | --- |
+| Files named by their hash, written here | Small, nothing to install | To write and test; hashes need a dependency or 60 lines |
+| A real Git repository | `git log`, `git push`, hosting | Slow with millions of rows; Git would merge texts, so its merges cannot be used |
+| Irmin | Made for this: branches, merges by type, Git format | OCaml. Merges work key by key, while a `given` looks at the whole world, so the check above is still ours to write |
+
+**Moving the project to OCaml** for Irmin is not proposed: the history is a small part, and
+about 9,000 lines work and are tested. OCaml has a better argument, which does not need
+Irmin: Rocq can extract the checker of `formal/Kernel.v` as an OCaml program. Used as a second
+judge of each proof, it would replace the comparison by hand between the two kernels.
+**Open.**
+
+## Where a connection is described
+
+**Proposed: outside the program.** The program says `input client(id: Person, segment:
+Segment)`, and nothing about files or addresses. The same rules then run on test data and on
+real data, and a proof cannot depend on where the rows come from. The connection is an option
+of the command:
+
+```
+$ herbrand data  shop.herbrand --data ./rows          check the data, and nothing else
+$ herbrand query shop.herbrand --data ./rows 'client(c, Vip)'
+```
+
+Rejected: `input client(...) from "postgres://..."`. It mixes the meaning of the rules with
+their installation, and addresses often contain passwords.
+
+## Two levels
+
+```
+folder of files ─┐
+                 ├─> rows ─> types ─> given ─> SWI-Prolog
+other program ───┘
+```
+
+### 1. A folder
+
+One file for each `input`, named after it, with one JSON object per line:
+
+```
+rows/client.jsonl
+{"id": "c42", "segment": "Vip"}
+{"id": "c43", "segment": "Standard"}
+```
+
+| Herbrand | JSON |
+| --- | --- |
+| `symbol` | A string, kept as it is |
+| `Int`, `Nat` | An integer without a decimal point; never a string |
+| `type` with choices | The name of the constructor, as a string |
+| Record | An object with exactly the declared fields |
+| `[T]` | An array |
+
+JSON rather than CSV, because an order contains a list of lines. CSV can come later, for
+inputs without lists or records.
+
+A missing file is an error; an empty file means "no row". They must not be confused.
+
+### 2. Another program
+
+A folder is not enough for a database. Instead of one library for each database, **a
+connector is a program**, in any language, that Herbrand starts. They exchange one JSON
+object per line, on its standard input and output:
+
+```
+-> {"herbrand": 1, "inputs": {"client": {"id": "symbol", "segment": ["Vip", "Standard"]}}}
+<- {"ready": true}
+-> {"scan": "client"}
+<- {"row": {"id": "c42", "segment": "Vip"}}
+<- {"row": {"id": "c43", "segment": "Standard"}}
+<- {"end": 2}
+```
+
+- `end` is mandatory, with the number of rows. Without it, or with another number, the load
+  fails: this is requirement 1.
+- `{"error": "..."}` can replace any answer, and stops everything.
+- From `ready` to the last `end`, the connector reads one moment: a transaction, for a
+  database. This is requirement 2, and it is a promise of the connector.
+- Passwords stay in the connector, and Herbrand never sees them.
+
+The Rust code sees both levels through one small interface: give the rows of this input, or
+an error. It keeps the project without dependencies, and the kernel knows nothing about it.
+
+### Later: asking for less
+
+Reading a table of ten million orders to answer about one customer is too much. The checker
+already knows which arguments are known before each call, so a connector could announce that
+it answers this:
+
+```
+-> {"lookup": "order", "where": {"by": "c42"}}
+```
+
+The cost is requirement 3: a `given` cannot be checked on rows that were never read. Either
+the connector guarantees it, as a unique key does in a database, or the answer must say that
+it was not checked. **Open**, and not needed for the first version.
+
+## When the data is wrong
+
+From Rust, `Rules::world` refuses the data, and gives one example for each broken `given`.
+With files, **proposed: refuse everything, and report every problem** (the first 20, and their number).
+
+```
+error: `one_segment` is broken by the data: c = "c42", s1 = Vip, s2 = Standard
+ --> rows/client.jsonl:1
+ --> rows/client.jsonl:7
+```
+
+Skipping a bad row and going on is tempting, and wrong: without its `Vip` row, a customer
+becomes "not Vip", and gets another price without a word.
+
+A `given` is checked by a query: its conditions, and the negation of its conclusion. Its
+conditions already have to list the values of its variables, so this query always ends.
+
+## Names in a query
+
+`client("c42", s)` needs a way to write a symbol. **Implemented as proposed, to be confirmed by
+the owner: between double quotes, in queries only.** A program still cannot name a customer: a rule about one person belongs in the
+data. Answers use the same form: `c = "c42"`.
+
+## Without data
+
+A query that needs an `input`, directly or through a rule, is an error when there is no data:
+
+```
+error: this question needs the rows of `client`
+```
+
+`shipping(t) = 0` needs none, and works as today.
+
+## Steps
+
+| Step | Result | Done when |
+| --- | --- | --- |
+| 0 | Values, in `src/data.rs` | Done: `tests/data.rs` |
+| 0b | Commits, branches, merges and time, in memory, in `history/` | Done: random histories in `history/tests` |
+| 1 | The error above | Done: `tests/world.rs` |
+| 2 | Symbols between quotes, in queries and answers | Done: an answer can be pasted into the next question |
+| 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
+| 4 | Each `given` checked, in Rust | Done, with the reference evaluator. To do: an index |
+| 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
+| 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
+| 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |
+
+Steps 1 to 4 make real data usable. Measure the time on 100,000 rows after step 4, before
+building anything for speed.
+
+## Not planned
+
+- Writing data. Rules derive, and do not modify: see `action` in [roadmap.md](roadmap.md).
+- Being told when the data changes. A load is a picture; load again, and commit.
+- Dates, decimals and text. A connector must turn a price into cents, and a date into an
+  integer, until these types exist.
+
+## To decide
+
+1. Is the connection described outside the program?
+2. Does one wrong row refuse the whole load?
+3. Are symbols written between double quotes, in queries only?
+4. Which source comes first: PostgreSQL, files, or the facts of an existing Prolog
+   program? It decides step 6, and whether `lookup` is urgent.
+5. Is a commit refused when a `given` is broken, on every branch? The alternative is a branch
+   for drafts, where laws do not apply.

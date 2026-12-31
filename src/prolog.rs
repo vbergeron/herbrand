@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use crate::core::*;
-use crate::eval::lower_first;
+use crate::eval::{World, lower_first};
 use crate::statics::Modes;
 
 pub fn emit(program: &Program) -> String {
@@ -103,17 +103,33 @@ fn goals(body: &[Lit], names: &Names, modes: &Modes) -> Vec<String> {
 }
 
 /// A program that prints the answers of a query, in the syntax of the language.
-pub fn emit_query(program: &Program, vars: &[Var], query: &[Lit], limit: usize) -> String {
+pub fn emit_query(
+    program: &Program,
+    data: Option<&World>,
+    vars: &[Var],
+    query: &[Lit],
+    limit: usize,
+) -> String {
     let modes = Modes::new(program);
     let names = Names::new(vars, &[], query);
     let mut out = emit(program);
+    // A symbol can contain any character, whatever the settings of the computer.
+    out.push_str(":- set_stream(user_output, encoding(utf8)).\n");
+    for (name, rows) in data.into_iter().flatten() {
+        out.push('\n');
+        for row in rows {
+            let _ = writeln!(out, "{}.", names.atom(name, row));
+        }
+    }
     let mut printer: Vec<String> = PRINTER.split_terminator(".\n").map(String::from).collect();
-    printer.push("(:- dynamic '$name'/2, '$record'/2)".into());
+    printer.push("(:- dynamic '$printed'/1, '$name'/2, '$choice'/1, '$record'/2)".into());
     for (name, def) in &program.types {
         match def {
             TypeDef::Symbol => {}
             TypeDef::Enum(cs) => {
                 printer.extend(cs.iter().map(|c| format!("'$name'({}, '{c}')", atom(c))));
+                let all: Vec<String> = cs.iter().map(|c| atom(c)).collect();
+                printer.push(format!("'$choice'([{}])", all.join(", ")));
             }
             TypeDef::Record(fields) => {
                 let vars: Vec<String> = (0..fields.len()).map(|i| format!("V{i}")).collect();
@@ -125,6 +141,7 @@ pub fn emit_query(program: &Program, vars: &[Var], query: &[Lit], limit: usize) 
         }
     }
     out.push('\n');
+    out.push_str(":- use_module(library(clpq), []).\n");
     // In a module of its own, the printer is safe from the names of the program.
     for clause in printer {
         let _ = match clause.strip_prefix("(:- ") {
@@ -148,26 +165,89 @@ pub fn emit_query(program: &Program, vars: &[Var], query: &[Lit], limit: usize) 
     out
 }
 
+/// Prolog keeps conditions on numbers without always seeing that they contradict each
+/// other. `$verdict` fails when no value satisfies them, and leaves a note when it
+/// cannot tell. Limits count inferences, not seconds: the output is always the same.
 const PRINTER: &str = r"'$answers'(Vars, Goal, Limit) :-
-    Count = count(0),
+    Count = count(0, 0),
     (   call(Goal),
-        '$answer'(Vars),
-        arg(1, Count, N0), N is N0 + 1, nb_setarg(1, Count, N),
-        N >= Limit
-    ->  format('... stopped after ~d answers~n', [Limit])
+        (   '$verdict'(Vars, Note)
+        ->  '$answer'(Vars, Text), \+ '$printed'(Text), assertz('$printed'(Text)),
+            format('~w~w~n', [Text, Note]), '$count'(1, Count, N), N >= Limit,
+            Stop = 'answers'
+        ;   '$count'(2, Count, N), N >= 1000,
+            Stop = 'combinations of conditions that no value satisfies'
+        )
+    ->  format('... stopped after ~d ~w~n', [N, Stop])
     ;   arg(1, Count, 0)
     ->  format('no~n')
     ;   true
     ).
-'$answer'(Vars) :-
+'$count'(I, Count, N) :- arg(I, Count, N0), N is N0 + 1, nb_setarg(I, Count, N).
+'$verdict'(Vars, Note) :-
+    copy_term(Vars, _, Residual), \+ '$nothing_left'(Residual),
+    term_attvars(Vars, All), include('$has_domain', All, Xs),
+    (   Xs == []
+    ->  Note = ''
+    ;   \+ '$contradiction'(Residual),
+        '$example'(Xs, Found),
+        ( Found == yes -> Note = '' ; Found == unknown, Note = '   (no example found)' )
+    ).
+'$nothing_left'(Residual) :-
+    member(G, Residual), '$differs'(G, X, _), '$choice'(Cs),
+    forall(member(C, Cs), ( member(G1, Residual), '$differs'(G1, X1, C1), X1 == X, C1 == C )), !.
+'$differs'(_:G, X, C) :- !, '$differs'(G, X, C).
+'$differs'(dif(A, B), X, C) :- ( var(A), atom(B) -> X = A, C = B ; var(B), atom(A) -> X = B, C = A ).
+'$has_domain'(X) :- get_attr(X, clpfd, _).
+'$example'(Xs, Found) :-
+    (   maplist('$finite', Xs) -> '$try'(clpfd:labeling([ff], Xs), All) ; All = unknown ),
+    (   All == unknown, member(W, [10, 1000]),
+        '$try'((maplist(herbrand_printer:'$within'(W), Xs), clpfd:labeling([ff], Xs)), yes)
+    ->  Found = yes
+    ;   Found = All
+    ).
+'$finite'(X) :- clpfd:fd_inf(X, L), clpfd:fd_sup(X, H), integer(L), integer(H).
+'$try'(Goal, Found) :-
+    (   catch(findall(R, call_with_inference_limit(once(Goal), 1000000, R), Rs), _, Rs = [inference_limit_exceeded])
+    ->  ( Rs == [] -> Found = no ; Rs = [inference_limit_exceeded] -> Found = unknown ; Found = yes )
+    ).
+'$within'(W, X) :-
+    clpfd:fd_inf(X, L), clpfd:fd_sup(X, H),
+    (   integer(L) -> Low = L, High0 is L + W
+    ;   integer(H) -> High0 = H, Low is H - W
+    ;   Low is -W, High0 = W
+    ),
+    ( integer(H) -> High is min(H, High0) ; High = High0 ),
+    clpfd:(X in Low..High).
+'$contradiction'(Residual) :-
+    catch(\+ maplist('$add', Residual), _, fail).
+'$add'(_:G) :- !, '$add'(G).
+'$add'(X in D) :- !,
+    '$ends'(D, L, H),
+    ( integer(L) -> clpq:'{}'(X >= L) ; true ), ( integer(H) -> clpq:'{}'(X =< H) ; true ).
+'$add'(G) :- G =.. [Op, A, B], '$linear'(A), '$linear'(B), '$rational'(Op, A, B, C), !, clpq:'{}'(C).
+'$add'(_).
+'$rational'(#=, A, B, A =:= B).
+'$rational'(#=<, A, B, A =< B).
+'$rational'(#<, A, B, A + 1 =< B).
+'$rational'(#>=, A, B, A >= B).
+'$rational'(#>, A, B, A >= B + 1).
+'$ends'(A \/ B, L, H) :- !, '$ends'(A, L, _), '$ends'(B, _, H).
+'$ends'(L..H, L, H) :- !.
+'$ends'(N, N, N).
+'$linear'(T) :- ( var(T) ; integer(T) ), !.
+'$linear'(-A) :- '$linear'(A).
+'$linear'(A + B) :- '$linear'(A), '$linear'(B).
+'$linear'(A - B) :- '$linear'(A), '$linear'(B).
+'$linear'(A * B) :- ( integer(A), '$linear'(B) ; integer(B), '$linear'(A) ), !.
+'$answer'(Vars, Text) :-
     copy_term(Vars, Shown, Residual),
     '$own_names'(Shown),
     term_variables(Shown-Residual, Others), '$number'(Others, 1),
     findall(S, ( member(X-T, Shown), T \== '$free'(X), '$show'(T, S0), atomic_list_concat([X, ' = ', S0], S) ), Values),
     findall(S, ( member(G, Residual), '$constraint'(G, S) ), Constraints),
     append(Values, Constraints, All),
-    (   All == [] -> Text = yes ; atomic_list_concat(All, ', ', Text) ),
-    format('~w~n', [Text]).
+    (   All == [] -> Text = yes ; atomic_list_concat(All, ', ', Text) ).
 '$own_names'([]).
 '$own_names'([X-T|Vs]) :- ( var(T) -> T = '$free'(X) ; true ), '$own_names'(Vs).
 '$number'([], _).
@@ -246,6 +326,16 @@ const OPERATORS: &[&str] = &[
 
 /// A name used alone, as a value or before `/`.
 fn atom(name: &str) -> String {
+    // A symbol from the data keeps its double quotes, so it is never a constructor. Prolog
+    // only reads ASCII here, because its encoding depends on the computer.
+    if name.starts_with('"') {
+        let escaped = name.chars().map(|c| match c {
+            '\'' | '\\' => format!("\\{c}"),
+            ' '..='~' => c.into(),
+            _ => format!("\\x{:x}\\", c as u32),
+        });
+        return format!("'{}'", escaped.collect::<String>());
+    }
     let name = lower_first(name);
     if OPERATORS.contains(&name.as_str()) { format!("({name})") } else { name }
 }

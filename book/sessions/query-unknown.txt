@@ -1,0 +1,2 @@
+$ herbrand query shop.herbrand 'x * x = 2 * y * y, x > 0'
+x >= 1, x^2 = _1, _1 >= 1, _2*y = _1, 2*y = _2   (no example found)

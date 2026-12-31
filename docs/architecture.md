@@ -19,7 +19,9 @@ Checking needs no Prolog installation. Running does.
 | `script` | Turns tactics into steps of the kernel | no |
 | `search`, `linear` | Finds proofs and arithmetic certificates | no |
 | `verify` | States the promises and runs the proofs | yes |
-| `eval` | Reference evaluator and counterexamples | no |
+| `data` | Values from outside, checked against the types | yes |
+| `rules` | A program with its data, and the questions about them | yes |
+| `eval` | Reference evaluator and counterexamples | to check data only |
 | `prolog` | Emitter, and the printer of answers | to execute only |
 
 Three outcomes are possible for a law, and for the result promised by a rule:
@@ -38,6 +40,9 @@ change what the rules compute. A rule that breaks its promise is always refused.
 
 `--explain` shows where a missing proof stops: what is known, and what is still
 to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs.md).
+
+The crate `history/` keeps versions of data. It knows nothing about the language: see
+[connectors.md](connectors.md#history).
 
 ## Emitted Prolog
 
