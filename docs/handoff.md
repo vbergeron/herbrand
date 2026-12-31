@@ -19,7 +19,8 @@ came from a sentence like that, not from a long answer.
 - The next work is described step by step in [implementation.md](implementation.md).
   Step 1 is done.
 - Proofs are written with tactics, by an agent: [proofs.md](proofs.md). The proofs of
-  promises are next, then step 2 of the types.
+  promises come after the loading of data, planned in [connectors.md](connectors.md), and
+  before step 2 of the types.
 - *The Herbrand Book* is in `book/`: the best introduction to the language. Its examples
   are tested.
 - The CI runs `check.sh` in three parts, and skips what already passed with the same

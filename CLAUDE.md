@@ -32,6 +32,9 @@ New to the project? Start with `docs/handoff.md`.
 
 ## Current step
 
+Loading data comes first: the plan is proposed in `docs/connectors.md`, and waits for the
+owner's answers. Then:
+
 Proofs written with tactics are described in `docs/proofs.md`: the next step there is the
 proofs of promises. To prove a law, run `herbrand prove FILE LAW` and edit its `proof`
 until nothing is left. Then the type system: specified in `docs/types.md`, with its

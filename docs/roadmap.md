@@ -21,10 +21,10 @@ Done when:
 
 All three are tests: `tests/cases` and `tests/fuzz.rs`.
 
-## Now: written proofs, then the type system
+## Now: loading data, then promises and types
 
-First, proofs written with tactics by an agent: [proofs.md](proofs.md). Then the type
-system, specified in [types.md](types.md), planned in [implementation.md](implementation.md).
+First, M3 below, moved forward by the owner. Then the proofs of promises, the last step of
+[proofs.md](proofs.md), and the type system, specified in [types.md](types.md), planned in [implementation.md](implementation.md).
 Laws can be proved this way already; the promises of the rules cannot yet. Real rules can
 be tried now, and will order the rest.
 
@@ -35,6 +35,8 @@ base, and prove one theorem that matters there. Record everything the language
 rejects without good reason. This is the real test of the design.
 
 ## M3. Loading data
+
+The plan is proposed in [connectors.md](connectors.md).
 
 Check input types and `given` hypotheses on load, and report the offending
 tuples. Until then, `query` runs without data: only `emit` can be combined with
