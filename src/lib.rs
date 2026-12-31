@@ -14,6 +14,7 @@ pub mod prolog;
 pub mod rules;
 pub mod script;
 pub mod search;
+pub mod source;
 pub mod statics;
 pub mod types;
 pub mod verify;

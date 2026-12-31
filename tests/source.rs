@@ -1,0 +1,118 @@
+//! A program as a set of declarations.
+
+use herbrand::source::{Declaration, Sort, join, split};
+use herbrand::verify::Mode;
+use herbrand::{analyse, check};
+
+/// The laws and whether they are proved, or the messages.
+fn verdict(source: &str) -> Result<Vec<String>, Vec<String>> {
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    match check(source, Mode::Normal) {
+        Ok(r) => Ok(sorted(r.laws.iter().map(|l| format!("{}: {:?}", l.name, l.status)).collect())),
+        Err(diags) => Err(sorted(diags.into_iter().map(|d| d.message).collect())),
+    }
+}
+
+/// Every program of the repository keeps its meaning.
+#[test]
+fn a_program_is_the_set_of_its_declarations() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let mut seen = 0;
+    for dir in ["examples", "book/examples"] {
+        for entry in std::fs::read_dir(format!("{root}/{dir}")).unwrap() {
+            let path = entry.unwrap().path();
+            let source = std::fs::read_to_string(&path).unwrap();
+            let set = split(&source).unwrap();
+            let joined = join(&set);
+            assert_eq!(split(&joined).unwrap(), set, "{}", path.display());
+            assert_eq!(join(&split(&joined).unwrap()), joined);
+            assert_eq!(verdict(&joined), verdict(&source), "{}\n{joined}", path.display());
+            // Nothing is lost, not even a comment.
+            let sorted = |s: &str| {
+                let mut lines: Vec<String> = s
+                    .lines()
+                    .map(|l| l.trim_end().into())
+                    .filter(|l: &String| !l.is_empty())
+                    .collect();
+                lines.sort();
+                lines
+            };
+            assert_eq!(sorted(&joined), sorted(&source));
+            seen += 1;
+        }
+    }
+    assert!(seen > 10);
+}
+
+#[test]
+fn comments_follow_their_declaration() {
+    let set = split("-- the people\n-- we know\nsymbol P -- short\n\n-- them\ninput a(p: P) input b(p: P)\n-- end\n").unwrap();
+    let texts: Vec<&str> = set.iter().map(Declaration::text).collect();
+    assert_eq!(
+        texts,
+        [
+            "-- the people\n-- we know\nsymbol P -- short",
+            "-- them\ninput a(p: P)",
+            "input b(p: P)\n-- end"
+        ]
+    );
+}
+
+/// `z` must be proved before `a`, and `m` uses itself, by induction.
+#[test]
+fn a_law_comes_after_those_it_uses() {
+    let source = "rule len(l: [Int]): Nat
+| none: len([]) = 0
+| some: len([_, ..r]) = len(r) + 1
+law z(l): len(l) >= 0
+proof auto
+law a(l): len(l) + 1 >= 1
+proof
+  use z(l)
+law m(a, b): len(a ++ b) = len(a) + len(b)
+proof
+  induction a
+  | []: compute
+  | [_, ..r]:
+    use m(r, b)
+    compute";
+    let set = split(source).unwrap();
+    let joined = join(&set);
+    let names: Vec<&str> =
+        joined.lines().filter_map(|l| l.strip_prefix("law ")).map(|l| &l[..1]).collect();
+    assert_eq!(names, ["m", "z", "a"]);
+    assert_eq!(verdict(&joined), verdict(source));
+}
+
+/// This is what makes a conflict when two branches change the same declaration.
+#[test]
+fn two_declarations_of_the_same_name_are_refused() {
+    for (sort, a, b) in [
+        (Sort::Type, "type T = A | B", "type T = A | C"),
+        (Sort::Type, "type T = A | B", "symbol T"),
+        (Sort::Input, "input i(x: Int)", "input i(x: Nat)"),
+        (Sort::Fact, "fact f(x: Int) | f(1)", "fact f(x: Int) | f(2)"),
+        (
+            Sort::Rule,
+            "rule r(x: Int): Int\n| only: r(x) = x",
+            "rule r(x: Int): Int\n| only: r(x) = x + 1",
+        ),
+        (
+            Sort::Given,
+            "input i(x: Int)\ngiven g(x): i(x) -> x > 0",
+            "input i(x: Int)\ngiven g(x): i(x) -> x > 1",
+        ),
+        (Sort::Law, "law l(x): x + 1 > x", "law l(x): x + 2 > x"),
+    ] {
+        let (a, b) = (split(a).unwrap(), split(b).unwrap());
+        assert!(a.iter().any(|d| d.sort() == sort));
+        for one in [&a, &b] {
+            analyse(&join(one)).unwrap();
+        }
+        let diags = analyse(&join(&(&a | &b))).unwrap_err();
+        assert!(diags[0].message.contains("already declared"), "{}", diags[0].message);
+    }
+}

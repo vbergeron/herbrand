@@ -15,6 +15,7 @@ Checking needs no Prolog installation. Running does.
 | `lexer`, `parser`, `types` | Source to a typed syntax tree | yes |
 | `lower`, `core` | Core language: relations and clauses only | yes |
 | `statics` | Modes, negation, termination | yes |
+| `source` | A program as a set of declarations, to compare and merge | no |
 | `kernel` | Checks proofs, builds theorems | yes |
 | `script` | Turns tactics into steps of the kernel | no |
 | `search`, `linear` | Finds proofs and arithmetic certificates | no |

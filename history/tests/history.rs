@@ -5,7 +5,7 @@ use herbrand_history::{Changes, History, Id, Invariant, Pruned, Refused, State, 
 type Row = (&'static str, u8);
 
 /// One value for each key: what a unique key says in a database.
-fn unique(s: &State<&'static str, Row>) -> Result<(), String> {
+fn unique(s: &State<&'static str, Row>, _: &&'static str) -> Result<(), String> {
     for rows in s.values() {
         for ((k, a), (l, b)) in rows.iter().zip(rows.iter().skip(1)) {
             if k == l {
@@ -16,7 +16,7 @@ fn unique(s: &State<&'static str, Row>) -> Result<(), String> {
     Ok(())
 }
 
-fn rows<I: Invariant<&'static str, Row>>(
+fn rows<I: Invariant<&'static str, Row, &'static str>>(
     h: &History<&'static str, Row, &'static str, I>,
     id: Id,
     name: &str,
@@ -222,7 +222,7 @@ fn random_histories_keep_their_promises() {
             let log: Vec<Id> = h.log(&name).unwrap().collect();
             for (new, old) in log.iter().zip(log.iter().skip(1)) {
                 assert!(h.version(*old).unwrap().time <= h.version(*new).unwrap().time);
-                assert_eq!(unique(&h.state(*new).unwrap()), Ok(()));
+                assert_eq!(unique(&h.state(*new).unwrap(), &""), Ok(()));
                 // A difference leads from one version to the other.
                 let mut rows = (*h.state(*old).unwrap()["t"]).clone();
                 if let Some(d) = h.diff(*old, *new).unwrap().remove("t") {
@@ -241,7 +241,7 @@ fn random_histories_keep_their_promises() {
 /// Merging a into b, or b into a, gives the same rows.
 #[test]
 fn a_merge_has_no_favourite_side() {
-    let any = |_: &State<&str, u64>| Ok::<(), String>(());
+    let any = |_: &State<&str, u64>, _: &&str| Ok::<(), String>(());
     for seed in 1..=200 {
         let mut random = Random(seed * 104_729);
         let mut some = || (0..6).filter(|_| random.below(2) == 0).collect::<Vec<u64>>();
@@ -269,7 +269,7 @@ fn a_merge_has_no_favourite_side() {
 /// One row changes each time, in a table of 1,000: 300 versions, on two branches.
 #[test]
 fn compressing_saves_memory_and_loses_nothing() {
-    let any = |_: &State<&str, u32>| Ok::<(), String>(());
+    let any = |_: &State<&str, u32>, _: &&str| Ok::<(), String>(());
     let mut rows: BTreeSet<u32> = (0..1000).collect();
     let start = [table("t", rows.clone()), table("fixed", 0..500)];
     let mut h = History::start(any, "main", start, "", Time(0)).unwrap();
@@ -306,7 +306,7 @@ fn compressing_saves_memory_and_loses_nothing() {
 /// Every row changes: keeping the changes would take twice as much.
 #[test]
 fn a_table_that_changes_completely_stays_whole() {
-    let any = |_: &State<&str, u32>| Ok::<(), String>(());
+    let any = |_: &State<&str, u32>, _: &&str| Ok::<(), String>(());
     let mut h = History::start(any, "main", [table("t", 0..10)], "", Time(0)).unwrap();
     for i in 1..10 {
         h.commit("main", [table("t", i * 10..i * 10 + 10)], "", Time(0)).unwrap();
@@ -323,7 +323,7 @@ fn pruning_keeps_its_promises<I>(
     now: i64,
 ) -> usize
 where
-    I: Invariant<&'static str, Row, Error = String> + Clone,
+    I: Invariant<&'static str, Row, &'static str, Error = String> + Clone,
 {
     let mut p = h.clone();
     let plan = h.prune_dry_run("b0", limit).unwrap();

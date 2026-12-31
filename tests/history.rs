@@ -31,7 +31,7 @@ fn a_program_and_a_history_fit_together() {
         };
         table("client".to_string(), rows.iter().map(row))
     };
-    let accepted = |s: &State<String, Row>| world(&rules, s).map(|_| ());
+    let accepted = |s: &State<String, Row>, _: &&str| world(&rules, s).map(|_| ());
 
     let missing = History::start(accepted, "main", [clients(&[])], "crm", Time(0)).err();
     assert_eq!(missing, Some(Refused::Broken(vec![Invalid::Missing("visit".into())])));

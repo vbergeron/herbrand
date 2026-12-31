@@ -11,7 +11,7 @@
 //! use herbrand_history::{History, State, Time, table};
 //!
 //! // No more than two rows in a table.
-//! let small = |s: &State<&str, i32>| match s.values().all(|t| t.len() <= 2) {
+//! let small = |s: &State<&str, i32>, _: &&str| match s.values().all(|t| t.len() <= 2) {
 //!     true => Ok(()),
 //!     false => Err("too many rows"),
 //! };
@@ -58,16 +58,18 @@ pub fn table<K, T: Ord>(name: K, rows: impl IntoIterator<Item = T>) -> (K, Table
     (name, Arc::new(rows.into_iter().collect()))
 }
 
-/// What every version must satisfy. A function from a state to a result is one.
-pub trait Invariant<K, T> {
+/// What every version must satisfy. A function from a state and a note to a result is one.
+///
+/// The note can say what the state is checked against, when this changes with time.
+pub trait Invariant<K, T, N> {
     type Error;
-    fn check(&self, state: &State<K, T>) -> Result<(), Self::Error>;
+    fn check(&self, state: &State<K, T>, note: &N) -> Result<(), Self::Error>;
 }
 
-impl<K, T, E, F: Fn(&State<K, T>) -> Result<(), E>> Invariant<K, T> for F {
+impl<K, T, N, E, F: Fn(&State<K, T>, &N) -> Result<(), E>> Invariant<K, T, N> for F {
     type Error = E;
-    fn check(&self, state: &State<K, T>) -> Result<(), E> {
-        self(state)
+    fn check(&self, state: &State<K, T>, note: &N) -> Result<(), E> {
+        self(state, note)
     }
 }
 
@@ -181,7 +183,7 @@ pub struct History<K, T, N, I> {
     forgotten: Option<Time>,
 }
 
-impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> {
+impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, I> {
     /// The first version, and the branch that contains it. All the others come from it, so
     /// two branches always have a common ancestor.
     pub fn start(
@@ -486,7 +488,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
         {
             return Err(Refused::TimeGoesBack { last, given: time });
         }
-        self.invariant.check(&state).map_err(Refused::Broken)?;
+        self.invariant.check(&state, &note).map_err(Refused::Broken)?;
         let id = self.next;
         self.next = Id(id.0 + 1);
         let depth = parents.first().map_or(0, |p| self.get(*p).depth + 1);

@@ -34,7 +34,8 @@ New to the project? Start with `docs/handoff.md`.
 
 Loading data comes first: the plan is in `docs/connectors.md`, and some of it waits for the
 owner's answers. Values are in `src/data.rs`. Versions are in the crate
-`history/`, which must not depend on the rest, nor the rest on it. Then:
+`history/`, which must not depend on the rest, nor the rest on it. Versions of the rules, next
+to those of the data, are proposed in `docs/versions.md`. Then:
 
 Proofs written with tactics are described in `docs/proofs.md`: the next step there is the
 proofs of promises. To prove a law, run `herbrand prove FILE LAW` and edit its `proof`

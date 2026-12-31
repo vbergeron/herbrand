@@ -168,8 +168,7 @@ refused, instead of choosing one.
 
 ### Open
 
-- What a commit means after the types or a `given` changed. Proposed: a commit names the
-  schema it was checked with, and is checked again before it is used with another one.
+- What a commit means after the types or a `given` changed: see [versions.md](versions.md).
 - Where the history is stored: see [Storage](#storage).
 
 ### Storage

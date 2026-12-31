@@ -13,7 +13,8 @@ const MAX_DEPTH: usize = 64;
 /// Names with a special meaning inside a proof only.
 pub const TACTICS: &[&str] = &["induction", "cases", "split", "use", "have", "compute", "auto"];
 
-const DECL_START: &[&str] = &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
+pub const DECL_START: &[&str] =
+    &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
     let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: false };
