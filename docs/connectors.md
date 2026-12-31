@@ -103,6 +103,20 @@ This is the time when a version was *recorded*. The date from which a price *app
 another notion, and belongs to the data, as a column that rules can read. Mixing them is a
 classic mistake: a price corrected today may apply from last month.
 
+### What is kept
+
+A version is made of its parents, its time, its note and its tables. A table is the full set
+of its rows. A table that a commit does not replace is shared with the parent and takes no
+room; but one row that changes means another copy of the whole table.
+
+`compress` replaces these copies by the rows added and removed since the parent. Nothing is
+lost, and every question has the same answer. One version out of 32 stays whole, and the tip
+of each branch too, so reading stays fast. 300 versions of a table of 1,000 rows, with one row
+replaced each time, go from 300,500 rows to about 13,000.
+
+**Open**: forgetting old versions, to save more room or to erase personal data. This is
+another operation, because "as of" can then no longer answer before some date.
+
 ### Merging
 
 A merge starts from the common ancestor, and applies what each side added and removed. Rows

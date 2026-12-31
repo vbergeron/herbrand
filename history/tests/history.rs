@@ -21,7 +21,7 @@ fn rows<I: Invariant<&'static str, Row>>(
     id: Id,
     name: &str,
 ) -> Vec<Row> {
-    h.version(id).state[name].iter().copied().collect()
+    h.state(id)[name].iter().copied().collect()
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn an_empty_table_is_not_an_absent_one() {
     let mut h = History::start(unique, "main", [], "start", Time(0)).unwrap();
     let id = h.commit("main", [table("client", [])], "empty", Time(1)).unwrap();
     let first = h.version(id).parents[0];
-    assert!(!h.version(first).state.contains_key("client"));
+    assert!(!h.state(first).contains_key("client"));
     let changes = Changes { added: BTreeSet::new(), removed: BTreeSet::new() };
     assert_eq!(h.diff(first, id), BTreeMap::from([("client", changes)]));
 }
@@ -157,11 +157,16 @@ fn random_histories_keep_their_promises() {
         let mut h = History::start(unique, "b0", [table("t", [])], "", Time(0)).unwrap();
         let mut lived: Vec<Vec<(i64, Id)>> = vec![vec![(0, h.tip("b0").unwrap())]];
         let mut now = 0;
+        let mut written = BTreeMap::new();
         for _ in 0..40 {
             now += random.below(3) as i64;
             let b = random.below(lived.len() as u64) as usize;
             let name = format!("b{b}");
             let tip = h.tip(&name).unwrap();
+            written.insert(tip, h.state(tip));
+            if random.below(10) == 0 {
+                h.compress();
+            }
             match random.below(8) {
                 0 if lived.len() < 4 => {
                     h.branch(&format!("b{}", lived.len()), tip).unwrap();
@@ -185,7 +190,7 @@ fn random_histories_keep_their_promises() {
                     }
                 }
                 _ => {
-                    let mut t = (*h.version(tip).state["t"]).clone();
+                    let mut t = (*h.state(tip)["t"]).clone();
                     let key = ["k", "l", "m", "n", "o"][random.below(5) as usize];
                     let row = (key, random.below(3) as u8);
                     if !t.remove(&row) {
@@ -201,6 +206,10 @@ fn random_histories_keep_their_promises() {
                 }
             }
         }
+        h.compress();
+        for (id, state) in &written {
+            assert_eq!(h.state(*id), *state, "seed {seed}: compressing changed {id:?}");
+        }
         for (b, versions) in lived.iter().enumerate() {
             let name = format!("b{b}");
             for t in -1..=now + 1 {
@@ -210,14 +219,14 @@ fn random_histories_keep_their_promises() {
             let log: Vec<Id> = h.log(&name).unwrap().collect();
             for (new, old) in log.iter().zip(log.iter().skip(1)) {
                 assert!(h.version(*old).time <= h.version(*new).time);
-                assert_eq!(unique(&h.version(*new).state), Ok(()));
+                assert_eq!(unique(&h.state(*new)), Ok(()));
                 // A difference leads from one version to the other.
-                let mut rows = (*h.version(*old).state["t"]).clone();
+                let mut rows = (*h.state(*old)["t"]).clone();
                 if let Some(d) = h.diff(*old, *new).remove("t") {
                     assert!(d.removed.is_subset(&rows) && d.added.is_disjoint(&rows));
                     rows = &(&rows - &d.removed) | &d.added;
                 }
-                assert_eq!(rows, *h.version(*new).state["t"]);
+                assert_eq!(rows, *h.state(*new)["t"]);
             }
         }
     }
@@ -240,7 +249,7 @@ fn a_merge_has_no_favourite_side() {
             h.commit("x", t(ours), "", Time(0)).unwrap();
             h.commit("y", t(theirs), "", Time(0)).unwrap();
             let id = h.merge("x", "y", "", Time(0)).unwrap().unwrap();
-            h.version(id).state["t"].iter().copied().collect::<Vec<_>>()
+            h.state(id)["t"].iter().copied().collect::<Vec<_>>()
         };
         let got = result(&a, &b);
         assert_eq!(got, result(&b, &a));
@@ -251,4 +260,53 @@ fn a_merge_has_no_favourite_side() {
             assert_eq!(got.contains(&x), want, "{x}");
         }
     }
+}
+
+/// One row changes each time, in a table of 1,000: 300 versions, on two branches.
+#[test]
+fn compressing_saves_memory_and_loses_nothing() {
+    let any = |_: &State<&str, u32>| Ok::<(), String>(());
+    let mut rows: BTreeSet<u32> = (0..1000).collect();
+    let start = [table("t", rows.clone()), table("fixed", 0..500)];
+    let mut h = History::start(any, "main", start, "", Time(0)).unwrap();
+    let mut written = vec![(h.tip("main").unwrap(), rows.clone())];
+    for i in 1..300 {
+        if i == 100 {
+            h.branch("draft", h.tip("main").unwrap()).unwrap();
+        }
+        rows.remove(&i);
+        rows.insert(1000 + i);
+        let id = h.commit("main", [table("t", rows.clone())], "", Time(i.into())).unwrap();
+        written.push((id, rows.clone()));
+        if i == 150 {
+            h.compress();
+        }
+    }
+    let same = |h: &History<_, _, _, _>| {
+        for (id, rows) in &written {
+            assert_eq!(*h.state(*id)["t"], *rows);
+            assert_eq!(h.state(*id)["fixed"].len(), 500);
+        }
+    };
+    same(&h);
+    h.compress();
+    same(&h);
+    // Whole: the first one, 9 regular steps and 2 tips. Otherwise 2 rows for each version.
+    let kept = h.rows_kept();
+    eprintln!("{kept} rows kept");
+    assert!(kept < 500 + 12 * 1000 + 2 * 300, "{kept} rows, instead of 300,500");
+    h.compress();
+    assert_eq!(h.rows_kept(), kept, "nothing is left to compress");
+}
+
+/// Every row changes: keeping the changes would take twice as much.
+#[test]
+fn a_table_that_changes_completely_stays_whole() {
+    let any = |_: &State<&str, u32>| Ok::<(), String>(());
+    let mut h = History::start(any, "main", [table("t", 0..10)], "", Time(0)).unwrap();
+    for i in 1..10 {
+        h.commit("main", [table("t", i * 10..i * 10 + 10)], "", Time(0)).unwrap();
+    }
+    h.compress();
+    assert_eq!(h.rows_kept(), 100);
 }

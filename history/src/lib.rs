@@ -26,7 +26,8 @@
 //! # What always holds
 //!
 //! 1. Every version satisfies the invariant. A refused operation changes nothing.
-//! 2. A version never changes, and is never lost.
+//! 2. A version never changes, and is never lost. [`History::compress`] changes how it is
+//!    kept, not what it says.
 //! 3. A branch only moves to a version whose first parent is where it was. So the first
 //!    parents tell what the branch contained at any time: this is what [`History::as_of`]
 //!    reads. This is why a merge is always a new version: there is no "fast-forward".
@@ -80,8 +81,21 @@ pub struct Version<K, T, N> {
     pub parents: Vec<Id>,
     pub time: Time,
     pub note: N,
-    pub state: State<K, T>,
+    /// Read with [`History::state`].
+    tables: BTreeMap<K, Kept<T>>,
 }
+
+/// How a version keeps one of its tables.
+#[derive(Debug)]
+enum Kept<T> {
+    Whole(Table<T>),
+    /// What changed since the first parent, which always has this table too.
+    Since(Changes<T>),
+}
+
+/// After [`History::compress`], one version out of this many is still kept whole, so that
+/// reading any version follows fewer steps than this.
+const WHOLE_EVERY: usize = 32;
 
 /// Why an operation is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +135,16 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for Refused<E> {}
 pub struct Changes<T> {
     pub added: BTreeSet<T>,
     pub removed: BTreeSet<T>,
+}
+
+impl<T: Ord + Clone> Changes<T> {
+    fn between(from: &BTreeSet<T>, to: &BTreeSet<T>) -> Changes<T> {
+        Changes { added: to - from, removed: from - to }
+    }
+
+    fn len(&self) -> usize {
+        self.added.len() + self.removed.len()
+    }
 }
 
 pub struct History<K, T, N, I> {
@@ -167,6 +191,77 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
         &self.versions[id.0]
     }
 
+    /// All the tables of a version.
+    pub fn state(&self, id: Id) -> State<K, T> {
+        let names = self.version(id).tables.keys();
+        names.map(|name| (name.clone(), self.table(id, name))).collect()
+    }
+
+    /// A table that this version has.
+    fn table(&self, mut id: Id, name: &K) -> Table<T> {
+        let mut since = Vec::new();
+        let whole = loop {
+            let version = self.version(id);
+            match &version.tables[name] {
+                Kept::Whole(rows) => break rows,
+                Kept::Since(changes) => since.push(changes),
+            }
+            id = version.parents[0];
+        };
+        if since.iter().all(|c| c.len() == 0) {
+            return whole.clone();
+        }
+        let mut rows = BTreeSet::clone(whole);
+        for changes in since.into_iter().rev() {
+            rows.retain(|row| !changes.removed.contains(row));
+            rows.extend(changes.added.iter().cloned());
+        }
+        Arc::new(rows)
+    }
+
+    /// Takes less memory, and loses nothing: every question has the same answer as before.
+    ///
+    /// A table is then kept as its changes since the first parent. It stays whole when the
+    /// changes are not smaller, at the tip of a branch, and at regular steps, so that
+    /// reading an old version stays fast. What is committed later is whole until the next
+    /// call.
+    pub fn compress(&mut self) {
+        let tips: BTreeSet<Id> = self.branches.values().copied().collect();
+        // Number of first parents before each version. It never changes, so the versions
+        // that stay whole are the same at each call.
+        let mut depth = vec![0_usize; self.versions.len()];
+        for i in 0..self.versions.len() {
+            let Some(&parent) = self.versions[i].parents.first() else { continue };
+            depth[i] = depth[parent.0] + 1;
+            if depth[i].is_multiple_of(WHOLE_EVERY) || tips.contains(&Id(i)) {
+                continue;
+            }
+            let mut smaller = Vec::new();
+            for (name, kept) in &self.versions[i].tables {
+                let Kept::Whole(rows) = kept else { continue };
+                if self.version(parent).tables.contains_key(name) {
+                    let changes = Changes::between(&self.table(parent, name), rows);
+                    if changes.len() < rows.len() {
+                        smaller.push((name.clone(), Kept::Since(changes)));
+                    }
+                }
+            }
+            self.versions[i].tables.extend(smaller);
+        }
+    }
+
+    /// The number of rows in memory, where a table shared by several versions counts once.
+    pub fn rows_kept(&self) -> usize {
+        let mut seen = BTreeSet::new();
+        let kept = self.versions.iter().flat_map(|v| v.tables.values());
+        kept.map(|kept| match kept {
+            Kept::Whole(rows) if seen.insert(Arc::as_ptr(rows)) => rows.len(),
+            Kept::Whole(_) => 0,
+            Kept::Since(changes) => changes.len(),
+        })
+        .sum()
+    }
+
     /// Replaces the tables that are given, and keeps the others as they are.
     pub fn commit(
         &mut self,
@@ -176,7 +271,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
         time: Time,
     ) -> Result<Id, Refused<I::Error>> {
         let tip = self.tip(branch)?;
-        let mut state = self.version(tip).state.clone();
+        let mut state = self.state(tip);
         state.extend(tables);
         self.record(branch, vec![tip], state, note, time)
     }
@@ -198,8 +293,8 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
         if base == theirs {
             return Ok(None);
         }
-        let [base, a, b] = [base, ours, theirs].map(|id| &self.version(id).state);
-        let state = merged(base, a, b);
+        let [base, a, b] = [base, ours, theirs].map(|id| self.state(id));
+        let state = merged(&base, &a, &b);
         self.record(into, vec![ours, theirs], state, note, time).map(Some)
     }
 
@@ -221,7 +316,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
     /// The tables whose rows differ, from one version to another. A table that only one
     /// version has is there too, even without rows.
     pub fn diff(&self, from: Id, to: Id) -> BTreeMap<K, Changes<T>> {
-        let (from, to) = (&self.version(from).state, &self.version(to).state);
+        let (from, to) = (self.state(from), self.state(to));
         let none = BTreeSet::new();
         let names: BTreeSet<&K> = from.keys().chain(to.keys()).collect();
         let mut out = BTreeMap::new();
@@ -231,9 +326,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
                 continue;
             }
             let (a, b) = (a.map_or(&none, |t| &**t), b.map_or(&none, |t| &**t));
-            let added = b.difference(a).cloned().collect();
-            let removed = a.difference(b).cloned().collect();
-            out.insert(name.clone(), Changes { added, removed });
+            out.insert(name.clone(), Changes::between(a, b));
         }
         out
     }
@@ -254,7 +347,8 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T>> History<K, T, N, I> 
         }
         self.invariant.check(&state).map_err(Refused::Broken)?;
         let id = Id(self.versions.len());
-        self.versions.push(Version { parents, time, note, state });
+        let tables = state.into_iter().map(|(name, rows)| (name, Kept::Whole(rows))).collect();
+        self.versions.push(Version { parents, time, note, tables });
         self.branches.insert(branch.into(), id);
         Ok(id)
     }
