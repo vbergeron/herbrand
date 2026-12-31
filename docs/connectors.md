@@ -6,6 +6,9 @@ Status: **proposed**, except this, **decided** by the owner:
 - the data has a history with branches, as in Git, with the time of each version, and one can
   ask for the data "as of" a time;
 - this history is a brick of its own, separate from the rest of the code: `history/`;
+- a version with a conflict is recorded, as in Jujutsu (`jj`), instead of refused. A question
+  about it is an error that shows the conflict, and one can ask explicitly for the last valid
+  version;
 - the inputs of one program can come from different sources;
 - the Rust API that creates values comes first, and does not depend on any source. A first
   version is in `src/data.rs`.
@@ -84,22 +87,26 @@ table for each row. An index is needed before 100,000 rows.
 
 **Implemented** in memory, in the crate `history/`. It does not depend on Herbrand, nor
 Herbrand on it: the compiler guarantees it. It stores sets of anything that has an order, and
-receives three things from its caller: what every version must satisfy, a note for each
-version, and the time. `tests/history.rs` puts the two together, with each `given` as what must
-be satisfied. The table below is that use of it.
+receives three things from its caller: what a valid version satisfies, a note for each
+version, and the time. `tests/history.rs` puts the two together, with the types and each
+`given` as what must be satisfied. The table below is that use of it.
 
 | Git | Herbrand |
 | --- | --- |
 | Blob | A row |
 | Tree | A world: for each `input`, a set of rows |
-| Commit | A world that was checked, its parents, and where each input came from |
+| Commit | A state, its conflict if it has one, its parents, and where each input came from |
 | Branch | A name for a commit, which only moves forward |
 | `git merge --no-ff` | The only way to merge |
 
-- **A commit is a world that satisfies the types and each `given`.** Anything else is refused.
-  So the proved laws hold at every commit, on every branch.
-- **A commit is complete.** Each `input` is either loaded again or taken from the parent, and
-  the commit says which. An input that was never loaded is not an empty one.
+- **A commit that breaks a `given` is recorded, with the reason.** It is a conflict, and a
+  later commit solves it. Work goes on meanwhile.
+- **Every answer comes from valid data.** Only a `World` can be queried, and `Rules::world`
+  makes one only if the types are right and each `given` holds. So the proved laws hold for
+  every answer, even if some commits are in conflict.
+- **A commit is complete.** Each `input` is either loaded again or taken from the parent. An
+  input that was never loaded is not an empty one, and `remove` takes away a table that was
+  given by mistake.
 - **Sources stay separate.** A commit can take `client` from a database and `order` from a
   file. It records the source and the version of each. Nobody can prove that they agree, but
   a `given` between them is checked.
@@ -116,6 +123,9 @@ be satisfied. The table below is that use of it.
 - **Time never goes back** along a branch. Otherwise "as of" would have two answers. A clock
   that jumps back is an error, not a silent reordering.
 - **The caller gives the time**, so a test or a replay always gives the same history.
+
+`valid_as_of("main", t)` is the last version before `t` that is not in conflict. It can be
+older than the answer of `as_of`, so whoever uses it must say so. It is never used silently.
 
 This is the time when a version was *recorded*. The date from which a price *applies* is
 another notion, and belongs to the data, as a column that rules can read. Mixing them is a
@@ -136,26 +146,26 @@ replaced each time, go from 300,500 rows to about 13,000.
 `prune_dry_run` takes the same arguments, changes nothing, and tells which versions and
 branches would be lost.
 
-- From the limit on, "as of" answers as before. Before it, it is an error, never a wrong
+- From the limit on, `as_of` and `valid_as_of` answer as before. Before it, it is an error, never a wrong
   answer.
 - A branch whose last version is lost is deleted, **even if it was never merged**. The main
   branch, which the caller names, is never deleted.
 - The other branches merge as before. Random histories check this.
 
-So some versions older than the limit stay: those that were current at the limit, and those
-where two branches part. The dry run lists them. This matters for **personal data**: pruning
+So some versions older than the limit stay: those that were current at the limit, those where
+two branches part, and the last valid one behind a conflict. The dry run lists them. This matters for **personal data**: pruning
 does not erase a row that is still in one of these versions, or in a recent one.
 
 ### Merging
 
 A merge starts from the common ancestor, and applies what each side added and removed. Rows
-form sets, so this step never fails. Then each `given` is checked, as for any commit:
+form sets, so a merge never fails. Then each `given` is checked, as for any commit:
 
 ```
 ancestor   client("c42", Standard)
 branch a   client("c42", Vip)
 branch b   client("c42", Partner)
-merge      client("c42", Vip), client("c42", Partner)     refused by one_segment
+merge      client("c42", Vip), client("c42", Partner)     in conflict: one_segment
 ```
 
 **The conflicts are those that the program declares.** There is no other notion of conflict,
@@ -163,8 +173,11 @@ and nothing to configure. If no `given` forbids two segments, both rows are kept
 what the program said. The price is that a missing `given` is silent here: the difference must
 be shown.
 
-Two branches merged into each other in a crossed way have no single common ancestor. This is
-refused, instead of choosing one.
+Two branches merged into each other in a crossed way have several last common ancestors. The
+merge of these ancestors is then the base, as in Jujutsu.
+
+Not taken from Jujutsu: rewriting later versions when an older one changes. It would change
+the past, and so the answers of "as of".
 
 ### Open
 
@@ -337,5 +350,3 @@ building anything for speed.
 3. Are symbols written between double quotes, in queries only?
 4. Which source comes first: PostgreSQL, files, or the facts of an existing Prolog
    program? It decides step 6, and whether `lookup` is urgent.
-5. Is a commit refused when a `given` is broken, on every branch? The alternative is a branch
-   for drafts, where laws do not apply.

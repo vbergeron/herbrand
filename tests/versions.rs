@@ -8,7 +8,7 @@ use herbrand::diag::Diag;
 use herbrand::rules::{Invalid, Rules, World};
 use herbrand::source::{Declaration, join, split};
 use herbrand::verify::Mode;
-use herbrand_history::{History, Refused, State, Table, Time, table};
+use herbrand_history::{History, State, Table, Time, table};
 
 mod swipl;
 
@@ -33,12 +33,12 @@ fn text(state: &State<(), Declaration>) -> String {
     join(&*state[&()])
 }
 
-/// Every version of the rules is proved.
+/// A version of the rules that is not proved is in conflict.
 fn proved(state: &State<(), Declaration>, _: &&str) -> Result<(), Vec<Diag>> {
     check(&text(state), Mode::Strict).map(|_| ())
 }
 
-/// Each version of the data says which rules accepted it. Here, an unknown input is an error.
+/// Each version of the data says which rules accepted it. Here, an unknown input is a conflict.
 struct Note {
     rules: Rc<Rules>,
 }
@@ -62,7 +62,7 @@ fn clients(rules: &Rules, rows: &[(&str, &str)]) -> (String, Table<Row>) {
 
 #[test]
 fn the_rules_and_the_data_have_their_own_time() {
-    let mut rules = History::start(proved, "main", program(FIRST), "first", Time(10)).unwrap();
+    let mut rules = History::start(proved, "main", program(FIRST), "first", Time(10));
     let at = |rules: &History<_, _, _, _>, branch, time| {
         let id = rules.as_of(branch, Time(time)).unwrap().unwrap();
         Rc::new(Rules::new(&text(&rules.state(id).unwrap())).unwrap())
@@ -70,12 +70,17 @@ fn the_rules_and_the_data_have_their_own_time() {
 
     let r = at(&rules, "main", 10);
     let start = [clients(&r, &[("c42", "Standard")])];
-    let mut data = History::start(accepted, "main", start, Note { rules: r }, Time(10)).unwrap();
+    let mut data = History::start(accepted, "main", start, Note { rules: r }, Time(10));
     let r = at(&rules, "main", 20);
     data.commit("main", [clients(&r, &[("c42", "Vip")])], Note { rules: r.clone() }, Time(20))
         .unwrap();
-    let typo = data.commit("main", [table("clients".into(), [])], Note { rules: r }, Time(20));
-    assert_eq!(typo, Err(Refused::Broken(vec![Invalid::NotAnInput("clients".into())])));
+    data.branch("typo", data.tip("main").unwrap()).unwrap();
+    let wrong = [table("clients".to_string(), [])];
+    let id = data.commit("typo", wrong, Note { rules: r.clone() }, Time(20)).unwrap();
+    let conflict = data.version(id).unwrap().conflict.clone();
+    assert_eq!(conflict, Some(vec![Invalid::NotAnInput("clients".into())]));
+    let id = data.remove("typo", &"clients".to_string(), Note { rules: r }, Time(20)).unwrap();
+    assert_eq!(data.version(id).unwrap().conflict, None);
 
     // At 30, Vip customers get more. A draft, never merged, gives something to everyone.
     let second = FIRST.replace("rate(Vip) = 10", "rate(Vip) = 15");
@@ -90,9 +95,11 @@ fn the_rules_and_the_data_have_their_own_time() {
     let third = third.replace("| rate(Standard) = 0", "| rate(Standard) = 0\n| rate(Staff) = 20");
     rules.commit("main", program(&third), "staff", Time(40)).unwrap();
     let r = at(&rules, "main", 50);
-    let incomplete =
-        data.commit("main", [clients(&r, &[("c42", "Vip")])], Note { rules: r.clone() }, Time(50));
-    assert_eq!(incomplete, Err(Refused::Broken(vec![Invalid::Missing("blocked".into())])));
+    let id = data
+        .commit("main", [clients(&r, &[("c42", "Vip")])], Note { rules: r.clone() }, Time(45))
+        .unwrap();
+    let conflict = data.version(id).unwrap().conflict.clone();
+    assert_eq!(conflict, Some(vec![Invalid::Missing("blocked".into())]));
     let tables = [clients(&r, &[("c42", "Vip")]), table("blocked".into(), [])];
     data.commit("main", tables, Note { rules: r.clone() }, Time(50)).unwrap();
     data.commit("main", [clients(&r, &[("c42", "Staff")])], Note { rules: r }, Time(60)).unwrap();
@@ -118,24 +125,26 @@ fn the_rules_and_the_data_have_their_own_time() {
     expect(("draft", 30), 10, "5");
     // The old rules do not know `blocked`, and do not need it.
     expect(("main", 30), 50, "15");
+    // A version in conflict with its own rules can suit others: what counts is the pair.
+    expect(("main", 30), 45, "15");
     // These cannot be combined, and the answer says why.
     expect(("main", 40), 20, "there is no data for `blocked`");
     expect(("main", 30), 60, "`client` cannot contain client(\"c42\", Staff)");
 }
 
 /// Rules merge like data, one declaration at a time. What the compiler and the proofs
-/// refuse is a conflict.
+/// refuse is a conflict, recorded with the messages.
 #[test]
 fn rules_merge_by_declaration() {
     let merge = |ours: &str, theirs: &str| {
-        let mut h = History::start(proved, "main", program(FIRST), "", Time(0)).unwrap();
+        let mut h = History::start(proved, "main", program(FIRST), "", Time(0));
         h.branch("draft", h.tip("main").unwrap()).unwrap();
         h.commit("main", program(ours), "", Time(1)).unwrap();
         h.commit("draft", program(theirs), "", Time(1)).unwrap();
-        match h.merge("main", "draft", "", Time(2)) {
-            Ok(id) => Ok(text(&h.state(id.unwrap()).unwrap())),
-            Err(Refused::Broken(diags)) => Err(diags[0].message.clone()),
-            Err(other) => panic!("{other:?}"),
+        let id = h.merge("main", "draft", "", Time(2)).unwrap().unwrap();
+        match &h.version(id).unwrap().conflict {
+            None => Ok(text(&h.state(id).unwrap())),
+            Some(diags) => Err(diags[0].message.clone()),
         }
     };
     let fifteen = FIRST.replace("rate(Vip) = 10", "rate(Vip) = 15");

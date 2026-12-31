@@ -3,7 +3,7 @@
 //! This crate knows nothing about Herbrand: a table has a name `K` and contains rows `T`,
 //! and all it asks of them is an order. The caller also brings:
 //!
-//! - an [`Invariant`], which every version satisfies;
+//! - an [`Invariant`], which tells whether a version is in conflict;
 //! - a note `N` for each version, such as its author and its sources;
 //! - the time: there is no clock here, so the same calls always give the same history.
 //!
@@ -15,17 +15,23 @@
 //!     true => Ok(()),
 //!     false => Err("too many rows"),
 //! };
-//! let mut h = History::start(small, "main", [table("t", [1])], "first", Time(10)).unwrap();
+//! let mut h = History::start(small, "main", [table("t", [1])], "first", Time(10));
 //! h.commit("main", [table("t", [1, 2])], "second", Time(20)).unwrap();
+//! h.commit("main", [table("t", [1, 2, 3])], "third", Time(30)).unwrap();
 //!
-//! let before = h.as_of("main", Time(15)).unwrap().unwrap();
-//! assert_eq!(h.version(before).unwrap().note, "first");
-//! assert!(h.commit("main", [table("t", [1, 2, 3])], "third", Time(30)).is_err());
+//! let note = |id: Option<_>| h.version(id.unwrap()).unwrap().note;
+//! assert_eq!(note(h.as_of("main", Time(15)).unwrap()), "first");
+//!
+//! let last = h.as_of("main", Time(40)).unwrap().unwrap();
+//! assert_eq!(h.version(last).unwrap().conflict, Some("too many rows"));
+//! assert_eq!(note(h.valid_as_of("main", Time(40)).unwrap()), "second");
 //! ```
 //!
 //! # What always holds
 //!
-//! 1. Every version satisfies the invariant. A refused operation changes nothing.
+//! 1. A version that breaks the invariant is recorded, with the reason: it is a conflict,
+//!    and a later version can solve it. So a merge never fails. **Whoever reads a version
+//!    must look at [`Version::conflict`]**; [`History::valid_as_of`] skips the conflicts.
 //! 2. A version never changes. [`History::compress`] changes how it is kept, not what it
 //!    says. Only [`History::prune`] loses versions, and a question about what was lost is
 //!    refused, never answered wrongly.
@@ -58,7 +64,7 @@ pub fn table<K, T: Ord>(name: K, rows: impl IntoIterator<Item = T>) -> (K, Table
     (name, Arc::new(rows.into_iter().collect()))
 }
 
-/// What every version must satisfy. A function from a state and a note to a result is one.
+/// What a version must satisfy, or it is in conflict. A function from a state and a note to a result is one.
 ///
 /// The note can say what the state is checked against, when this changes with time.
 pub trait Invariant<K, T, N> {
@@ -79,12 +85,14 @@ impl<K, T, N, E, F: Fn(&State<K, T>, &N) -> Result<(), E>> Invariant<K, T, N> fo
 pub struct Id(usize);
 
 #[derive(Debug, Clone)]
-pub struct Version<K, T, N> {
+pub struct Version<K, T, N, E> {
     /// None for the first version, two for a merge. The first one is where the branch was.
     /// After [`History::prune`], the closest versions that are left, for the oldest ones.
     pub parents: Vec<Id>,
     pub time: Time,
     pub note: N,
+    /// Why the invariant does not hold, if so. It was checked when the version was recorded.
+    pub conflict: Option<E>,
     /// Read with [`History::state`].
     tables: BTreeMap<K, Kept<T>>,
     /// The number of first parents when it was recorded.
@@ -105,9 +113,7 @@ const WHOLE_EVERY: usize = 32;
 
 /// Why an operation is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refused<E> {
-    /// The invariant does not hold.
-    Broken(E),
+pub enum Refused {
     UnknownBranch(String),
     BranchExists(String),
     UnknownVersion(Id),
@@ -120,15 +126,11 @@ pub enum Refused<E> {
         last: Time,
         given: Time,
     },
-    /// The branches were merged into each other in two ways, so there is no single version
-    /// to compare them with. Merging one of the older versions first solves this.
-    NoSingleAncestor,
 }
 
-impl<E: fmt::Display> fmt::Display for Refused<E> {
+impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refused::Broken(e) => write!(f, "{e}"),
             Refused::UnknownBranch(b) => write!(f, "there is no branch `{b}`"),
             Refused::BranchExists(b) => write!(f, "the branch `{b}` already exists"),
             Refused::UnknownVersion(id) => write!(f, "there is no version {}", id.0),
@@ -138,12 +140,11 @@ impl<E: fmt::Display> fmt::Display for Refused<E> {
             Refused::TimeGoesBack { last, given } => {
                 write!(f, "the time {} is before {}, the time of a parent", given.0, last.0)
             }
-            Refused::NoSingleAncestor => write!(f, "the branches have no single common ancestor"),
         }
     }
 }
 
-impl<E: fmt::Debug + fmt::Display> std::error::Error for Refused<E> {}
+impl std::error::Error for Refused {}
 
 /// The rows of one table that differ between two versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,10 +174,10 @@ pub struct Pruned {
 }
 
 #[derive(Clone)]
-pub struct History<K, T, N, I> {
+pub struct History<K, T, N, I: Invariant<K, T, N>> {
     invariant: I,
     /// A version comes after its parents.
-    versions: BTreeMap<Id, Version<K, T, N>>,
+    versions: BTreeMap<Id, Version<K, T, N, I::Error>>,
     /// The next version. A number is never used twice, even after a pruning.
     next: Id,
     branches: BTreeMap<String, Id>,
@@ -192,7 +193,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         tables: impl IntoIterator<Item = (K, Table<T>)>,
         note: N,
         time: Time,
-    ) -> Result<Self, Refused<I::Error>> {
+    ) -> Self {
         let mut history = History {
             invariant,
             versions: BTreeMap::new(),
@@ -200,12 +201,12 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
             branches: BTreeMap::new(),
             forgotten: None,
         };
-        history.record(branch, vec![], tables.into_iter().collect(), note, time)?;
-        Ok(history)
+        history.record(branch, vec![], tables.into_iter().collect(), note, time);
+        history
     }
 
     /// A new branch, which starts at an existing version.
-    pub fn branch(&mut self, name: &str, at: Id) -> Result<(), Refused<I::Error>> {
+    pub fn branch(&mut self, name: &str, at: Id) -> Result<(), Refused> {
         if self.branches.contains_key(name) {
             return Err(Refused::BranchExists(name.into()));
         }
@@ -221,17 +222,17 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
     }
 
     /// The last version of a branch.
-    pub fn tip(&self, branch: &str) -> Result<Id, Refused<I::Error>> {
+    pub fn tip(&self, branch: &str) -> Result<Id, Refused> {
         self.branches.get(branch).copied().ok_or_else(|| Refused::UnknownBranch(branch.into()))
     }
 
     /// `None` when it was pruned.
-    pub fn version(&self, id: Id) -> Option<&Version<K, T, N>> {
+    pub fn version(&self, id: Id) -> Option<&Version<K, T, N, I::Error>> {
         self.versions.get(&id)
     }
 
     /// For a version that is known to be there.
-    fn get(&self, id: Id) -> &Version<K, T, N> {
+    fn get(&self, id: Id) -> &Version<K, T, N, I::Error> {
         &self.versions[&id]
     }
 
@@ -296,12 +297,12 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         }
     }
 
-    fn change(&mut self, id: Id) -> &mut Version<K, T, N> {
+    fn change(&mut self, id: Id) -> &mut Version<K, T, N, I::Error> {
         self.versions.get_mut(&id).expect("the version is there")
     }
 
     /// What [`History::prune`] would lose with the same arguments. Changes nothing.
-    pub fn prune_dry_run(&self, main: &str, before: Time) -> Result<Pruned, Refused<I::Error>> {
+    pub fn prune_dry_run(&self, main: &str, before: Time) -> Result<Pruned, Refused> {
         // What was recorded since the limit, and what each of these versions started from:
         // it was still true at the limit.
         let mut kept = BTreeSet::from([self.tip(main)?]);
@@ -312,7 +313,16 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         // And where two of these versions part, or a later merge would start from a wrong
         // ancestor. `below` has the closest version that is kept among the descendants.
         let mut below: BTreeMap<Id, Id> = BTreeMap::new();
+        // Behind an old conflict, the last valid version of the branch, for `valid_as_of`.
+        let mut searched: BTreeSet<Id> = BTreeSet::new();
         for (id, version) in self.versions.iter().rev() {
+            if searched.contains(id) && version.conflict.is_none() {
+                kept.insert(*id);
+            }
+            let old = kept.contains(id) && version.time < before;
+            if version.conflict.is_some() && (old || searched.contains(id)) {
+                searched.extend(version.parents.first());
+            }
             let closest = if kept.contains(id) { *id } else { *below.get(id).unwrap_or(id) };
             if !kept.contains(&closest) {
                 continue;
@@ -337,14 +347,15 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
     /// Forgets what was recorded before a time. This cannot be undone:
     /// [`History::prune_dry_run`] tells what would be lost.
     ///
-    /// - From this time on, [`History::as_of`] gives the same answers. Before it, it refuses.
+    /// - From this time on, [`History::as_of`] and [`History::valid_as_of`] give the same
+    ///   answers. Before it, they refuse.
     /// - A branch whose last version is lost is deleted, even if it was never merged. The
     ///   branch `main` never is: its last version stays, however old.
     /// - The other branches merge as before.
     ///
-    /// So some older versions stay: those that were still current at this time, and those
-    /// where the branches part.
-    pub fn prune(&mut self, main: &str, before: Time) -> Result<Pruned, Refused<I::Error>> {
+    /// So some older versions stay: those that were still current at this time, those where
+    /// the branches part, and the last valid one behind a conflict.
+    pub fn prune(&mut self, main: &str, before: Time) -> Result<Pruned, Refused> {
         let pruned = self.prune_dry_run(main, before)?;
         if pruned.versions.is_empty() {
             return Ok(pruned);
@@ -396,40 +407,51 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         .sum()
     }
 
-    /// Replaces the tables that are given, and keeps the others as they are.
+    /// Replaces the tables that are given, and keeps the others as they are. The result may
+    /// be in conflict, or solve one.
     pub fn commit(
         &mut self,
         branch: &str,
         tables: impl IntoIterator<Item = (K, Table<T>)>,
         note: N,
         time: Time,
-    ) -> Result<Id, Refused<I::Error>> {
+    ) -> Result<Id, Refused> {
         let tip = self.tip(branch)?;
+        self.not_before(&[tip], time)?;
         let mut state = self.tables(tip);
         state.extend(tables);
-        self.record(branch, vec![tip], state, note, time)
+        Ok(self.record(branch, vec![tip], state, note, time))
+    }
+
+    /// Takes a table away, as if it was never given. To only empty it, commit it without rows.
+    pub fn remove(&mut self, branch: &str, name: &K, note: N, time: Time) -> Result<Id, Refused> {
+        let tip = self.tip(branch)?;
+        self.not_before(&[tip], time)?;
+        let mut state = self.tables(tip);
+        state.remove(name);
+        Ok(self.record(branch, vec![tip], state, note, time))
     }
 
     /// Brings into a branch what another one changed since their common ancestor. `None`
     /// when there is nothing to bring.
     ///
-    /// A row that one side added or removed is added or removed. This never fails by itself:
-    /// a conflict is a result that breaks the invariant.
+    /// A row that one side added or removed is added or removed, so there is always a result.
+    /// It is in conflict when it breaks the invariant, whether or not the branches do.
     pub fn merge(
         &mut self,
         into: &str,
         from: &str,
         note: N,
         time: Time,
-    ) -> Result<Option<Id>, Refused<I::Error>> {
+    ) -> Result<Option<Id>, Refused> {
         let (ours, theirs) = (self.tip(into)?, self.tip(from)?);
-        let base = self.common_ancestor(ours, theirs).ok_or(Refused::NoSingleAncestor)?;
-        if base == theirs {
+        let (a, b) = (self.ancestors(ours), self.ancestors(theirs));
+        if a.contains(&theirs) {
             return Ok(None);
         }
-        let [base, a, b] = [base, ours, theirs].map(|id| self.tables(id));
-        let state = merged(&base, &a, &b);
-        self.record(into, vec![ours, theirs], state, note, time).map(Some)
+        self.not_before(&[ours, theirs], time)?;
+        let state = merged(&self.base(&a, &b), &self.tables(ours), &self.tables(theirs));
+        Ok(Some(self.record(into, vec![ours, theirs], state, note, time)))
     }
 
     /// What a branch contained at a given time: its last version that is not after it.
@@ -437,7 +459,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
     ///
     /// What came from another branch counts from the merge, not from the day it was written
     /// there. Before a branch existed, this is what the branch it comes from contained.
-    pub fn as_of(&self, branch: &str, time: Time) -> Result<Option<Id>, Refused<I::Error>> {
+    pub fn as_of(&self, branch: &str, time: Time) -> Result<Option<Id>, Refused> {
         let mut log = self.log(branch)?;
         if let Some(before) = self.forgotten.filter(|before| time < *before) {
             return Err(Refused::Forgotten { before });
@@ -445,9 +467,18 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         Ok(log.find(|id| self.get(*id).time <= time))
     }
 
+    /// The last version of a branch that is not after a time and not in conflict. It can be
+    /// older than what [`History::as_of`] gives: whoever uses it should say so.
+    pub fn valid_as_of(&self, branch: &str, time: Time) -> Result<Option<Id>, Refused> {
+        let last = self.as_of(branch, time)?;
+        // Not `log`, which stops at the limit of a pruning.
+        let mut before = std::iter::successors(last, |id| self.get(*id).parents.first().copied());
+        Ok(before.find(|id| self.get(*id).conflict.is_none()))
+    }
+
     /// The versions that a branch went through, the last one first. After a pruning, it
     /// ends with the one that was current at the limit.
-    pub fn log(&self, branch: &str) -> Result<impl Iterator<Item = Id>, Refused<I::Error>> {
+    pub fn log(&self, branch: &str) -> Result<impl Iterator<Item = Id>, Refused> {
         let tip = self.tip(branch)?;
         Ok(std::iter::successors(Some(tip), |id| {
             let version = self.get(*id);
@@ -474,6 +505,13 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         Some(out)
     }
 
+    fn not_before(&self, parents: &[Id], time: Time) -> Result<(), Refused> {
+        match parents.iter().map(|p| self.get(*p).time).max() {
+            Some(last) if time < last => Err(Refused::TimeGoesBack { last, given: time }),
+            _ => Ok(()),
+        }
+    }
+
     /// The only place where a version is added and a branch moves.
     fn record(
         &mut self,
@@ -482,19 +520,15 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         state: State<K, T>,
         note: N,
         time: Time,
-    ) -> Result<Id, Refused<I::Error>> {
-        if let Some(last) = parents.iter().map(|p| self.get(*p).time).max()
-            && time < last
-        {
-            return Err(Refused::TimeGoesBack { last, given: time });
-        }
-        self.invariant.check(&state, &note).map_err(Refused::Broken)?;
+    ) -> Id {
+        let conflict = self.invariant.check(&state, &note).err();
         let id = self.next;
         self.next = Id(id.0 + 1);
         let depth = parents.first().map_or(0, |p| self.get(*p).depth + 1);
-        self.versions.insert(id, Version { parents, time, note, tables: whole(state), depth });
+        let tables = whole(state);
+        self.versions.insert(id, Version { parents, time, note, conflict, tables, depth });
         self.branches.insert(branch.into(), id);
-        Ok(id)
+        id
     }
 
     /// The version and all those it comes from.
@@ -509,11 +543,27 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         found
     }
 
-    /// The common ancestor that comes from all the others, if there is one.
-    fn common_ancestor(&self, a: Id, b: Id) -> Option<Id> {
-        let common: BTreeSet<Id> = &self.ancestors(a) & &self.ancestors(b);
-        let last = *common.last()?;
-        common.is_subset(&self.ancestors(last)).then_some(last)
+    /// What two sides, given with all their ancestors, have in common.
+    ///
+    /// It is their last common ancestor. There are several when branches were merged into
+    /// each other in a crossed way: then it is the merge of these ancestors, which is not
+    /// recorded.
+    fn base(&self, a: &BTreeSet<Id>, b: &BTreeSet<Id>) -> State<K, T> {
+        let mut common = a & b;
+        let mut result: Option<(State<K, T>, BTreeSet<Id>)> = None;
+        while let Some(last) = common.last().copied() {
+            let ancestors = self.ancestors(last);
+            common = &common - &ancestors;
+            let state = self.tables(last);
+            result = Some(match result {
+                None => (state, ancestors),
+                Some((other, others)) => {
+                    let base = self.base(&others, &ancestors);
+                    (merged(&base, &other, &state), &others | &ancestors)
+                }
+            });
+        }
+        result.expect("every version comes from the first one").0
     }
 }
 
@@ -521,7 +571,8 @@ fn whole<K: Ord, T>(state: State<K, T>) -> BTreeMap<K, Kept<T>> {
     state.into_iter().map(|(name, rows)| (name, Kept::Whole(rows))).collect()
 }
 
-/// Keeps what both sides have, and what one side added.
+/// Keeps what both sides have, and what one side added. The same goes for a whole table; if
+/// one side takes it away and the other changes it, the changes are kept.
 fn merged<K: Ord + Clone, T: Ord + Clone>(
     base: &State<K, T>,
     a: &State<K, T>,
@@ -530,18 +581,19 @@ fn merged<K: Ord + Clone, T: Ord + Clone>(
     let none = Arc::new(BTreeSet::new());
     let names: BTreeSet<&K> = a.keys().chain(b.keys()).collect();
     let merge = |name: &K| {
-        let [base, a, b] = [base, a, b].map(|s| s.get(name).unwrap_or(&none));
+        let [base, a, b] = [base, a, b].map(|s| s.get(name));
         if b == base || a == b {
-            return a.clone();
+            return a.cloned();
         }
         if a == base {
-            return b.clone();
+            return b.cloned();
         }
+        let [base, a, b] = [base, a, b].map(|t| t.unwrap_or(&none));
         let kept = a.union(b).filter(|x| match (a.contains(x), b.contains(x)) {
             (true, true) => true,
             _ => !base.contains(x),
         });
-        Arc::new(kept.cloned().collect())
+        Some(Arc::new(kept.cloned().collect()))
     };
-    names.into_iter().map(|name| (name.clone(), merge(name))).collect()
+    names.into_iter().filter_map(|name| Some((name.clone(), merge(name)?))).collect()
 }

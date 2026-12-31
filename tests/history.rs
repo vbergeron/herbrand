@@ -4,7 +4,7 @@
 
 use herbrand::data::Row;
 use herbrand::rules::{Invalid, Rules, World};
-use herbrand_history::{History, Refused, State, Time, table};
+use herbrand_history::{History, State, Time, table};
 
 mod swipl;
 
@@ -33,23 +33,27 @@ fn a_program_and_a_history_fit_together() {
     };
     let accepted = |s: &State<String, Row>, _: &&str| world(&rules, s).map(|_| ());
 
-    let missing = History::start(accepted, "main", [clients(&[])], "crm", Time(0)).err();
-    assert_eq!(missing, Some(Refused::Broken(vec![Invalid::Missing("visit".into())])));
+    let h = History::start(accepted, "main", [clients(&[])], "crm", Time(0));
+    let first = h.version(h.tip("main").unwrap()).unwrap();
+    assert_eq!(first.conflict, Some(vec![Invalid::Missing("visit".into())]));
 
     let start = [clients(&[("c42", "Standard")]), table("visit".to_string(), [])];
-    let mut h = History::start(accepted, "main", start, "crm, web", Time(10)).unwrap();
+    let mut h = History::start(accepted, "main", start, "crm, web", Time(10));
     h.branch("promo", h.tip("main").unwrap()).unwrap();
     h.commit("main", [clients(&[("c42", "Vip")])], "crm", Time(20)).unwrap();
     h.commit("promo", [clients(&[("c42", "Partner")])], "by hand", Time(20)).unwrap();
 
     // The program says that a customer has one segment: this is what a conflict is.
-    let Err(Refused::Broken(conflict)) = h.merge("main", "promo", "", Time(30)) else {
-        panic!("two segments for one customer")
-    };
+    let merge = h.merge("main", "promo", "", Time(30)).unwrap().unwrap();
     assert_eq!(
-        conflict[0].to_string(),
+        h.version(merge).unwrap().conflict.as_ref().unwrap()[0].to_string(),
         r#"`one_segment` is broken by the data: c = "c42", s = Partner, t = Vip"#
     );
+    // Nobody can ask it a question, but the last valid version is still there.
+    assert!(world(&rules, &h.state(merge).unwrap()).is_err());
+    assert_eq!(h.valid_as_of("main", Time(30)), h.as_of("main", Time(25)));
+    h.commit("main", [clients(&[("c42", "Partner")])], "solved", Time(40)).unwrap();
+    assert_eq!(h.valid_as_of("main", Time(40)), h.as_of("main", Time(40)));
 
     if !swipl::available() {
         return;
@@ -64,5 +68,6 @@ fn a_program_and_a_history_fit_together() {
     };
     assert_eq!(ask("main", 15), "c = \"c42\", s = Standard, r = 0\n");
     assert_eq!(ask("main", 25), "c = \"c42\", s = Vip, r = 10\n");
+    assert_eq!(ask("main", 40), "c = \"c42\", s = Partner, r = 0\n");
     assert_eq!(ask("promo", 25), "c = \"c42\", s = Partner, r = 0\n");
 }

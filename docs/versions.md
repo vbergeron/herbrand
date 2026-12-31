@@ -1,7 +1,9 @@
 # Versions of the rules and of the data
 
 Status: the owner wants to **choose the time of the rules and the time of the data
-separately**. How is **proposed** here. A prototype works in memory: `tests/versions.rs`.
+separately**, and has decided that **a conflict is recorded**, not refused, and that a question
+about a version in conflict is an error. The rest is **proposed** here. A prototype works in
+memory: `tests/versions.rs`.
 
 ## Two histories
 
@@ -15,7 +17,7 @@ data history   ── as of d ──> rows ─────┘
 | --- | --- | --- |
 | Contains | Types, inputs, facts, `given`, rules, laws | The rows of each `input` |
 | A row is | A declaration | A row |
-| A version satisfies | The checks, and the proof of every law | The types and each `given`, of the rules named in its note |
+| A valid version satisfies | The checks, and the proof of every law | The types and each `given`, of the rules named in its note |
 | A conflict is | Two declarations of the same name, or a law that is no longer proved | A broken `given` |
 
 Both use the crate `history/`, which still knows nothing about either. The static data of the
@@ -33,7 +35,8 @@ order of the declarations has no meaning, except that a law uses those proved be
 So rules merge like rows. Two branches that change two different rules merge. If they change
 the same one, the result declares it twice, and the compiler refuses it. If one raises a rate
 and the other adds a law that limits it, the texts do not conflict but the proof fails: a
-merge of texts, as in Git, would have accepted it.
+merge of texts, as in Git, would have accepted it. The merge is recorded with these messages,
+and a later version solves the conflict.
 
 The layout between declarations is lost: `join` always writes them in the same order. The
 comments stay with the declaration below them.
@@ -68,24 +71,32 @@ A version of the data is accepted by some rules, and its note says which. This i
 invariant of `history/` also receives the note. Without it, the first rules would judge the
 data forever.
 
+New rules that refuse the current data are recorded too. The question "now, now" is then an
+error until the data follows, and nothing waits for anything else.
+
 ## To decide
 
-1. **New rules that refuse the current data.** At the time of such a commit, "now, now" has no
-   answer. Proposed: accept the commit, on a branch, and refuse to merge it into the main one
-   until the current data is accepted. The two histories do not know each other, so this check
-   belongs to the code that will own both.
-2. **Inputs that the rules do not know.** Proposed: ignore them when a question combines two
-   times, because rules that do not mention them cannot depend on them. Otherwise each new
-   input would make old rules useless. When data is written, an unknown input stays an error:
-   it is probably a mistake in a name.
-3. **Data that no longer has the right shape.** Proposed: refuse, for now. Later, a rule could
-   compute the old shape from the new one. A default value would be a guess.
-4. **The date when a rule applies.** "As of" is the time when a rule was recorded. A rate
-   decided in December and valid from January has two dates. Proposed: put the second one in
-   the domain, as a `fact` with a date, once dates exist.
-5. **What a version of the rules must satisfy.** Proposed: every law is proved on the main
-   branch, as with `--strict`; drafts only need to compile. `history/` has one invariant for
-   all branches today, so this needs the name of the branch in the note.
+1. **Rules with a law that is not proved.** Can they answer questions? Proposed: yes, with a
+   warning, because a law does not change what the rules compute; this is what `herbrand query`
+   does today. They are in conflict all the same, so the last valid version is one where
+   everything is proved. Rules that do not compile answer nothing.
+2. **Valid rules and valid data that do not fit together.** "The last valid version" does not
+   say which of the two goes back. Proposed: neither. The error says what does not fit, and the
+   person chooses the two times.
+   The reverse exists: data in conflict with its own rules can satisfy others. Proposed: what
+   counts is the pair, so this question has an answer.
+3. **Inputs that the rules do not know.** Proposed: ignore them when a question combines two
+   times, because rules that do not mention them cannot depend on them. When data is written,
+   an unknown input is a conflict: it is probably a mistake in a name.
+4. **A journal of operations**, as in Jujutsu, to undo a merge. Proposed: later, with the
+   storage. Pruning would stay impossible to undo.
+
+Later, because they need something else first:
+
+- Data that no longer has the right shape is refused. A rule could compute the old shape from
+  the new one. A default value would be a guess.
+- "As of" is the time when a rule was recorded. A rate decided in December and valid from
+  January has two dates. The second one could be a column of a `fact`, once dates exist.
 
 ## What it changes for storage and the index
 
