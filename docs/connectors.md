@@ -3,7 +3,9 @@
 Status: **proposed**, except this, **decided** by the owner:
 
 - loading data comes before the proofs of promises;
-- the data has a history with branches, as in Git;
+- the data has a history with branches, as in Git, with the time of each version, and one can
+  ask for the data "as of" a time;
+- this history is a brick of its own, separate from the rest of the code: `history/`;
 - the inputs of one program can come from different sources;
 - the Rust API that creates values comes first, and does not depend on any source. A first
   version is in `src/data.rs`.
@@ -62,12 +64,19 @@ Not covered: the Prolog emitter does not write these symbols yet.
 
 ## History
 
+**Implemented** in memory, in the crate `history/`. It does not depend on Herbrand, nor
+Herbrand on it: the compiler guarantees it. It stores sets of anything that has an order, and
+receives three things from its caller: what every version must satisfy, a note for each
+version, and the time. `tests/history.rs` puts the two together, with each `given` as what must
+be satisfied. The table below is that use of it.
+
 | Git | Herbrand |
 | --- | --- |
 | Blob | A row |
 | Tree | A world: for each `input`, a set of rows |
 | Commit | A world that was checked, its parents, and where each input came from |
-| Branch | A name for a commit |
+| Branch | A name for a commit, which only moves forward |
+| `git merge --no-ff` | The only way to merge |
 
 - **A commit is a world that satisfies the types and each `given`.** Anything else is refused.
   So the proved laws hold at every commit, on every branch.
@@ -78,6 +87,21 @@ Not covered: the Prolog emitter does not write these symbols yet.
   a `given` between them is checked.
 - **A difference is made of rows**, added and removed. The same question at two commits shows
   what changed for the business.
+
+### Time
+
+`as_of("main", t)` is what `main` contained at the time `t`: its last commit that is not later.
+
+- **A merge counts from the day of the merge.** Data written on a draft at 10 and merged at 30
+  was not in `main` at 20. This is why there is no fast-forward: it would rewrite the past of
+  the branch.
+- **Time never goes back** along a branch. Otherwise "as of" would have two answers. A clock
+  that jumps back is an error, not a silent reordering.
+- **The caller gives the time**, so a test or a replay always gives the same history.
+
+This is the time when a version was *recorded*. The date from which a price *applies* is
+another notion, and belongs to the data, as a column that rules can read. Mixing them is a
+classic mistake: a price corrected today may apply from last month.
 
 ### Merging
 
@@ -96,6 +120,9 @@ and nothing to configure. If no `given` forbids two segments, both rows are kept
 what the program said. The price is that a missing `given` is silent here: the difference must
 be shown.
 
+Two branches merged into each other in a crossed way have no single common ancestor. This is
+refused, instead of choosing one.
+
 ### Open
 
 - What a commit means after the types or a `given` changed. Proposed: a commit names the
@@ -105,7 +132,7 @@ be shown.
 ### Storage
 
 The history needs little: write a value under its hash, read it, and move a branch in one
-step. **Proposed**: a small interface in Rust, first in memory, then on disk.
+step. Today it is only in memory. **Proposed** for the disk:
 
 | Option | For | Against |
 | --- | --- | --- |
@@ -242,11 +269,12 @@ error: this question needs the rows of `client`
 | Step | Result | Done when |
 | --- | --- | --- |
 | 0 | Values, in `src/data.rs` | Done: `tests/data.rs` |
+| 0b | Commits, branches, merges and time, in memory, in `history/` | Done: random histories in `history/tests` |
 | 1 | The error above | No query answers `no` for lack of data |
 | 2 | Symbols between quotes, in queries and answers | An answer can be pasted into the next question |
 | 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
 | 4 | Each `given` checked | Random data: the same verdict as the reference evaluator |
-| 4b | Commits, branches, differences and merges, in memory | Random histories: every commit satisfies each `given`, and merging twice changes nothing |
+| 4b | Use the history from the commands | "As of" in `query` |
 | 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
 | 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |
 

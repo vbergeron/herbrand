@@ -1,0 +1,8 @@
+[package]
+name = "herbrand-history"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Versions of a set of tables, with branches, merges and time"
+
+[dependencies]

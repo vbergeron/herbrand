@@ -37,10 +37,10 @@ if wanted formal && has coqc "the model of the kernel is not checked"; then
 fi
 if wanted rust; then
     has swipl "the tests that run Prolog are skipped"
-    step format cargo fmt --check
-    step clippy cargo clippy --quiet --all-targets -- -D warnings
+    step format cargo fmt --all --check
+    step clippy cargo clippy --quiet --workspace --all-targets -- -D warnings
     # Without --no-fail-fast, a failure would hide those of the next files.
-    step tests cargo test --quiet --no-fail-fast
+    step tests cargo test --quiet --workspace --no-fail-fast
 fi
 if wanted book && has typst "the book is not compiled"; then
     step book typst compile --ignore-system-fonts book/herbrand.typ /dev/null --format pdf

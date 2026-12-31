@@ -40,6 +40,9 @@ change what the rules compute. A rule that breaks its promise is always refused.
 `--explain` shows where a missing proof stops: what is known, and what is still
 to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs.md).
 
+The crate `history/` keeps versions of data. It knows nothing about the language: see
+[connectors.md](connectors.md#history).
+
 ## Emitted Prolog
 
 The translation should stay close to one clause per case.
