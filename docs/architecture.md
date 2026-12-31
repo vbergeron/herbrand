@@ -19,6 +19,7 @@ Checking needs no Prolog installation. Running does.
 | `script` | Turns tactics into steps of the kernel | no |
 | `search`, `linear` | Finds proofs and arithmetic certificates | no |
 | `verify` | States the promises and runs the proofs | yes |
+| `data` | Values from outside, checked against the types | yes |
 | `eval` | Reference evaluator and counterexamples | no |
 | `prolog` | Emitter, and the printer of answers | to execute only |
 

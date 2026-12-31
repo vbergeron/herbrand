@@ -2,6 +2,7 @@
 
 pub mod ast;
 pub mod core;
+pub mod data;
 pub mod diag;
 pub mod eval;
 pub mod kernel;
