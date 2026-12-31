@@ -142,11 +142,9 @@ fn the_rules_run_on_these_values() {
         bought("c42", vec![line(1, 7)]),
         bought("Vip", vec![line(2, 10), line(1, -3)]),
     ];
-    let mut world: World =
-        Schema::new(&program).tables().map(|t| (t.name().into(), vec![])).collect();
-    for row in &rows {
-        world.get_mut(row.input()).unwrap().push(row.terms());
-    }
+    let of = |name: &str| rows.iter().filter(|r| r.input() == name).map(Row::terms).collect();
+    let world: World =
+        Schema::new(&program).tables().map(|t| (t.name().into(), of(t.name()))).collect();
     let spent = Evaluator::new(&program).call(&world, "spent", &[None, None]).unwrap();
     let expected = vec![Value::Symbol("Vip".into()).term(), Term::Int(17)];
     assert_eq!(spent, [expected]);

@@ -11,6 +11,7 @@ pub mod linear;
 pub mod lower;
 pub mod parser;
 pub mod prolog;
+pub mod relation;
 pub mod rules;
 pub mod script;
 pub mod search;

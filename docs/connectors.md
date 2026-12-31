@@ -79,9 +79,54 @@ Only `Rules::world` makes a `World`, so no question is ever asked about data tha
 Rows remember neither the program nor its version, so `world` checks their types again. This
 is what makes an old commit safe after the program changed.
 
-**Measured** on the shop of the book, with 32,000 customers and as many orders: 8 s to check
-the data, and 1.2 s for a query. The check is quadratic, because the evaluator reads the whole
-table for each row. An index is needed before 100,000 rows.
+### Checking only what a change touches
+
+**Implemented.** The content is the truth, and the changes say what to check again.
+`World::change` takes the rows added and removed, and works in two steps:
+
+1. **What can be touched.** From the rows that changed, go up through the rules to every tuple
+   that may have appeared or disappeared. A `given` that no such tuple can reach is not checked.
+2. **Check the `given` for these tuples only**, whether they appear in its conditions, under a
+   `not`, or in its conclusion. So removing a customer checks their orders.
+
+The first step ignores the other conditions of a rule, so it can go too wide, and never too
+narrow. A rule that calls itself and depends on an input counts as touched everywhere.
+
+This needs a valid starting point: after a conflict, the check is complete again. Random
+changes, on a program with six kinds of `given`, get the same verdict as a complete check.
+
+`history/` gives these changes to its caller at each version, and accepts them with
+`History::change`. `tests/history.rs` puts the two together, and keeps each valid `World`, so a
+question about it checks nothing.
+
+### Looking up rows
+
+**Implemented** in `src/relation.rs`. A `Relation` holds the rows of an input, and its only
+question is `agreeing`: which rows have these values, where they are known? How it finds them
+is private, so it can change without touching the evaluator.
+
+For each column, it keeps the numbers of the rows, sorted by the value in this column. The rows
+that share a value are next to each other, and a binary search finds them. When several columns
+are known, it takes the one that leaves the fewest rows, and compares the rest.
+
+- The order of a column is made when it is first needed, and is never stored on disk.
+- It costs 4 bytes for each row, and copies no value.
+- Two `World` that share a table share it too, but a table that changes starts again.
+
+Rejected: a hash table for each set of known columns. It needs copies of the values, and one
+more structure for each combination.
+
+**Measured** on the shop of the book, with as many orders as customers. The time follows the
+size of the data:
+
+| Customers | Complete check | One row more | 1,000 rows more |
+| --- | --- | --- | --- |
+| 32,000 | 0.17 s | 0.03 s | 0.05 s |
+| 100,000 | 0.5 s | 0.12 s | 0.14 s |
+| 200,000 | 1.1 s | 0.24 s | 0.27 s |
+
+Before, the complete check of 32,000 customers took 7 s. A query on them takes 1.2 s: this is
+SWI-Prolog, which has its own index, and must read the whole program each time.
 
 ## History
 
@@ -333,7 +378,7 @@ error: this question needs the rows of `client`
 | 1 | The error above | Done: `tests/world.rs` |
 | 2 | Symbols in queries and answers | Done: an answer can be pasted into the next question |
 | 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
-| 4 | Each `given` checked, in Rust | Done, with the reference evaluator. To do: an index |
+| 4 | Each `given` checked, in Rust | Done, with a lookup by column, and only what changes |
 | 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
 | 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
 | 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |

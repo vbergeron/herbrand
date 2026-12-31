@@ -64,12 +64,36 @@ pub fn table<K, T: Ord>(name: K, rows: impl IntoIterator<Item = T>) -> (K, Table
     (name, Arc::new(rows.into_iter().collect()))
 }
 
-/// What a version must satisfy, or it is in conflict. A function from a state and a note to a result is one.
+/// What a version must satisfy, or it is in conflict. A function from a state and a note to
+/// a result is one.
 ///
 /// The note can say what the state is checked against, when this changes with time.
 pub trait Invariant<K, T, N> {
     type Error;
     fn check(&self, state: &State<K, T>, note: &N) -> Result<(), Self::Error>;
+
+    /// The same answer as `check`, for an invariant that can find it faster from what
+    /// changed. It is also told the version, to remember what it computed.
+    fn check_step(&self, step: &Step<'_, K, T, N, Self::Error>) -> Result<(), Self::Error> {
+        self.check(step.state, step.note)
+    }
+}
+
+/// A version that is about to be recorded.
+pub struct Step<'a, K, T, N, E> {
+    pub id: Id,
+    pub state: &'a State<K, T>,
+    pub note: &'a N,
+    /// `None` for the first version.
+    pub before: Option<Before<'a, K, T, N, E>>,
+}
+
+/// The first parent of a version, and what changed since.
+pub struct Before<'a, K, T, N, E> {
+    pub id: Id,
+    pub note: &'a N,
+    pub conflict: Option<&'a E>,
+    pub changes: BTreeMap<K, Changes<T>>,
 }
 
 impl<K, T, N, E, F: Fn(&State<K, T>, &N) -> Result<(), E>> Invariant<K, T, N> for F {
@@ -117,6 +141,9 @@ pub enum Refused {
     UnknownBranch(String),
     BranchExists(String),
     UnknownVersion(Id),
+    /// A row to add is already there, or a row to remove is not: the changes were computed
+    /// from something else than the last version.
+    NotFromHere,
     /// The versions before this time were pruned.
     Forgotten {
         before: Time,
@@ -133,6 +160,7 @@ impl fmt::Display for Refused {
         match self {
             Refused::UnknownBranch(b) => write!(f, "there is no branch `{b}`"),
             Refused::BranchExists(b) => write!(f, "the branch `{b}` already exists"),
+            Refused::NotFromHere => write!(f, "these changes do not start from the last version"),
             Refused::UnknownVersion(id) => write!(f, "there is no version {}", id.0),
             Refused::Forgotten { before } => {
                 write!(f, "what happened before the time {} is forgotten", before.0)
@@ -203,6 +231,11 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         };
         history.record(branch, vec![], tables.into_iter().collect(), note, time);
         history
+    }
+
+    /// For an invariant that remembers what it computed.
+    pub fn invariant(&self) -> &I {
+        &self.invariant
     }
 
     /// A new branch, which starts at an existing version.
@@ -293,11 +326,11 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
                     }
                 }
             }
-            self.change(id).tables.extend(smaller);
+            self.get_mut(id).tables.extend(smaller);
         }
     }
 
-    fn change(&mut self, id: Id) -> &mut Version<K, T, N, I::Error> {
+    fn get_mut(&mut self, id: Id) -> &mut Version<K, T, N, I::Error> {
         self.versions.get_mut(&id).expect("the version is there")
     }
 
@@ -382,7 +415,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
             }
         }
         for (id, parents, state) in moved {
-            let version = self.change(id);
+            let version = self.get_mut(id);
             version.parents = parents;
             version.tables = whole(state);
         }
@@ -420,6 +453,31 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         self.not_before(&[tip], time)?;
         let mut state = self.tables(tip);
         state.extend(tables);
+        Ok(self.record(branch, vec![tip], state, note, time))
+    }
+
+    /// Adds and removes some rows, and keeps all the others. A table that did not exist is
+    /// created. The changes must be real ones, or nothing is recorded: a source that is
+    /// wrong about what is there is probably late.
+    pub fn change(
+        &mut self,
+        branch: &str,
+        changes: impl IntoIterator<Item = (K, Changes<T>)>,
+        note: N,
+        time: Time,
+    ) -> Result<Id, Refused> {
+        let tip = self.tip(branch)?;
+        self.not_before(&[tip], time)?;
+        let mut state = self.tables(tip);
+        for (name, changes) in changes {
+            let rows = state.entry(name).or_default();
+            if !changes.removed.is_subset(rows) || !changes.added.is_disjoint(rows) {
+                return Err(Refused::NotFromHere);
+            }
+            if changes.len() > 0 {
+                *rows = Arc::new(&(&**rows - &changes.removed) | &changes.added);
+            }
+        }
         Ok(self.record(branch, vec![tip], state, note, time))
     }
 
@@ -490,19 +548,7 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
     /// The tables whose rows differ, from one version to another. A table that only one
     /// version has is there too, even without rows. `None` when a version was pruned.
     pub fn diff(&self, from: Id, to: Id) -> Option<BTreeMap<K, Changes<T>>> {
-        let (from, to) = (self.state(from)?, self.state(to)?);
-        let none = BTreeSet::new();
-        let names: BTreeSet<&K> = from.keys().chain(to.keys()).collect();
-        let mut out = BTreeMap::new();
-        for name in names {
-            let (a, b) = (from.get(name), to.get(name));
-            if a == b {
-                continue;
-            }
-            let (a, b) = (a.map_or(&none, |t| &**t), b.map_or(&none, |t| &**t));
-            out.insert(name.clone(), Changes::between(a, b));
-        }
-        Some(out)
+        Some(differences(&self.state(from)?, &self.state(to)?))
     }
 
     fn not_before(&self, parents: &[Id], time: Time) -> Result<(), Refused> {
@@ -521,8 +567,18 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         note: N,
         time: Time,
     ) -> Id {
-        let conflict = self.invariant.check(&state, &note).err();
         let id = self.next;
+        let before = parents.first().map(|parent| {
+            let version = self.get(*parent);
+            Before {
+                id: *parent,
+                note: &version.note,
+                conflict: version.conflict.as_ref(),
+                changes: differences(&self.tables(*parent), &state),
+            }
+        });
+        let step = Step { id, state: &state, note: &note, before };
+        let conflict = self.invariant.check_step(&step).err();
         self.next = Id(id.0 + 1);
         let depth = parents.first().map_or(0, |p| self.get(*p).depth + 1);
         let tables = whole(state);
@@ -565,6 +621,24 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
         }
         result.expect("every version comes from the first one").0
     }
+}
+
+fn differences<K: Ord + Clone, T: Ord + Clone>(
+    from: &State<K, T>,
+    to: &State<K, T>,
+) -> BTreeMap<K, Changes<T>> {
+    let none = BTreeSet::new();
+    let names: BTreeSet<&K> = from.keys().chain(to.keys()).collect();
+    let mut out = BTreeMap::new();
+    for name in names {
+        let (a, b) = (from.get(name), to.get(name));
+        if a == b {
+            continue;
+        }
+        let (a, b) = (a.map_or(&none, |t| &**t), b.map_or(&none, |t| &**t));
+        out.insert(name.clone(), Changes::between(a, b));
+    }
+    out
 }
 
 fn whole<K: Ord, T>(state: State<K, T>) -> BTreeMap<K, Kept<T>> {

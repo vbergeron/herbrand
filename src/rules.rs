@@ -19,10 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ast;
-use crate::core::{self, Kind, Lit, Program, Ty, TypeDef};
+use crate::core::{self, Kind, Lit, Program, Statement, Ty, TypeDef};
 use crate::data::{Row, Schema, Value};
 use crate::diag::{Diag, Span};
-use crate::eval::{self, Evaluator};
+use crate::eval::{self, Evaluator, GaveUp, Values};
+use crate::relation::Relation;
 use crate::{lower, parser, prolog, statics, types};
 
 /// A program that passed every check that needs no proof.
@@ -35,6 +36,8 @@ pub struct Rules {
 /// their types are right, and every `given` holds. So every law that is proved holds too.
 pub struct World<'a> {
     rules: &'a Rules,
+    tables: BTreeMap<String, BTreeSet<Row>>,
+    /// The same rows, for the evaluator.
     rows: eval::World,
 }
 
@@ -101,25 +104,10 @@ impl Rules {
         tables: impl IntoIterator<Item = (N, R)>,
     ) -> Result<World<'_>, Vec<Invalid>> {
         let mut problems = Vec::new();
-        let mut found: BTreeMap<String, BTreeSet<&Row>> = BTreeMap::new();
+        let mut found: BTreeMap<String, BTreeSet<Row>> = BTreeMap::new();
         for (name, rows) in tables {
-            let name = name.as_ref();
-            let Some(table) = self.schema().table(name) else {
-                problems.push(Invalid::NotAnInput(name.into()));
-                continue;
-            };
-            let types: Vec<&Ty> = table.columns().map(|(_, ty)| ty).collect();
-            let accepted = found.entry(name.into()).or_default();
-            for row in rows {
-                let values = row.values();
-                let fits = row.input() == name
-                    && values.len() == types.len()
-                    && values.iter().zip(&types).all(|(v, ty)| self.fits(v, ty));
-                if fits {
-                    accepted.insert(row);
-                } else {
-                    problems.push(Invalid::WrongRow { input: name.into(), row: row.clone() });
-                }
+            if let Some(rows) = self.accept(name.as_ref(), rows, &mut problems) {
+                found.entry(name.as_ref().into()).or_default().extend(rows);
             }
         }
         for table in self.schema().tables().filter(|t| !found.contains_key(t.name())) {
@@ -128,13 +116,45 @@ impl Rules {
         if !problems.is_empty() {
             return Err(problems);
         }
-        let terms = |rows: BTreeSet<&Row>| rows.into_iter().map(Row::terms).collect();
-        let rows = found.into_iter().map(|(name, rows)| (name, terms(rows))).collect();
+        let rows = found.iter().map(|(name, rows)| (name.clone(), terms(rows))).collect();
         let evaluator = Evaluator::new(&self.core);
+        // No limit: a `given` lists its values from the data, and the rules terminate.
+        self.holds(|given| evaluator.broken(&rows, given, usize::MAX))?;
+        Ok(World { rules: self, tables: found, rows })
+    }
+
+    /// The rows that this `input` can contain. `None` if it is not an `input`.
+    fn accept<'r>(
+        &self,
+        name: &str,
+        rows: impl IntoIterator<Item = &'r Row>,
+        problems: &mut Vec<Invalid>,
+    ) -> Option<BTreeSet<Row>> {
+        let Some(table) = self.schema().table(name) else {
+            problems.push(Invalid::NotAnInput(name.into()));
+            return None;
+        };
+        let types: Vec<&Ty> = table.columns().map(|(_, ty)| ty).collect();
+        let fits = |row: &&Row| {
+            row.input() == name
+                && row.values().len() == types.len()
+                && row.values().iter().zip(&types).all(|(v, ty)| self.fits(v, ty))
+        };
+        let (good, bad): (Vec<&Row>, Vec<&Row>) = rows.into_iter().partition(fits);
+        let wrong = |row: &Row| Invalid::WrongRow { input: name.into(), row: row.clone() };
+        problems.extend(bad.into_iter().map(wrong));
+        Some(good.into_iter().cloned().collect())
+    }
+
+    /// Reports each `given` for which values are found that break it.
+    fn holds(
+        &self,
+        broken: impl Fn(&Statement) -> Result<Option<Values>, GaveUp>,
+    ) -> Result<(), Vec<Invalid>> {
+        let mut problems = Vec::new();
         for given in &self.core.givens {
-            // No limit: a `given` lists its values from the data, and the rules terminate.
             let name = given.name.clone();
-            match evaluator.broken(&rows, &given.statement, usize::MAX) {
+            match broken(&given.statement) {
                 Ok(None) => {}
                 Ok(Some(values)) => {
                     let vars = given.statement.vars.iter().enumerate();
@@ -144,10 +164,10 @@ impl Rules {
                     });
                     problems.push(Invalid::Broken { given: name, values: named.collect() });
                 }
-                Err(_) => problems.push(Invalid::TooLarge { given: name }),
+                Err(GaveUp) => problems.push(Invalid::TooLarge { given: name }),
             }
         }
-        if problems.is_empty() { Ok(World { rules: self, rows }) } else { Err(problems) }
+        if problems.is_empty() { Ok(()) } else { Err(problems) }
     }
 
     /// Does the value have this type, in this program?
@@ -202,7 +222,48 @@ impl Rules {
     }
 }
 
-impl World<'_> {
+fn terms(rows: &BTreeSet<Row>) -> Relation {
+    rows.iter().map(Row::terms).collect()
+}
+
+impl<'a> World<'a> {
+    /// The same data after a change: for each `input`, the rows to add and those to remove.
+    /// Only what the change can touch is checked, so this is much faster than
+    /// [`Rules::world`]. Both accept the same data, but may not give the same example of a
+    /// broken `given`.
+    pub fn change<'r, N: AsRef<str>, R: IntoIterator<Item = &'r Row>>(
+        &self,
+        changes: impl IntoIterator<Item = (N, R, R)>,
+    ) -> Result<World<'a>, Vec<Invalid>> {
+        let mut problems = Vec::new();
+        let mut tables = self.tables.clone();
+        for (name, added, removed) in changes {
+            let name = name.as_ref();
+            let Some(added) = self.rules.accept(name, added, &mut problems) else { continue };
+            let table = tables.get_mut(name).expect("a world has every input");
+            for row in removed {
+                table.remove(row);
+            }
+            table.extend(added);
+        }
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        let mut rows = self.rows.clone();
+        let mut changed = eval::World::new();
+        for (name, table) in &tables {
+            let before = &self.tables[name];
+            if table != before {
+                changed.insert(name.clone(), terms(&(table ^ before)));
+                rows.insert(name.clone(), terms(table));
+            }
+        }
+        let evaluator = Evaluator::new(&self.rules.core);
+        let touched = evaluator.touched(&changed);
+        self.rules.holds(|given| evaluator.broken_by(&rows, given, &touched, usize::MAX))?;
+        Ok(World { rules: self.rules, tables, rows })
+    }
+
     /// The Prolog program that answers a query about this data.
     pub fn query(&self, query: &str, limit: usize) -> Result<String, Vec<Diag>> {
         self.rules.answer(query, Some(&self.rows), limit)

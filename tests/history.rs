@@ -2,11 +2,17 @@
 //! Here is all that it takes to use both: the rows are those of a `Schema`, and the
 //! invariant is that the program accepts them.
 
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
 use herbrand::data::Row;
 use herbrand::rules::{Invalid, Rules, World};
-use herbrand_history::{History, State, Time, table};
+use herbrand_history::{Changes, History, Id, Invariant, State, Step, Time, table};
 
 mod swipl;
+
+type Note = &'static str;
 
 const PROGRAM: &str = "symbol Person
 type Segment = Vip | Partner | Standard
@@ -70,4 +76,74 @@ fn a_program_and_a_history_fit_together() {
     assert_eq!(ask("main", 25), "c? = c42, s? = Vip, r? = 10\n");
     assert_eq!(ask("main", 40), "c? = c42, s? = Partner, r? = 0\n");
     assert_eq!(ask("promo", 25), "c? = c42, s? = Partner, r? = 0\n");
+}
+
+/// Accepts data as fast as it can: a version only checks what changed since the one before,
+/// and keeps the result for the questions.
+struct Keeper<'a> {
+    rules: &'a Rules,
+    worlds: RefCell<BTreeMap<Id, Rc<World<'a>>>>,
+    full_checks: Cell<usize>,
+}
+
+impl Invariant<String, Row, Note> for Keeper<'_> {
+    type Error = Vec<Invalid>;
+
+    fn check(&self, state: &State<String, Row>, _: &Note) -> Result<(), Vec<Invalid>> {
+        world(self.rules, state).map(|_| ())
+    }
+
+    fn check_step(
+        &self,
+        step: &Step<'_, String, Row, Note, Vec<Invalid>>,
+    ) -> Result<(), Vec<Invalid>> {
+        let before = step.before.as_ref();
+        let known = before.and_then(|b| Some((b, self.worlds.borrow().get(&b.id)?.clone())));
+        let world = match known {
+            Some((b, world)) => {
+                world.change(b.changes.iter().map(|(n, c)| (n, &c.added, &c.removed)))?
+            }
+            // The first version, or one that follows a conflict.
+            None => {
+                self.full_checks.set(self.full_checks.get() + 1);
+                world(self.rules, step.state)?
+            }
+        };
+        self.worlds.borrow_mut().insert(step.id, Rc::new(world));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_version_only_checks_what_changed() {
+    let rules = Rules::new(PROGRAM).unwrap();
+    let row = |id: &str, segment: &str| {
+        let t = rules.schema().table("client").unwrap();
+        t.row([("id", id.into()), ("segment", segment.into())]).unwrap()
+    };
+    let add = |row: Row| {
+        [("client".to_string(), Changes { added: [row].into(), removed: BTreeSet::new() })]
+    };
+    let keeper = Keeper { rules: &rules, worlds: RefCell::default(), full_checks: Cell::new(0) };
+    let start = [table("client".to_string(), []), table("visit".to_string(), [])];
+    let mut h = History::start(keeper, "main", start, "", Time(0));
+    for i in 0..20 {
+        h.change("main", add(row(&format!("c{i}"), "Vip")), "", Time(i)).unwrap();
+    }
+    assert_eq!(h.invariant().full_checks.get(), 1);
+
+    let id = h.change("main", add(row("c7", "Partner")), "", Time(20)).unwrap();
+    let conflict = h.version(id).unwrap().conflict.as_ref().unwrap();
+    let message = "`one_segment` is broken by the data: c = c7, s = Partner, t = Vip";
+    assert_eq!(conflict[0].to_string(), message);
+    let keeper = h.invariant();
+    // What is kept is the same as what a full check gives.
+    for id in h.log("main").unwrap() {
+        let full = world(&rules, &h.state(id).unwrap());
+        assert_eq!(full.is_ok(), keeper.worlds.borrow().contains_key(&id));
+        if let Ok(full) = full {
+            let kept = &keeper.worlds.borrow()[&id];
+            assert_eq!(kept.query("client(c?, s?)", 10), full.query("client(c?, s?)", 10));
+        }
+    }
 }

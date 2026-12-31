@@ -483,3 +483,55 @@ fn pruning_does_not_invent_a_valid_version() {
     assert!(!h.prune("main", Time(40)).unwrap().versions.is_empty());
     assert_eq!(h.valid_as_of("main", Time(50)), Ok(None));
 }
+
+#[test]
+fn a_change_gives_only_the_rows_that_differ() {
+    let start = [table("t", [("a", 1), ("b", 1)])];
+    let mut h = History::start(unique, "main", start, "", Time(0));
+    let first = h.tip("main").unwrap();
+    let changes = |added: &[Row], removed: &[Row]| Changes {
+        added: added.iter().copied().collect(),
+        removed: removed.iter().copied().collect(),
+    };
+    let real = changes(&[("a", 2)], &[("a", 1)]);
+    let id = h.change("main", [("t", real.clone())], "", Time(1)).unwrap();
+    assert_eq!(rows(&h, id, "t"), [("a", 2), ("b", 1)]);
+    assert_eq!(h.diff(first, id), Some(BTreeMap::from([("t", real.clone())])));
+    // The source did not see the last version.
+    assert_eq!(h.change("main", [("t", real)], "", Time(2)), Err(Refused::NotFromHere));
+    let again = changes(&[("b", 1)], &[]);
+    assert_eq!(h.change("main", [("t", again)], "", Time(2)), Err(Refused::NotFromHere));
+    assert_eq!(h.tip("main"), Ok(id), "a refused change records nothing");
+    let id = h.change("main", [("new", changes(&[], &[]))], "", Time(2)).unwrap();
+    assert_eq!(rows(&h, id, "new"), []);
+}
+
+/// The invariant is told what changed since the first parent, also by a merge.
+#[test]
+fn an_invariant_is_told_what_changed() {
+    struct Spy;
+    impl Invariant<&'static str, Row, &'static str> for Spy {
+        type Error = String;
+        fn check(&self, _: &State<&'static str, Row>, _: &&'static str) -> Result<(), String> {
+            unreachable!("`check_step` replaces it")
+        }
+        // The messages are what it was told.
+        fn check_step(
+            &self,
+            step: &herbrand_history::Step<'_, &'static str, Row, &'static str, String>,
+        ) -> Result<(), String> {
+            let Some(before) = &step.before else { return Err("first".into()) };
+            assert!(before.conflict.is_some() && before.id < step.id);
+            let t = &before.changes["t"];
+            Err(format!("{} -> {}: +{:?} -{:?}", before.note, step.note, t.added, t.removed))
+        }
+    }
+    let mut h = History::start(Spy, "main", [table("t", [("a", 1)])], "v0", Time(0));
+    h.branch("draft", h.tip("main").unwrap()).unwrap();
+    let main = h.commit("main", [table("t", [("a", 1), ("b", 1)])], "v1", Time(1)).unwrap();
+    h.commit("draft", [table("t", [])], "v2", Time(1)).unwrap();
+    let merge = h.merge("main", "draft", "v3", Time(2)).unwrap().unwrap();
+    let told = |id| h.version(id).unwrap().conflict.clone().unwrap();
+    assert_eq!(told(main), r#"v0 -> v1: +{("b", 1)} -{}"#);
+    assert_eq!(told(merge), r#"v1 -> v3: +{} -{("a", 1)}"#);
+}
