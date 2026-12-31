@@ -45,6 +45,8 @@ use std::fmt;
 use std::sync::Arc;
 
 mod digest;
+pub mod store;
+pub mod tree;
 pub use digest::Digest;
 
 /// When a version was recorded. Only the order matters here; by convention, these are
@@ -178,7 +180,7 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// The rows of one table that differ between two versions.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Changes<T> {
     pub added: BTreeSet<T>,
     pub removed: BTreeSet<T>,

@@ -136,9 +136,7 @@ the tables it reads (`tests/versions.rs` shows how). The name must also contain 
 the checker, so that a bug that is fixed does not leave wrong verdicts behind. The proofs of the
 laws could be remembered in the same way.
 
-Proposed, with the storage: a table cut into blocks, each with its digest, in a tree whose shape
-only depends on the content (a "prolly tree"). Two versions would share their equal blocks, and
-a difference would be found without reading the rest.
+Tables are cut into blocks that versions share: see [Storage](connectors.md#storage).
 
 ## What it changes for storage and the index
 

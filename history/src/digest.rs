@@ -19,6 +19,36 @@ impl Digest {
         }
         Digest(hash.finalize().into())
     }
+
+    /// Of these bytes, and nothing else: what `sha256sum` gives for a file.
+    pub fn of_file(bytes: &[u8]) -> Digest {
+        Digest(Sha256::digest(bytes).into())
+    }
+}
+
+/// Reads what [`Display`](fmt::Display) writes, and only that.
+impl std::str::FromStr for Digest {
+    type Err = ();
+    fn from_str(text: &str) -> Result<Digest, ()> {
+        let hex = text.strip_prefix("sha256:").filter(|h| h.len() == 64).ok_or(())?;
+        let mut bytes = [0; 32];
+        for (i, c) in hex.bytes().enumerate() {
+            let half = match c {
+                b'0'..=b'9' => c - b'0',
+                b'a'..=b'f' => c - b'a' + 10,
+                _ => return Err(()),
+            };
+            bytes[i / 2] = bytes[i / 2] << 4 | half;
+        }
+        Ok(Digest(bytes))
+    }
+}
+
+impl TryFrom<&[u8]> for Digest {
+    type Error = ();
+    fn try_from(bytes: &[u8]) -> Result<Digest, ()> {
+        Ok(Digest(bytes.try_into().map_err(|_| ())?))
+    }
 }
 
 /// So that a digest can be a part of another one.

@@ -231,14 +231,43 @@ the past, and so the answers of "as of".
 
 ### Storage
 
-The history needs little: write a value under its hash, read it, and move a branch in one
-step. Today it is only in memory. **Proposed** for the disk:
+**Decided by the owner**: a folder of files named by their digest, written here, with the rules
+and the data in the same folder. The parts below are **implemented** in `history/`, but
+`History` does not use them yet.
 
-| Option | For | Against |
-| --- | --- | --- |
-| Files named by their hash, written here | Small, nothing to install | To write and test |
-| A real Git repository | `git log`, `git push`, hosting | Slow with millions of rows; Git would merge texts, so its merges cannot be used |
-| Irmin | Made for this: branches, merges by type, Git format | OCaml. Merges work key by key, while a `given` looks at the whole world, so the check above is still ours to write |
+```
+objects/7c/21...   an object, in the file that has its digest as a name
+branches/main      the digest where the branch is
+```
+
+- **Tables** (`history/src/tree.rs`) are cut into blocks of about 4 kB, with nodes above. The
+  content alone decides where a block ends, so equal parts are shared, and a difference only
+  reads the blocks that differ.
+- **Rows** are written by `Row::bytes` and read by `Row::read`. Each value has a tag for its
+  kind, so an old row can be read without its program. `client(c42, Vip)` takes 10 bytes.
+- **A crash** can leave objects that nothing uses, never a branch that leads to something
+  incomplete. A test stops the program before each change of the disk, and damages what the
+  system had not promised to keep.
+- **Two programs at once**: a branch only moves from where the program saw it.
+
+Measured on a table of 200,000 customers: 0.05 s to write it, 0.0001 s to find the one row that
+changed, 0.06 s to read all the rows.
+
+To do, in this order:
+
+1. The versions as objects, named by their digest instead of a number. `History::compress` then
+   goes away, because equal blocks are shared, and `prune` also deletes objects.
+2. The verdicts, named as said in [versions.md](versions.md).
+3. The command `herbrand query` on a folder, with a time for the data and one for the rules.
+
+Rejected:
+
+| Option | Why |
+| --- | --- |
+| A real Git repository | Slow with millions of rows; Git would merge texts, so its merges cannot be used |
+| Irmin | OCaml. Its merges work key by key, while a `given` looks at the whole world, so the check above would still be ours to write |
+| JSON, Parquet | Several ways to write the same content, so several digests |
+| A library for binary formats, such as `rkyv` | A row is already a slice of the file that was read, without a copy. The format must have one way to write each content and never change, and this is easier to promise for 100 lines of our own |
 
 **Moving the project to OCaml** for Irmin is not proposed: the history is a small part, and
 about 9,000 lines work and are tested. OCaml has a better argument, which does not need
