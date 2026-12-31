@@ -86,6 +86,26 @@ pub enum Value {
 }
 
 impl Value {
+    /// The tag tells what follows, so no value is the start of another one.
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Value::Int(n) => {
+                out.push(b'i');
+                out.extend(n.to_be_bytes());
+            }
+            Value::Symbol(s) => text(out, b's', s),
+            Value::Choice(c) => text(out, b'c', c),
+            Value::Record(name, fields) => {
+                text(out, b'r', name);
+                list(out, b'f', fields, |out, (field, v)| {
+                    text(out, b'n', field);
+                    v.write(out);
+                });
+            }
+            Value::List(items) => list(out, b'l', items, |out, v| v.write(out)),
+        }
+    }
+
     /// The term that the evaluator and the emitter use. A symbol keeps its quotes, so it
     /// cannot be confused with a constructor of the same name.
     pub fn term(&self) -> Term {
@@ -103,6 +123,20 @@ impl Value {
             }
         }
     }
+}
+
+/// A tag, then the length on 8 bytes, then the text.
+fn text(out: &mut Vec<u8>, tag: u8, text: &str) {
+    out.push(tag);
+    out.extend((text.len() as u64).to_be_bytes());
+    out.extend(text.as_bytes());
+}
+
+/// A tag, then the number of items on 8 bytes, then the items.
+fn list<T>(out: &mut Vec<u8>, tag: u8, items: &[T], write: impl Fn(&mut Vec<u8>, &T)) {
+    out.push(tag);
+    out.extend((items.len() as u64).to_be_bytes());
+    items.iter().for_each(|item| write(out, item));
 }
 
 /// Writes a value as in a query.
@@ -155,6 +189,15 @@ impl Row {
 
     pub fn terms(&self) -> Vec<Term> {
         self.values.iter().map(Value::term).collect()
+    }
+
+    /// The same bytes for equal rows, and only for them. They are meant for a digest, and
+    /// must not change: what was computed from them can be on a disk.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        text(&mut out, b'R', &self.input);
+        list(&mut out, b'V', &self.values, |out, v| v.write(out));
+        out
     }
 }
 

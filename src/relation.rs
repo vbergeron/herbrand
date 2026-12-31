@@ -16,10 +16,10 @@ pub fn agrees(args: &[Option<Term>], tuple: &[Term]) -> bool {
 const SMALL: usize = 16;
 
 /// A table that does not change. Copies share the tuples, and what was computed from them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Relation(Arc<Tuples>);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Tuples {
     rows: Vec<Vec<Term>>,
     /// For each column, the numbers of the rows, sorted by the value in this column, then by

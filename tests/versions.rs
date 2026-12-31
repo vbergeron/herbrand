@@ -1,5 +1,6 @@
 //! Two histories, one for the rules and one for the data, and a time for each.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use herbrand::check;
@@ -8,7 +9,7 @@ use herbrand::diag::Diag;
 use herbrand::rules::{Invalid, Rules, World};
 use herbrand::source::{Declaration, join, split};
 use herbrand::verify::Mode;
-use herbrand_history::{History, State, Table, Time, table};
+use herbrand_history::{Digest, History, State, Table, Time, table};
 
 mod swipl;
 
@@ -161,4 +162,37 @@ fn rules_merge_by_declaration() {
     let limit = FIRST.to_string() + "\nlaw ten(s): rate(s) <= 10\nproof auto";
     let conflict = merge(&fifteen, &limit).unwrap_err();
     assert!(conflict.contains("ten"), "{conflict}");
+}
+
+/// The name of a verdict: what the `given` means, and the rows that it can see.
+fn verdict(rules: &Rules, given: &str, tables: &BTreeMap<String, Digest>) -> Digest {
+    let scope = rules.scope(given).unwrap();
+    let bytes = scope.bytes();
+    let rows = scope.inputs().flat_map(|name| [name.as_bytes(), tables[name].as_ref()]);
+    Digest::of([&bytes[..]].into_iter().chain(rows))
+}
+
+/// A verdict can be remembered under its digest: it is the same for all that has the same
+/// content, and another one as soon as the rule or the rows differ.
+#[test]
+fn a_verdict_is_named_by_its_content() {
+    let first = Rc::new(Rules::new(FIRST).unwrap());
+    let other = Rules::new(&FIRST.replace("rate(Vip) = 10", "rate(Vip) = 15")).unwrap();
+    let stricter = Rules::new(&FIRST.replace("client(c, t) -> s = t", "client(c, t) -> s = Vip"));
+    let note = || Note { rules: first.clone() };
+    let vip = || [clients(&first, &[("c42", "Vip")])];
+    let mut a = History::start(accepted, "main", vip(), note(), Time(0));
+    let start = [clients(&first, &[("c42", "Standard")])];
+    let mut b = History::start(accepted, "main", start, note(), Time(5));
+    let name = |h: &History<_, _, _, _>, rules: &Rules| {
+        let tables = h.digests(h.tip("main").unwrap(), Row::bytes).unwrap();
+        verdict(rules, "one_segment", &tables)
+    };
+    assert_ne!(name(&a, &first), name(&b, &first), "other rows");
+    b.commit("main", vip(), note(), Time(6)).unwrap();
+    assert_eq!(name(&a, &first), name(&b, &first), "the same rows, in another history");
+    assert_eq!(name(&a, &first), name(&a, &other), "`one_segment` does not use `rate`");
+    assert_ne!(name(&a, &first), name(&a, &stricter.unwrap()), "another `given`");
+    a.commit("main", [clients(&first, &[])], note(), Time(9)).unwrap();
+    assert_ne!(name(&a, &first), name(&b, &first), "no rows");
 }

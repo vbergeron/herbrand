@@ -149,3 +149,38 @@ fn the_rules_run_on_these_values() {
     let expected = vec![Value::Symbol("Vip".into()).term(), Term::Int(17)];
     assert_eq!(spent, [expected]);
 }
+
+/// Two different rows never have the same bytes, and the bytes of a row never change.
+#[test]
+fn the_bytes_of_a_row_name_it() {
+    let source = "symbol P\ntype S = Vip | Std\ntype L = { a: Int, b: P }
+input t(p: P, q: P, s: S, l: [L])\ninput u(p: P, q: P, s: S, l: [L])";
+    let program = analyse(source).unwrap();
+    let names = ["", "a", "b", "ab", "Vip", "s", "é", "a\0"];
+    let mut found = std::collections::BTreeMap::new();
+    let mut count = 0;
+    for table in Schema::new(&program).tables() {
+        for (p, q) in names.iter().flat_map(|p| names.iter().map(move |q| (*p, *q))) {
+            for s in ["Vip", "Std"] {
+                for lines in [&[][..], &[(1, "a")], &[(-1, "a")], &[(1, "a"), (1, "")]] {
+                    let line = |(a, b): &(i64, &str)| {
+                        Raw::Record(vec![("a".into(), (*a).into()), ("b".into(), (*b).into())])
+                    };
+                    let l = Raw::List(lines.iter().map(line).collect());
+                    let row = table
+                        .row([("p", p.into()), ("q", q.into()), ("s", s.into()), ("l", l)])
+                        .unwrap();
+                    if let Some(other) = found.insert(row.bytes(), row.clone()) {
+                        panic!("{other} and {row}");
+                    }
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(count, 2 * 64 * 2 * 4);
+    let row = client(&analyse(PROGRAM).unwrap(), "c42", "Vip");
+    let (three, six, two) = ("\0\0\0\0\0\0\0\x03", "\0\0\0\0\0\0\0\x06", "\0\0\0\0\0\0\0\x02");
+    let bytes = format!("R{six}clientV{two}s{three}c42c{three}Vip");
+    assert_eq!(row.bytes(), bytes.as_bytes());
+}

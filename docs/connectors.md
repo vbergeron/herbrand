@@ -236,7 +236,7 @@ step. Today it is only in memory. **Proposed** for the disk:
 
 | Option | For | Against |
 | --- | --- | --- |
-| Files named by their hash, written here | Small, nothing to install | To write and test; hashes need a dependency or 60 lines |
+| Files named by their hash, written here | Small, nothing to install | To write and test |
 | A real Git repository | `git log`, `git push`, hosting | Slow with millions of rows; Git would merge texts, so its merges cannot be used |
 | Irmin | Made for this: branches, merges by type, Git format | OCaml. Merges work key by key, while a `given` looks at the whole world, so the check above is still ours to write |
 
@@ -315,7 +315,7 @@ object per line, on its standard input and output:
 - Passwords stay in the connector, and Herbrand never sees them.
 
 The Rust code sees both levels through one small interface: give the rows of this input, or
-an error. It keeps the project without dependencies, and the kernel knows nothing about it.
+an error. It adds no dependency, and the kernel knows nothing about it.
 
 ### Later: asking for less
 

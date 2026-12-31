@@ -19,10 +19,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ast;
-use crate::core::{self, Kind, Lit, Program, Statement, Ty, TypeDef};
+use crate::core::{self, Kind, Lit, Pred, Program, Statement, Ty, TypeDef, Var};
 use crate::data::{Row, Schema, Value};
 use crate::diag::{Diag, Span};
-use crate::eval::{self, Evaluator, GaveUp, Values};
+use crate::eval::{self, Evaluator, GaveUp};
 use crate::relation::Relation;
 use crate::{lower, parser, prolog, statics, types};
 
@@ -32,7 +32,7 @@ pub struct Rules {
     core: Program,
 }
 
-/// Data that a program accepts. Only [`Rules::world`] makes one: every `input` has its rows,
+/// Data that a program accepts. Only [`Rules`] makes one: every `input` has its rows,
 /// their types are right, and every `given` holds. So every law that is proved holds too.
 pub struct World<'a> {
     rules: &'a Rules,
@@ -103,6 +103,33 @@ impl Rules {
         &self,
         tables: impl IntoIterator<Item = (N, R)>,
     ) -> Result<World<'_>, Vec<Invalid>> {
+        self.holds(self.tables(tables)?, None)
+    }
+
+    /// The same result as [`Rules::world`], faster when something is close to it: `before`
+    /// can have other rows, other rules, or both.
+    ///
+    /// A `given` that means the same for both rules is only checked for what the rows
+    /// changed. If they did not change, it is not checked at all.
+    pub fn world_after<'r, N: AsRef<str>, R: IntoIterator<Item = &'r Row>>(
+        &self,
+        before: &World<'_>,
+        tables: impl IntoIterator<Item = (N, R)>,
+    ) -> Result<World<'_>, Vec<Invalid>> {
+        self.holds(self.tables(tables)?, Some(before))
+    }
+
+    /// All that can change the answer to this `given`. `None` if there is no such `given`.
+    pub fn scope(&self, given: &str) -> Option<Scope> {
+        let given = self.core.givens.iter().find(|g| g.name == given)?;
+        Some(Scope::new(&self.core, &given.statement))
+    }
+
+    /// The rows of every `input`, with the right types.
+    fn tables<'r, N: AsRef<str>, R: IntoIterator<Item = &'r Row>>(
+        &self,
+        tables: impl IntoIterator<Item = (N, R)>,
+    ) -> Result<BTreeMap<String, BTreeSet<Row>>, Vec<Invalid>> {
         let mut problems = Vec::new();
         let mut found: BTreeMap<String, BTreeSet<Row>> = BTreeMap::new();
         for (name, rows) in tables {
@@ -113,14 +140,7 @@ impl Rules {
         for table in self.schema().tables().filter(|t| !found.contains_key(t.name())) {
             problems.push(Invalid::Missing(table.name().into()));
         }
-        if !problems.is_empty() {
-            return Err(problems);
-        }
-        let rows = found.iter().map(|(name, rows)| (name.clone(), terms(rows))).collect();
-        let evaluator = Evaluator::new(&self.core);
-        // No limit: a `given` lists its values from the data, and the rules terminate.
-        self.holds(|given| evaluator.broken(&rows, given, usize::MAX))?;
-        Ok(World { rules: self, tables: found, rows })
+        if problems.is_empty() { Ok(found) } else { Err(problems) }
     }
 
     /// The rows that this `input` can contain. `None` if it is not an `input`.
@@ -146,18 +166,46 @@ impl Rules {
         Some(good.into_iter().cloned().collect())
     }
 
-    /// Reports each `given` for which values are found that break it.
+    /// Reports each `given` that these tables break.
     fn holds(
         &self,
-        broken: impl Fn(&Statement) -> Result<Option<Values>, GaveUp>,
-    ) -> Result<(), Vec<Invalid>> {
+        tables: BTreeMap<String, BTreeSet<Row>>,
+        before: Option<&World<'_>>,
+    ) -> Result<World<'_>, Vec<Invalid>> {
+        let mut rows = eval::World::new();
+        let mut changed = eval::World::new();
+        let nothing = (BTreeSet::new(), Relation::default());
+        for (name, table) in &tables {
+            let old = before.and_then(|w| Some((w.tables.get(name)?, w.rows.get(name)?)));
+            let (old, old_rows) = old.unwrap_or((&nothing.0, &nothing.1));
+            if table == old {
+                rows.insert(name.clone(), old_rows.clone());
+            } else {
+                rows.insert(name.clone(), terms(table));
+                if before.is_some() {
+                    changed.insert(name.clone(), terms(&(table ^ old)));
+                }
+            }
+        }
+        let evaluator = Evaluator::new(&self.core);
+        let held: Vec<Scope> = before.map_or(vec![], |w| {
+            w.rules.core.givens.iter().map(|g| Scope::new(&w.rules.core, &g.statement)).collect()
+        });
+        let touched =
+            if held.is_empty() { Default::default() } else { evaluator.touched(&changed) };
         let mut problems = Vec::new();
         for given in &self.core.givens {
-            let name = given.name.clone();
-            match broken(&given.statement) {
+            let (name, statement) = (given.name.clone(), &given.statement);
+            // No limit: a `given` lists its values from the data, and the rules terminate.
+            let broken = if held.contains(&Scope::new(&self.core, statement)) {
+                evaluator.broken_by(&rows, statement, &touched, usize::MAX)
+            } else {
+                evaluator.broken(&rows, statement, usize::MAX)
+            };
+            match broken {
                 Ok(None) => {}
                 Ok(Some(values)) => {
-                    let vars = given.statement.vars.iter().enumerate();
+                    let vars = statement.vars.iter().enumerate();
                     let named = vars.filter(|(_, v)| !v.name.is_empty()).filter_map(|(i, v)| {
                         let value = self.core.show(values.get(&i)?, &|_| "_".into());
                         Some((v.name.clone(), value))
@@ -167,7 +215,7 @@ impl Rules {
                 Err(GaveUp) => problems.push(Invalid::TooLarge { given: name }),
             }
         }
-        if problems.is_empty() { Ok(()) } else { Err(problems) }
+        if problems.is_empty() { Ok(World { rules: self, tables, rows }) } else { Err(problems) }
     }
 
     /// Does the value have this type, in this program?
@@ -249,19 +297,7 @@ impl<'a> World<'a> {
         if !problems.is_empty() {
             return Err(problems);
         }
-        let mut rows = self.rows.clone();
-        let mut changed = eval::World::new();
-        for (name, table) in &tables {
-            let before = &self.tables[name];
-            if table != before {
-                changed.insert(name.clone(), terms(&(table ^ before)));
-                rows.insert(name.clone(), terms(table));
-            }
-        }
-        let evaluator = Evaluator::new(&self.rules.core);
-        let touched = evaluator.touched(&changed);
-        self.rules.holds(|given| evaluator.broken_by(&rows, given, &touched, usize::MAX))?;
-        Ok(World { rules: self.rules, tables, rows })
+        self.rules.holds(tables, Some(self))
     }
 
     /// The Prolog program that answers a query about this data.
@@ -270,22 +306,80 @@ impl<'a> World<'a> {
     }
 }
 
-/// An `input` on which these conditions depend, directly or through a rule.
-fn input_needed(program: &Program, lits: &[Lit]) -> Option<String> {
+/// A statement with every relation and every type that it uses, directly or not. With the
+/// same scope and the same rows, the answer is the same.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Scope {
+    statement: Statement,
+    preds: BTreeMap<String, Pred>,
+    types: BTreeMap<String, TypeDef>,
+}
+
+impl Scope {
+    fn new(program: &Program, statement: &Statement) -> Scope {
+        let lits = statement.hyps.iter().chain(&statement.goals);
+        let mut preds: BTreeMap<String, Pred> = reached(program, lits)
+            .into_iter()
+            .map(|name| (name.clone(), program.preds[&name].clone()))
+            .collect();
+        // Moving a rule in the file does not change it.
+        let nowhere = Span { line: 0, col: 0, len: 0 };
+        for pred in preds.values_mut() {
+            pred.span = nowhere;
+            pred.clauses.iter_mut().for_each(|c| c.span = nowhere);
+        }
+        let mut vars: Vec<&Var> = statement.vars.iter().chain(&statement.ex).collect();
+        for pred in preds.values() {
+            vars.extend(pred.params.iter().chain(pred.clauses.iter().flat_map(|c| &c.vars)));
+        }
+        let mut types = BTreeMap::new();
+        let mut todo: Vec<&Ty> = vars.into_iter().map(|v| &v.ty).collect();
+        while let Some(ty) = todo.pop() {
+            match ty {
+                Ty::List(item) => todo.push(item),
+                Ty::Named(name) if !types.contains_key(name) => {
+                    let Some(def) = program.types.get(name) else { continue };
+                    types.insert(name.clone(), def.clone());
+                    if let TypeDef::Record(fields) = def {
+                        todo.extend(fields.iter().map(|(_, ty)| ty));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Scope { statement: statement.clone(), preds, types }
+    }
+
+    /// Whose rows matter.
+    pub fn inputs(&self) -> impl Iterator<Item = &str> {
+        self.preds.iter().filter(|(_, p)| p.kind == Kind::Input).map(|(name, _)| name.as_str())
+    }
+
+    /// The same bytes for equal scopes, and only for them. They are meant for a digest. They
+    /// can change with Herbrand: then, what was remembered has to be checked again.
+    pub fn bytes(&self) -> Vec<u8> {
+        format!("{self:?}").into_bytes()
+    }
+}
+
+/// Every relation on which these conditions depend, directly or through a rule.
+fn reached<'l>(program: &Program, lits: impl IntoIterator<Item = &'l Lit>) -> BTreeSet<String> {
     let relation = |l: &Lit| match l {
         Lit::Atom(p, _) | Lit::Not(p, _) => Some(p.clone()),
         _ => None,
     };
     let mut seen = BTreeSet::new();
-    let mut todo: Vec<String> = lits.iter().filter_map(relation).collect();
+    let mut todo: Vec<String> = lits.into_iter().filter_map(relation).collect();
     while let Some(name) = todo.pop() {
-        let pred = &program.preds[&name];
-        if pred.kind == Kind::Input {
-            return Some(name);
-        }
-        if seen.insert(name) {
-            todo.extend(pred.clauses.iter().flat_map(|c| &c.body).filter_map(relation));
+        if seen.insert(name.clone()) {
+            let clauses = &program.preds[&name].clauses;
+            todo.extend(clauses.iter().flat_map(|c| &c.body).filter_map(relation));
         }
     }
-    None
+    seen
+}
+
+/// An `input` on which these conditions depend.
+fn input_needed(program: &Program, lits: &[Lit]) -> Option<String> {
+    reached(program, lits).into_iter().find(|name| program.preds[name].kind == Kind::Input)
 }

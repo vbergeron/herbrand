@@ -44,6 +44,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+mod digest;
+pub use digest::Digest;
+
 /// When a version was recorded. Only the order matters here; by convention, these are
 /// milliseconds since 1970, UTC.
 ///
@@ -549,6 +552,19 @@ impl<K: Ord + Clone, T: Ord + Clone, N, I: Invariant<K, T, N>> History<K, T, N, 
     /// version has is there too, even without rows. `None` when a version was pruned.
     pub fn diff(&self, from: Id, to: Id) -> Option<BTreeMap<K, Changes<T>>> {
         Some(differences(&self.state(from)?, &self.state(to)?))
+    }
+
+    /// Names the content of each table of a version. The note and the time are not in it, so
+    /// two versions with the same rows have the same digests.
+    ///
+    /// `bytes` writes a row: two different rows of a table must never give the same bytes.
+    pub fn digests<B: AsRef<[u8]>>(
+        &self,
+        id: Id,
+        bytes: impl Fn(&T) -> B,
+    ) -> Option<BTreeMap<K, Digest>> {
+        let digest = |rows: &Table<T>| Digest::of(rows.iter().map(&bytes));
+        Some(self.state(id)?.into_iter().map(|(name, rows)| (name, digest(&rows))).collect())
     }
 
     fn not_before(&self, parents: &[Id], time: Time) -> Result<(), Refused> {
