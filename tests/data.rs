@@ -70,7 +70,7 @@ fn a_row_does_not_depend_on_the_order_of_the_source() {
     let b = order.row([("lines", vec![swapped].into()), ("by", "c42".into())]).unwrap();
     assert_eq!(a, b);
     assert_eq!(BTreeSet::from([a.clone(), b]).len(), 1);
-    assert_eq!(a.to_string(), r#"order("c42", [{ qty: 2, price: 10 }])"#);
+    assert_eq!(a.to_string(), "order(c42, [{ qty: 2, price: 10 }])");
 }
 
 #[test]

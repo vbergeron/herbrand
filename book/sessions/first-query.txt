@@ -1,5 +1,5 @@
-$ herbrand query shop.herbrand 'to_pay(49) = p'
-p = 50
+$ herbrand query shop.herbrand 'to_pay(49) = p?'
+p? = 50
 
-$ herbrand query shop.herbrand 'shipping(t) = 3'
-t = 47
+$ herbrand query shop.herbrand 'shipping(t?) = 3'
+t? = 47

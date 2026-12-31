@@ -8,6 +8,7 @@ use std::fmt::Write;
 
 use crate::core::*;
 use crate::eval::{World, lower_first};
+use crate::lexer::KEYWORDS;
 use crate::statics::Modes;
 
 pub fn emit(program: &Program) -> String {
@@ -123,6 +124,7 @@ pub fn emit_query(
     }
     let mut printer: Vec<String> = PRINTER.split_terminator(".\n").map(String::from).collect();
     printer.push("(:- dynamic '$printed'/1, '$name'/2, '$choice'/1, '$record'/2)".into());
+    printer.extend(KEYWORDS.iter().map(|k| format!("'$keyword'('{k}')")));
     for (name, def) in &program.types {
         match def {
             TypeDef::Symbol => {}
@@ -153,7 +155,7 @@ pub fn emit_query(
         .iter()
         .enumerate()
         .filter(|(v, var)| !var.name.is_empty() && names.0.contains_key(v))
-        .map(|(v, var)| format!("'{}'-{}", var.name, names.0[&v]))
+        .map(|(v, var)| format!("'{}?'-{}", var.name, names.0[&v]))
         .collect();
     let body = goals(query, &names, &modes);
     let _ = writeln!(
@@ -168,7 +170,7 @@ pub fn emit_query(
 /// Prolog keeps conditions on numbers without always seeing that they contradict each
 /// other. `$verdict` fails when no value satisfies them, and leaves a note when it
 /// cannot tell. Limits count inferences, not seconds: the output is always the same.
-const PRINTER: &str = r"'$answers'(Vars, Goal, Limit) :-
+const PRINTER: &str = r#"'$answers'(Vars, Goal, Limit) :-
     Count = count(0, 0),
     (   call(Goal),
         (   '$verdict'(Vars, Note)
@@ -276,11 +278,15 @@ const PRINTER: &str = r"'$answers'(Vars, Goal, Limit) :-
     findall(P, ( member(F-V, Fs), '$show'(V, S0), atomic_list_concat([F, ': ', S0], P) ), Ps),
     atomic_list_concat(Ps, ', ', S1), atomic_list_concat(['{ ', S1, ' }'], S).
 '$show'(T, S) :- '$name'(T, S), !.
+'$show'(T, S) :-
+    atom(T), atom_concat('"', S0, T), atom_concat(S, '"', S0),
+    atom_codes(S, [C|Cs]), C >= 0'a, C =< 0'z, \+ '$keyword'(S),
+    forall(member(X, Cs), ( X < 128, code_type(X, csym) )), !.
 '$show'(T, T).
 '$items'([X], [S]) :- !, '$show'(X, S).
 '$items'([X|Xs], [S, ', '|Ss]) :- Xs = [_|_], !, '$show'(X, S), '$items'(Xs, Ss).
 '$items'([X|R], [S, ', ..', T]) :- '$show'(X, S), '$show'(R, T).
-";
+"#;
 
 /// The Prolog name of a relation.
 fn functor(name: &str) -> String {

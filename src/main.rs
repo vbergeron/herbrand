@@ -10,7 +10,7 @@ const USAGE: &str = "usage:
   herbrand prove FILE LAW      show what is left to prove in one law
   herbrand emit FILE           print the Prolog program
   herbrand query FILE QUERY    answer a query with SWI-Prolog, for example
-                               'total([{ qty: q, price: 10 }]) = 50'
+                               'total([{ qty: q?, price: 10 }]) = 50'
 
   --strict                     refuse what is not proved, instead of a warning
   --explain                    show where each missing proof stops

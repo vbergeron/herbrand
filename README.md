@@ -50,10 +50,10 @@ proved    shipping_bounded
 proved    vip_gets_ten
 proved    total_concat
 ok
-$ cargo run -- query examples/pricing.herbrand 'total([{ qty: q, price: 10 }]) = 50'
-q = 5
-$ cargo run -- query examples/pricing.herbrand 'shipping(t) = 0'
-t >= 50
+$ cargo run -- query examples/pricing.herbrand 'total([{ qty: q?, price: 10 }]) = 50'
+q? = 5
+$ cargo run -- query examples/pricing.herbrand 'shipping(t?) = 0'
+t? >= 50
 ```
 
 `check` needs only Rust. `query` also needs SWI-Prolog. `emit` prints the Prolog

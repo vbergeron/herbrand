@@ -22,8 +22,9 @@ exactly 50, shipping included?"
 The second answer goes through three rules in reverse. Four books cost 48, and shipping adds
 the 2 that are missing.
 
-A query is a list of conditions, separated by commas. The names in lowercase are the
-unknowns. When nothing is unknown, the answer is `yes` or `no`:
+A query is a list of conditions, separated by commas. A name that ends with `?` is an
+unknown. Without it, a name in lowercase is a symbol from the data: `client(c42, s?)` asks for
+the segment of the customer `c42`. When nothing is unknown, the answer is `yes` or `no`:
 
 #code("even", "even", "sum")
 #session("query-yes")
@@ -57,8 +58,8 @@ This comes from _constraints_. A comparison such as `t >= 50` is not a test that
 
 Four limits are worth knowing.
 
-*Only the declared direction is guaranteed to end.* `sum(100) = s` always gets an answer.
-`sum(n) = 5050` is a legitimate question, but nothing guarantees that the
+*Only the declared direction is guaranteed to end.* `sum(100) = s?` always gets an answer.
+`sum(n?) = 5050` is a legitimate question, but nothing guarantees that the
 search for it ends.
 
 *Conditions are not always simplified.* Multiplications are the hardest. For two unknown

@@ -427,18 +427,18 @@ fn queries_run_in_both_directions() {
     }
     let source = include_str!("../examples/pricing.herbrand");
     for (query, answer) in [
-        ("total([{ qty: 2, price: 10 }, { qty: 1, price: 3 }]) = t", "t = 23\n"),
-        ("total([{ qty: q, price: 10 }]) = 50", "q = 5\n"),
-        ("total([{ qty: q, price: 10 }]) = 55", "no\n"),
-        ("shipping(t) = 0", "t >= 50\n"),
-        ("shipping(t) = 5, t > 47", "t >= 48, t <= 49\n"),
+        ("total([{ qty: 2, price: 10 }, { qty: 1, price: 3 }]) = t?", "t? = 23\n"),
+        ("total([{ qty: q?, price: 10 }]) = 50", "q? = 5\n"),
+        ("total([{ qty: q?, price: 10 }]) = 55", "no\n"),
+        ("shipping(t?) = 0", "t? >= 50\n"),
+        ("shipping(t?) = 5, t? > 47", "t? >= 48, t? <= 49\n"),
         ("shipping(60) = 5", "no\n"),
         ("shipping(60) = 0", "yes\n"),
-        ("l.qty = 3, total([l]) = 9", "l = { qty: 3, price: 3 }\n"),
-        ("s = [Vip, ..r], r = [Standard]", "s = [Vip, Standard], r = [Standard]\n"),
+        ("l?.qty = 3, total([l?]) = 9", "l? = { qty: 3, price: 3 }\n"),
+        ("s? = [Vip, ..r?], r? = [Standard]", "s? = [Vip, Standard], r? = [Standard]\n"),
         (
-            "a ++ b = [{ qty: 1, price: 2 }]",
-            "a = [], b = [{ qty: 1, price: 2 }]\na = [{ qty: 1, price: 2 }], b = []\n",
+            "a? ++ b? = [{ qty: 1, price: 2 }]",
+            "a? = [], b? = [{ qty: 1, price: 2 }]\na? = [{ qty: 1, price: 2 }], b? = []\n",
         ),
     ] {
         let program = herbrand::query(source, query, 10).unwrap();
@@ -461,23 +461,24 @@ rule len(l: [Int]): Nat
 | none: len([]) = 0
 | some: len([_, ..r]) = len(r) + 1";
     for (query, answer) in [
-        ("x < y, y < x", "no\n"),
-        ("x < y, y < z, z < x", "no\n"),
-        ("2 * x = 2 * y + 1", "no\n"),
-        ("x * x = 2", "no\n"),
-        ("x < y", "x <= y+ -1\n"),
-        ("x > 5000, x < y", "x >= 5001, x <= y+ -1, y >= 5002\n"),
-        ("k != Food, k != Other", "k != Food, k != Other\n"),
-        ("k != Food, k != Other, k != Book", "no\n"),
-        ("a != Food, a != Other, b != Book", "a != Food, a != Other, b != Book\n"),
+        ("x? < y?, y? < x?", "no\n"),
+        ("x? < y?, y? < z?, z? < x?", "no\n"),
+        ("2 * x? = 2 * y? + 1", "no\n"),
+        ("x? * x? = 2", "no\n"),
+        ("x? < y?", "x? <= y? + -1\n"),
+        ("x? > 5000, x? < y?", "x? >= 5001, x? <= y? + -1, y? >= 5002\n"),
+        ("k? != Food, k? != Other", "k? != Food, k? != Other\n"),
+        ("k? != Food, k? != Other, k? != Book", "no\n"),
+        ("a? != Food, a? != Other, b? != Book", "a? != Food, a? != Other, b? != Book\n"),
     ] {
         assert_eq!(swipl::run(&herbrand::query(source, query, 10).unwrap()), answer, "{query}");
     }
     // Neither an example nor a proof that there is none: the answer says so.
-    let unknown = swipl::run(&herbrand::query(source, "x * x = 2 * y * y, x > 0", 10).unwrap());
+    let unknown =
+        swipl::run(&herbrand::query(source, "x? * x? = 2 * y? * y?, x? > 0", 10).unwrap());
     assert!(unknown.trim_end().ends_with(NOTE), "{unknown}");
     // Every list is refused, and there is always a longer one.
-    let endless = "len(l) = n, x < y, y < x + n - n";
+    let endless = "len(l?) = n?, x? < y?, y? < x? + n? - n?";
     let endless = swipl::run(&herbrand::query(source, endless, 10).unwrap());
     assert!(endless == "no\n" || endless.starts_with("... stopped after 1000"), "{endless}");
 }
@@ -499,10 +500,10 @@ fn random_conditions_are_judged_correctly() {
         }
         let mut text: Vec<String> = conditions
             .iter()
-            .map(|(a, b, c, d, op)| format!("{a} * x + {b} * y + {c} * x * y {op} {d}"))
+            .map(|(a, b, c, d, op)| format!("{a} * x? + {b} * y? + {c} * x? * y? {op} {d}"))
             .collect();
         if boxed {
-            text.push("x >= -9, x <= 9, y >= -9, y <= 9".into());
+            text.push("x? >= -9, x? <= 9, y? >= -9, y? <= 9".into());
         }
         let query = text.join(", ");
         let size = if boxed { 9 } else { 60 };
@@ -562,7 +563,7 @@ rule short(l: [C])
 | only: len(l) = n, n < 3, known(l) -> short(l)
 rule any(n: Int)
 | only: short(l), len(l) = n -> any(n)";
-    let program = no_rows(source, "known", "any(n)");
+    let program = no_rows(source, "known", "any(n?)");
     assert_eq!(swipl::run(&program), "no\n");
 }
 
@@ -589,11 +590,11 @@ rule call(x: Int): Int
 | a: call(x) = x + 1";
     check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap();
     for (query, answer) in [
-        ("member(a, [Mod, In])", "a = Mod\na = In\n"),
-        ("format(3) = x, mod(Is) = y, call(1) = z", "x = Is, y = 1, z = 2\n"),
-        ("atom(z) = w", "w = Mod, z != Is\nz = Is, w = Dynamic\n"),
+        ("member(a?, [Mod, In])", "a? = Mod\na? = In\n"),
+        ("format(3) = x?, mod(Is) = y?, call(1) = z?", "x? = Is, y? = 1, z? = 2\n"),
+        ("atom(z?) = w?", "w? = Mod, z? != Is\nz? = Is, w? = Dynamic\n"),
         // A negation never guesses: it waits for a value.
-        ("mod(a) = 1", "not is(a, Mod)\n"),
+        ("mod(a?) = 1", "not is(a?, Mod)\n"),
     ] {
         assert_eq!(swipl::run(&no_rows(source, "is", query)), answer, "{query}");
     }

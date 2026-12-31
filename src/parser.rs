@@ -13,7 +13,8 @@ const MAX_DEPTH: usize = 64;
 /// Names with a special meaning inside a proof only.
 pub const TACTICS: &[&str] = &["induction", "cases", "split", "use", "have", "compute", "auto"];
 
-const DECL_START: &[&str] = &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
+pub const DECL_START: &[&str] =
+    &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
     let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: false };
@@ -54,7 +55,8 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
-    /// A query can name a symbol, a program cannot.
+    /// In a query, `c42` is a symbol and `c?` a variable. A program has no symbols, so its
+    /// variables need no mark.
     query: bool,
 }
 
@@ -600,8 +602,13 @@ impl Parser {
                     let (args, h) = self.args()?;
                     height = h;
                     ExprKind::Call(Atom { name: Name { text, span }, args })
-                } else {
+                } else if !self.query || self.eat("?") {
                     ExprKind::Var(text)
+                } else if matches!(self.peek(), Tok::Sym(".")) {
+                    return Err(Diag::new(span, format!("the symbol `{text}` has no field"))
+                        .help(format!("write `{text}?` for a variable")));
+                } else {
+                    ExprKind::Symbol(text)
                 }
             }
             Tok::Sym("(") => {

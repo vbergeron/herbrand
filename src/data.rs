@@ -12,7 +12,7 @@
 //! let client = Schema::new(&program).table("client").unwrap();
 //!
 //! let row = client.row([("id", "c42".into()), ("segment", "Vip".into())]).unwrap();
-//! assert_eq!(row.to_string(), r#"client("c42", Vip)"#);
+//! assert_eq!(row.to_string(), "client(c42, Vip)");
 //!
 //! let problems = client.row([("id", 42.into())]).unwrap_err();
 //! assert_eq!(problems[0].to_string(), "id: expected a Person, written as a text, found 42");
@@ -23,7 +23,7 @@
 
 use std::fmt;
 
-use crate::core::{CONS, Kind, NIL, Program, Term, Ty, TypeDef, Var};
+use crate::core::{CONS, Kind, NIL, Program, Term, Ty, TypeDef, Var, show_symbol};
 
 /// What a source gives, before anyone looks at the program.
 ///
@@ -91,7 +91,7 @@ impl Value {
     pub fn term(&self) -> Term {
         match self {
             Value::Int(n) => Term::Int(*n),
-            Value::Symbol(_) => Term::Con(self.to_string(), vec![]),
+            Value::Symbol(s) => Term::Con(format!("{s:?}"), vec![]),
             Value::Choice(c) => Term::Con(c.clone(), vec![]),
             Value::Record(name, fields) => {
                 Term::Con(name.clone(), fields.iter().map(|(_, v)| v.term()).collect())
@@ -105,12 +105,12 @@ impl Value {
     }
 }
 
-/// Writes a value as in a program, and a symbol between quotes.
+/// Writes a value as in a query.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Value::Int(n) => write!(f, "{n}"),
-            Value::Symbol(s) => write!(f, "{s:?}"),
+            Value::Symbol(s) => write!(f, "{}", show_symbol(&format!("{s:?}"))),
             Value::Choice(c) => write!(f, "{c}"),
             Value::Record(_, fields) => {
                 write!(f, "{{ ")?;

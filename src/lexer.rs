@@ -6,7 +6,7 @@ pub enum Tok {
     Lower(String),
     Keyword(&'static str),
     Int(i64),
-    /// Between double quotes: the value of a `symbol`.
+    /// Between double quotes: a symbol that is not a simple name.
     Text(String),
     /// Punctuation and operators.
     Sym(&'static str),
@@ -164,4 +164,11 @@ fn text_literal(rest: &[char]) -> Result<(String, usize), (&'static str, usize)>
         }
         i += 1;
     }
+}
+
+/// Can this symbol be written without quotes in a query?
+pub fn is_bare_symbol(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_lowercase())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !KEYWORDS.contains(&text)
 }

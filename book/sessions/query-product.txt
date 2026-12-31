@@ -1,2 +1,2 @@
-$ herbrand query shop.herbrand 'total([{ qty: q, price: p }]) = 6'
-q >= 1, q <= 6, q*p = 6, p >= 1, p <= 6
+$ herbrand query shop.herbrand 'total([{ qty: q?, price: p? }]) = 6'
+q? >= 1, q? <= 6, q? * p? = 6, p? >= 1, p? <= 6
