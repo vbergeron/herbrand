@@ -114,8 +114,19 @@ lost, and every question has the same answer. One version out of 32 stays whole,
 of each branch too, so reading stays fast. 300 versions of a table of 1,000 rows, with one row
 replaced each time, go from 300,500 rows to about 13,000.
 
-**Open**: forgetting old versions, to save more room or to erase personal data. This is
-another operation, because "as of" can then no longer answer before some date.
+`prune(main, limit)` forgets what was recorded before a time, and cannot be undone.
+`prune_dry_run` takes the same arguments, changes nothing, and tells which versions and
+branches would be lost.
+
+- From the limit on, "as of" answers as before. Before it, it is an error, never a wrong
+  answer.
+- A branch whose last version is lost is deleted, **even if it was never merged**. The main
+  branch, which the caller names, is never deleted.
+- The other branches merge as before. Random histories check this.
+
+So some versions older than the limit stay: those that were current at the limit, and those
+where two branches part. The dry run lists them. This matters for **personal data**: pruning
+does not erase a row that is still in one of these versions, or in a recent one.
 
 ### Merging
 

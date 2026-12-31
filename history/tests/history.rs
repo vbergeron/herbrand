@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use herbrand_history::{Changes, History, Id, Invariant, Refused, State, Time, table};
+use herbrand_history::{Changes, History, Id, Invariant, Pruned, Refused, State, Time, table};
 
 type Row = (&'static str, u8);
 
@@ -21,7 +21,7 @@ fn rows<I: Invariant<&'static str, Row>>(
     id: Id,
     name: &str,
 ) -> Vec<Row> {
-    h.state(id)[name].iter().copied().collect()
+    h.state(id).unwrap()[name].iter().copied().collect()
 }
 
 #[test]
@@ -31,20 +31,20 @@ fn a_commit_keeps_the_other_tables() {
     let id = h.commit("main", [table("client", [("bob", 2)])], "bob", Time(1)).unwrap();
     assert_eq!(rows(&h, id, "client"), [("bob", 2)]);
     assert_eq!(rows(&h, id, "order"), [("o1", 5)]);
-    let first = h.version(id).parents[0];
+    let first = h.version(id).unwrap().parents[0];
     let changes =
         Changes { added: BTreeSet::from([("bob", 2)]), removed: BTreeSet::from([("ann", 1)]) };
-    assert_eq!(h.diff(first, id), BTreeMap::from([("client", changes)]));
+    assert_eq!(h.diff(first, id).unwrap(), BTreeMap::from([("client", changes)]));
 }
 
 #[test]
 fn an_empty_table_is_not_an_absent_one() {
     let mut h = History::start(unique, "main", [], "start", Time(0)).unwrap();
     let id = h.commit("main", [table("client", [])], "empty", Time(1)).unwrap();
-    let first = h.version(id).parents[0];
-    assert!(!h.state(first).contains_key("client"));
+    let first = h.version(id).unwrap().parents[0];
+    assert!(!h.state(first).unwrap().contains_key("client"));
     let changes = Changes { added: BTreeSet::new(), removed: BTreeSet::new() };
-    assert_eq!(h.diff(first, id), BTreeMap::from([("client", changes)]));
+    assert_eq!(h.diff(first, id).unwrap(), BTreeMap::from([("client", changes)]));
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn as_of_tells_what_the_branch_contained() {
     h.merge("main", "draft", "merge", Time(30)).unwrap();
     let note = |branch, time| {
         let id = h.as_of(branch, Time(time)).unwrap();
-        id.map(|id| h.version(id).note)
+        id.map(|id| h.version(id).unwrap().note)
     };
     assert_eq!(note("main", -1), None);
     assert_eq!(note("main", 0), Some("start"));
@@ -151,7 +151,7 @@ impl Random {
 /// Each branch is followed by hand: the list of its versions, with their times.
 #[test]
 fn random_histories_keep_their_promises() {
-    let (mut refused, mut merges) = (0, 0);
+    let (mut refused, mut merges, mut lost) = (0, 0, 0);
     for seed in 1..=300 {
         let mut random = Random(seed * 7919);
         let mut h = History::start(unique, "b0", [table("t", [])], "", Time(0)).unwrap();
@@ -163,7 +163,7 @@ fn random_histories_keep_their_promises() {
             let b = random.below(lived.len() as u64) as usize;
             let name = format!("b{b}");
             let tip = h.tip(&name).unwrap();
-            written.insert(tip, h.state(tip));
+            written.insert(tip, h.state(tip).unwrap());
             if random.below(10) == 0 {
                 h.compress();
             }
@@ -179,7 +179,7 @@ fn random_histories_keep_their_promises() {
                         Ok(Some(id)) => {
                             merges += 1;
                             lived[b].push((now, id));
-                            assert_eq!(h.version(id).parents, [tip, from]);
+                            assert_eq!(h.version(id).unwrap().parents, [tip, from]);
                             assert_eq!(h.merge(&name, &other, "", Time(now)), Ok(None));
                         }
                         Ok(None) => {}
@@ -190,7 +190,7 @@ fn random_histories_keep_their_promises() {
                     }
                 }
                 _ => {
-                    let mut t = (*h.state(tip)["t"]).clone();
+                    let mut t = (*h.state(tip).unwrap()["t"]).clone();
                     let key = ["k", "l", "m", "n", "o"][random.below(5) as usize];
                     let row = (key, random.below(3) as u8);
                     if !t.remove(&row) {
@@ -208,7 +208,10 @@ fn random_histories_keep_their_promises() {
         }
         h.compress();
         for (id, state) in &written {
-            assert_eq!(h.state(*id), *state, "seed {seed}: compressing changed {id:?}");
+            assert_eq!(h.state(*id).unwrap(), *state, "seed {seed}: compressing changed {id:?}");
+        }
+        for limit in [now / 3, now / 2, now, now + 5] {
+            lost += pruning_keeps_its_promises(&h, Time(limit), now);
         }
         for (b, versions) in lived.iter().enumerate() {
             let name = format!("b{b}");
@@ -218,19 +221,20 @@ fn random_histories_keep_their_promises() {
             }
             let log: Vec<Id> = h.log(&name).unwrap().collect();
             for (new, old) in log.iter().zip(log.iter().skip(1)) {
-                assert!(h.version(*old).time <= h.version(*new).time);
-                assert_eq!(unique(&h.state(*new)), Ok(()));
+                assert!(h.version(*old).unwrap().time <= h.version(*new).unwrap().time);
+                assert_eq!(unique(&h.state(*new).unwrap()), Ok(()));
                 // A difference leads from one version to the other.
-                let mut rows = (*h.state(*old)["t"]).clone();
-                if let Some(d) = h.diff(*old, *new).remove("t") {
+                let mut rows = (*h.state(*old).unwrap()["t"]).clone();
+                if let Some(d) = h.diff(*old, *new).unwrap().remove("t") {
                     assert!(d.removed.is_subset(&rows) && d.added.is_disjoint(&rows));
                     rows = &(&rows - &d.removed) | &d.added;
                 }
-                assert_eq!(rows, *h.state(*new)["t"]);
+                assert_eq!(rows, *h.state(*new).unwrap()["t"]);
             }
         }
     }
-    eprintln!("{merges} merges, {refused} operations refused");
+    eprintln!("{merges} merges, {refused} operations refused, {lost} branches pruned");
+    assert!(lost > 100);
     assert!(merges > 300 && refused > 300);
 }
 
@@ -249,7 +253,7 @@ fn a_merge_has_no_favourite_side() {
             h.commit("x", t(ours), "", Time(0)).unwrap();
             h.commit("y", t(theirs), "", Time(0)).unwrap();
             let id = h.merge("x", "y", "", Time(0)).unwrap().unwrap();
-            h.state(id)["t"].iter().copied().collect::<Vec<_>>()
+            h.state(id).unwrap()["t"].iter().copied().collect::<Vec<_>>()
         };
         let got = result(&a, &b);
         assert_eq!(got, result(&b, &a));
@@ -284,8 +288,8 @@ fn compressing_saves_memory_and_loses_nothing() {
     }
     let same = |h: &History<_, _, _, _>| {
         for (id, rows) in &written {
-            assert_eq!(*h.state(*id)["t"], *rows);
-            assert_eq!(h.state(*id)["fixed"].len(), 500);
+            assert_eq!(*h.state(*id).unwrap()["t"], *rows);
+            assert_eq!(h.state(*id).unwrap()["fixed"].len(), 500);
         }
     };
     same(&h);
@@ -309,4 +313,114 @@ fn a_table_that_changes_completely_stays_whole() {
     }
     h.compress();
     assert_eq!(h.rows_kept(), 100);
+}
+
+/// Compares a history with the same one after a pruning. Returns the number of branches
+/// that were deleted.
+fn pruning_keeps_its_promises<I>(
+    h: &History<&'static str, Row, &'static str, I>,
+    limit: Time,
+    now: i64,
+) -> usize
+where
+    I: Invariant<&'static str, Row, Error = String> + Clone,
+{
+    let mut p = h.clone();
+    let plan = h.prune_dry_run("b0", limit).unwrap();
+    assert_eq!(p.prune("b0", limit), Ok(plan.clone()));
+    // Nothing recent is lost, and what is announced is what happens.
+    for id in &plan.versions {
+        assert!(h.version(*id).unwrap().time < limit);
+        assert!(p.version(*id).is_none() && p.state(*id).is_none());
+    }
+    let left: Vec<String> = p.branches().map(|(name, _)| name.to_string()).collect();
+    for (name, tip) in h.branches() {
+        assert_eq!(left.iter().any(|n| n == name), !plan.versions.contains(&tip));
+        assert_eq!(plan.branches.contains_key(name), plan.versions.contains(&tip));
+    }
+    assert!(left.contains(&"b0".to_string()));
+    let again = p.prune_dry_run("b0", limit).unwrap();
+    assert!(again.versions.is_empty() && again.branches.is_empty());
+    // Pruning in two steps loses the same versions.
+    let mut two = h.clone();
+    let mut versions = two.prune("b0", Time(limit.0 / 2)).unwrap().versions;
+    versions.extend(two.prune("b0", limit).unwrap().versions);
+    assert_eq!(versions, plan.versions);
+
+    for compressed in [false, true] {
+        if compressed {
+            p.compress();
+        }
+        for name in &left {
+            for t in -1..=now + 6 {
+                match p.as_of(name, Time(t)) {
+                    Err(refused) => {
+                        assert!(t < limit.0 && matches!(refused, Refused::Forgotten { .. }));
+                    }
+                    Ok(id) => {
+                        assert_eq!(Ok(id), h.as_of(name, Time(t)), "{name} at {t}");
+                        if let Some(id) = id {
+                            assert_eq!(p.state(id), h.state(id));
+                        }
+                    }
+                }
+            }
+            // The same merges, with the same result or the same refusal.
+            for other in &left {
+                let (mut a, mut b) = (h.clone(), p.clone());
+                let time = Time(now + 9);
+                let (x, y) = (a.merge(name, other, "", time), b.merge(name, other, "", time));
+                assert_eq!(x, y);
+                let state = |h: &History<_, _, _, _>| h.state(h.tip(name).unwrap()).unwrap();
+                assert_eq!(state(&a), state(&b));
+            }
+        }
+    }
+    plan.branches.len()
+}
+
+/// main:   1 --- 2 --- 3 --- 50        `old` stops at 4, `live` goes on at 60.
+#[test]
+fn pruning_deletes_the_branches_that_stopped_before_the_limit() {
+    let mut h = History::start(unique, "main", [table("t", [])], "", Time(1)).unwrap();
+    let first = h.tip("main").unwrap();
+    let second = h.commit("main", [table("t", [("a", 1)])], "", Time(2)).unwrap();
+    h.branch("old", second).unwrap();
+    h.branch("live", second).unwrap();
+    let third = h.commit("main", [table("t", [("a", 2)])], "", Time(3)).unwrap();
+    let old = h.commit("old", [table("t", [("b", 1)])], "", Time(4)).unwrap();
+    let mid = h.commit("live", [table("t", [("a", 1), ("c", 1)])], "", Time(5)).unwrap();
+    h.commit("main", [table("t", [("a", 3)])], "", Time(50)).unwrap();
+    h.commit("live", [table("t", [("a", 1), ("c", 2)])], "", Time(60)).unwrap();
+
+    let plan = h.prune_dry_run("main", Time(40)).unwrap();
+    let expected = Pruned {
+        versions: BTreeSet::from([first, old]),
+        branches: BTreeMap::from([("old".to_string(), old)]),
+        // `third` and `mid` were current at 40, and `second` is where main and live part.
+        older_kept: BTreeSet::from([second, third, mid]),
+    };
+    assert_eq!(plan, expected);
+    assert!(h.version(old).is_some(), "a dry run changes nothing");
+    assert_eq!(h.prune("main", Time(40)), Ok(expected));
+
+    assert_eq!(h.tip("old"), Err(Refused::UnknownBranch("old".into())));
+    assert_eq!(h.as_of("main", Time(40)), Ok(Some(third)));
+    assert_eq!(h.as_of("main", Time(39)), Err(Refused::Forgotten { before: Time(40) }));
+    assert_eq!(h.branch("back", old), Err(Refused::UnknownVersion(old)));
+    let id = h.merge("main", "live", "", Time(70)).unwrap().unwrap();
+    assert_eq!(rows(&h, id, "t"), [("a", 3), ("c", 2)]);
+}
+
+/// Nobody touched `main` since the limit: its last version is still the current one.
+#[test]
+fn pruning_never_deletes_the_main_branch() {
+    let mut h = History::start(unique, "main", [], "", Time(1)).unwrap();
+    let last = h.commit("main", [], "", Time(2)).unwrap();
+    h.prune("main", Time(1000)).unwrap();
+    assert_eq!(h.as_of("main", Time(2)), Ok(Some(last)));
+    assert_eq!(h.as_of("main", Time(1)), Err(Refused::Forgotten { before: Time(2) }));
+    assert!(h.version(last).unwrap().parents.is_empty());
+    assert!(h.commit("main", [], "", Time(3)).is_ok());
+    assert_eq!(h.prune("nope", Time(0)), Err(Refused::UnknownBranch("nope".into())));
 }

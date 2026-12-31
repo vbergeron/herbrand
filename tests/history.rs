@@ -67,7 +67,7 @@ fn a_program_and_a_history_fit_together() {
         let id = h.as_of("main", Time(time)).unwrap().unwrap();
         let c42 = Value::Symbol("c42".into()).term();
         let answers = Evaluator::new(&program)
-            .call(&world(&h.state(id)), "rebate", &[Some(c42.clone())])
+            .call(&world(&h.state(id).unwrap()), "rebate", &[Some(c42.clone())])
             .unwrap();
         answers.into_iter().map(|t| t.last().unwrap().clone()).collect::<Vec<_>>()
     };
