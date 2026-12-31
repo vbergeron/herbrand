@@ -7,10 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::*;
 use crate::kernel::arith::Poly;
+use crate::relation::{Relation, agrees};
 use crate::statics::{Modes, recursive};
 
 /// The tuples of each `input`.
-pub type World = BTreeMap<String, Vec<Vec<Term>>>;
+pub type World = BTreeMap<String, Relation>;
 pub type Values = BTreeMap<usize, Term>;
 /// A tuple where some arguments are not known.
 pub type Pattern = Vec<Option<Term>>;
@@ -47,13 +48,11 @@ impl<'a> Evaluator<'a> {
         fuel: &Fuel,
     ) -> Res<Vec<Vec<Term>>> {
         fuel.set(fuel.get().checked_sub(1).ok_or(GaveUp)?);
-        let agrees =
-            |t: &[Term]| args.iter().zip(t).all(|(a, t)| a.as_ref().is_none_or(|a| a == t));
         let p = &self.program.preds[pred];
         let mut out: Vec<Vec<Term>> = Vec::new();
         if p.kind == Kind::Input {
-            out.extend(world.get(pred).into_iter().flatten().filter(|t| agrees(t)).cloned());
-            return Ok(out);
+            let table = world.get(pred).into_iter();
+            return Ok(table.flat_map(|t| t.agreeing(args)).cloned().collect());
         }
         for c in &p.clauses {
             let mut values = Values::new();
@@ -65,7 +64,7 @@ impl<'a> Evaluator<'a> {
             for v in self.solve(world, &c.conditions(), values, fuel)? {
                 let tuple: Option<Vec<Term>> = c.head.iter().map(|h| value(h, &v)).collect();
                 let tuple = tuple.expect("the static checks give a value to each argument");
-                if agrees(&tuple) && !out.contains(&tuple) {
+                if agrees(args, &tuple) && !out.contains(&tuple) {
                     out.push(tuple);
                 }
             }
@@ -507,7 +506,7 @@ impl Gen<'_> {
                         tuples.push(t);
                     }
                 }
-                (n.clone(), tuples)
+                (n.clone(), tuples.into_iter().collect())
             })
             .collect()
     }

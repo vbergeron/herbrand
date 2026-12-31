@@ -108,6 +108,10 @@ proof
 
 `auto` receives no new heuristics, and can shrink later.
 
+Open: an e-graph, which groups the expressions known to be equal, could help `auto` to combine
+equalities. It would stay outside the kernel, and only suggest steps. First, find real laws where
+`auto` fails for this reason.
+
 ## The loop of an agent
 
 There is no session to keep open. The agent edits the file and runs:

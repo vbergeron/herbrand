@@ -99,18 +99,34 @@ changes, on a program with six kinds of `given`, get the same verdict as a compl
 `History::change`. `tests/history.rs` puts the two together, and keeps each valid `World`, so a
 question about it checks nothing.
 
-**Measured** on the shop of the book, with 32,000 customers and as many orders:
+### Looking up rows
 
-| | Time |
-| --- | --- |
-| Complete check | 7 s |
-| One row more | 0.06 s |
-| 1,000 rows more | 1 s |
-| A query | 1.2 s |
+**Implemented** in `src/relation.rs`. A `Relation` holds the rows of an input, and its only
+question is `agreeing`: which rows have these values, where they are known? How it finds them
+is private, so it can change without touching the evaluator.
 
-The complete check is quadratic, because the evaluator reads the whole table for each row. It
-remains for the first load, after a conflict, and for a new pair of rules and data. An index
-would make it fast.
+For each column, it keeps the numbers of the rows, sorted by the value in this column. The rows
+that share a value are next to each other, and a binary search finds them. When several columns
+are known, it takes the one that leaves the fewest rows, and compares the rest.
+
+- The order of a column is made when it is first needed, and is never stored on disk.
+- It costs 4 bytes for each row, and copies no value.
+- Two `World` that share a table share it too, but a table that changes starts again.
+
+Rejected: a hash table for each set of known columns. It needs copies of the values, and one
+more structure for each combination.
+
+**Measured** on the shop of the book, with as many orders as customers. The time follows the
+size of the data:
+
+| Customers | Complete check | One row more | 1,000 rows more |
+| --- | --- | --- | --- |
+| 32,000 | 0.17 s | 0.03 s | 0.05 s |
+| 100,000 | 0.5 s | 0.12 s | 0.14 s |
+| 200,000 | 1.1 s | 0.24 s | 0.27 s |
+
+Before, the complete check of 32,000 customers took 7 s. A query on them takes 1.2 s: this is
+SWI-Prolog, which has its own index, and must read the whole program each time.
 
 ## History
 
@@ -362,7 +378,7 @@ error: this question needs the rows of `client`
 | 1 | The error above | Done: `tests/world.rs` |
 | 2 | Symbols in queries and answers | Done: an answer can be pasted into the next question |
 | 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
-| 4 | Each `given` checked, in Rust | Done, and only what changes. To do: an index, for the first load |
+| 4 | Each `given` checked, in Rust | Done, with a lookup by column, and only what changes |
 | 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
 | 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
 | 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |

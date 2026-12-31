@@ -19,10 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ast;
-use crate::core::{self, Kind, Lit, Program, Statement, Term, Ty, TypeDef};
+use crate::core::{self, Kind, Lit, Program, Statement, Ty, TypeDef};
 use crate::data::{Row, Schema, Value};
 use crate::diag::{Diag, Span};
 use crate::eval::{self, Evaluator, GaveUp, Values};
+use crate::relation::Relation;
 use crate::{lower, parser, prolog, statics, types};
 
 /// A program that passed every check that needs no proof.
@@ -221,7 +222,7 @@ impl Rules {
     }
 }
 
-fn terms(rows: &BTreeSet<Row>) -> Vec<Vec<Term>> {
+fn terms(rows: &BTreeSet<Row>) -> Relation {
     rows.iter().map(Row::terms).collect()
 }
 
