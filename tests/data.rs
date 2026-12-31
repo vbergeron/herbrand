@@ -149,3 +149,108 @@ fn the_rules_run_on_these_values() {
     let expected = vec![Value::Symbol("Vip".into()).term(), Term::Int(17)];
     assert_eq!(spent, [expected]);
 }
+
+/// Two different rows never have the same bytes, and the bytes of a row never change.
+#[test]
+fn the_bytes_of_a_row_name_it() {
+    let source = "symbol P\ntype S = Vip | Std\ntype L = { a: Int, b: P }
+input t(p: P, q: P, s: S, l: [L])\ninput u(p: P, q: P, s: S, l: [L])";
+    let program = analyse(source).unwrap();
+    let names = ["", "a", "b", "ab", "Vip", "s", "é", "a\0"];
+    let mut found = std::collections::BTreeMap::new();
+    let mut count = 0;
+    for table in Schema::new(&program).tables() {
+        for (p, q) in names.iter().flat_map(|p| names.iter().map(move |q| (*p, *q))) {
+            for s in ["Vip", "Std"] {
+                for lines in [&[][..], &[(1, "a")], &[(-1, "a")], &[(1, "a"), (1, "")]] {
+                    let line = |(a, b): &(i64, &str)| {
+                        Raw::Record(vec![("a".into(), (*a).into()), ("b".into(), (*b).into())])
+                    };
+                    let l = Raw::List(lines.iter().map(line).collect());
+                    let row = table
+                        .row([("p", p.into()), ("q", q.into()), ("s", s.into()), ("l", l)])
+                        .unwrap();
+                    if let Some(other) =
+                        found.insert((table.name().to_string(), row.bytes()), row.clone())
+                    {
+                        panic!("{other} and {row}");
+                    }
+                    assert_eq!(Row::read(table.name(), &row.bytes()), Some(row));
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(count, 2 * 64 * 2 * 4);
+    let row = client(&analyse(PROGRAM).unwrap(), "c42", "Vip");
+    assert_eq!(row.bytes(), b"s\x03c42c\x03Vip");
+}
+
+/// Written again here, from the description of the format.
+fn encode(v: &Value) -> Vec<u8> {
+    let number = |mut n: u128| {
+        let mut out = vec![];
+        loop {
+            out.push((n % 128) as u8 + if n >= 128 { 128 } else { 0 });
+            n /= 128;
+            if n == 0 {
+                return out;
+            }
+        }
+    };
+    let text = |s: &str| [number(s.len() as u128), s.into()].concat();
+    match v {
+        Value::Int(n) if *n >= 0 => [vec![b'i'], number(*n as u128 * 2)].concat(),
+        Value::Int(n) => [vec![b'i'], number((-(n + 1)) as u128 * 2 + 1)].concat(),
+        Value::Symbol(s) => [vec![b's'], text(s)].concat(),
+        Value::Choice(s) => [vec![b'c'], text(s)].concat(),
+        Value::Record(name, fields) => {
+            let fields = fields.iter().flat_map(|(n, v)| [text(n), encode(v)].concat()).collect();
+            [vec![b'r'], text(name), number(1), fields].concat()
+        }
+        Value::List(items) => {
+            let count = number(items.len() as u128);
+            [vec![b'l'], count, items.iter().flat_map(encode).collect()].concat()
+        }
+    }
+}
+
+/// Bytes that are read are those that would be written: a row has only one form.
+#[test]
+fn only_the_bytes_of_a_row_can_be_read() {
+    let numbers = [0, -1, 1, 63, 64, -64, -65, i128::MAX, i128::MIN].map(Value::Int);
+    let field = |n: &str, v| (n.to_string(), v);
+    let record = Value::Record("L".into(), vec![field("a", numbers[4].clone())]);
+    let row =
+        |values: &[Value]| Row::read("t", &values.iter().flat_map(encode).collect::<Vec<_>>());
+    let all =
+        [&numbers[..], &[record, Value::List(numbers.to_vec()), Value::List(vec![])]].concat();
+    assert_eq!(row(&all).unwrap().values(), all);
+
+    let mut random = herbrand::eval::Random(5);
+    let good = row(&all).unwrap().bytes();
+    let (mut read, mut refused) = (0, 0);
+    for _ in 0..200_000 {
+        let mut bytes = good.clone();
+        for _ in 0..1 + random.below(3) {
+            let at = random.below(bytes.len());
+            match random.below(3) {
+                0 => bytes[at] = random.below(256) as u8,
+                1 => bytes.truncate(at + 1),
+                _ => bytes.insert(at, random.below(256) as u8),
+            }
+        }
+        match Row::read("t", &bytes) {
+            Some(row) => {
+                assert_eq!(row.bytes(), bytes);
+                read += 1;
+            }
+            None => refused += 1,
+        }
+    }
+    assert!(read > 1_000 && refused > 1_000, "{read} {refused}");
+    let refused: [&[u8]; 6] =
+        [b"i\x80\0", b"i\xff", b"s\x01", b"s\x01\xff", b"x", b"l\xff\xff\xff\xff\x0f"];
+    refused.iter().for_each(|b| assert_eq!(Row::read("t", b), None, "{b:?}"));
+    assert_eq!(Row::read("t", &b"l\x01".repeat(1_000_000)), None, "too deep");
+}

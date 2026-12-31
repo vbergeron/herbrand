@@ -96,13 +96,55 @@ Later, because they need something else first:
 - "As of" is the time when a rule was recorded. A rate decided in December and valid from
   January has two dates. The second one could be a column of a `fact`, once dates exist.
 
+## Digests of the content
+
+**Decided by the owner: SHA-256.** It is standard, so somebody can compute a digest again without
+Herbrand. A digest is written `sha256:7c21...`, to leave room for another function. The code
+comes from the crate `sha2`, used by `history/` only: neither the kernel nor the rest of
+Herbrand depends on it.
+
+**Implemented:**
+
+- `Digest::of(parts)` writes the length of each part before it. A digest can be a part of another.
+- `History::digests(id, bytes)` gives one digest for each table of a version. The note and the
+  time are left out, so the same rows have the same digests on two branches.
+- `Row::bytes` writes a row in a fixed way. The symbol `"Vip"` and the choice `Vip` differ.
+
+About 0.2 s for 400,000 rows. The digests are not kept yet: each call computes them again.
+
+## Checking less when the rules change
+
+**Implemented.** `Rules::scope` gives all that the answer to a `given` depends on: its
+statement, every relation it reaches, and their types. With the same scope and the same rows,
+the answer is the same. Moving a rule in the file changes nothing.
+
+`Rules::world_after(before, tables)` uses it. `before` can have other rules, other rows, or both:
+
+| The scope | The rows it reads | What is checked |
+| --- | --- | --- |
+| Same | Same | Nothing |
+| Same | Other | What the change touches |
+| Other | Any | Everything, for this `given` |
+
+It compares the scopes themselves, not their digests, so nothing has to be trusted. Random
+edits of the rules and of the rows get the same verdict as a complete check. With 200,000
+customers and as many orders, adding a rule that no `given` uses takes 0.6 s instead of 1 s:
+what remains is to read the types of the rows, and to compare the tables.
+
+Open, for the storage: to remember a verdict on disk, name it by the digest of the scope and of
+the tables it reads (`tests/versions.rs` shows how). The name must also contain the version of
+the checker, so that a bug that is fixed does not leave wrong verdicts behind. The proofs of the
+laws could be remembered in the same way.
+
+Tables are cut into blocks that versions share: see [Storage](connectors.md#storage).
+
 ## What it changes for storage and the index
 
 - Storage has to write two kinds of rows, declarations and data. A declaration is a text, so
   the format of the rows must not assume `input` rows.
 - The note of a version of the data must name a version of the rules, in a way that is still
-  right after a restart. The numbers of today are only valid in memory. **A hash of the
-  content** would be, so it should be decided before the format on disk.
+  right after a restart. The numbers of today are only valid in memory. A digest of the
+  content is right after a restart: see below.
 - Pruning the rules must keep the versions that the data still names.
 - An index belongs to a pair, or to the data alone. It should not be stored: it can be computed
   again.

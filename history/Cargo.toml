@@ -6,3 +6,4 @@ publish = false
 description = "Versions of a set of tables, with branches, merges and time"
 
 [dependencies]
+sha2 = "0.11.3"

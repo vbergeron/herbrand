@@ -114,3 +114,88 @@ fn a_wrong_change_is_refused() {
     assert_eq!(refused("client"), "`client` cannot contain blocked(a)");
     assert_eq!(refused("clients"), "`clients` is not an `input` of the program");
 }
+
+/// Some rules of the program, and other ways to write them. The first is the original.
+const EDITS: [&[&str]; 8] = [
+    &["not blocked(p) -> active(p)", "blocked(p) -> active(p)"],
+    &["client(p, _) -> registered(p)", "client(p, Std) -> registered(p)"],
+    &["client(p, Vip) -> limit(p) = 3", "client(p, Vip) -> limit(p) = 1"],
+    &["n > 1, not client", "n > 2, not client"],
+    &["given known(p, n): order(p, n) -> registered(p)\n", ""],
+    &["given one_segment", "given renamed"],
+    &["-> order(p, 1)", "-> order(p, 1)\nrule unused(p: P)\n| only: blocked(p) -> unused(p)"],
+    &["symbol P\ntype S = Vip | Std\n", "type S = Std | Vip\n\n\nsymbol P\n"],
+];
+
+/// The rules change, and sometimes the rows too.
+#[test]
+fn other_rules_have_the_same_verdict_as_a_full_check() {
+    let mut random = Random(77);
+    let programs: Vec<Rules> = (0..30)
+        .map(|_| {
+            let mut text = PROGRAM.to_string();
+            for edit in EDITS {
+                assert!(text.contains(edit[0]), "{}", edit[0]);
+                if random.below(4) == 0 {
+                    text = text.replace(edit[0], edit[1]);
+                }
+            }
+            Rules::new(&text).unwrap()
+        })
+        .collect();
+    let (mut accepted, mut refused) = (0, 0);
+    for _ in 0..40 {
+        let mut tables: Tables =
+            ["client", "order", "blocked", "team"].map(|t| (t, BTreeSet::new())).into();
+        let mut world = programs[0].world(tables.iter().map(|(n, r)| (*n, r))).unwrap();
+        for _ in 0..150 {
+            let rules = &programs[random.below(programs.len())];
+            let mut next = tables.clone();
+            for _ in 0..random.below(3) {
+                let (name, row) = row(rules, &mut random);
+                let table = next.get_mut(name).unwrap();
+                if !table.remove(&row) {
+                    table.insert(row);
+                }
+            }
+            let rows = || next.iter().map(|(n, r)| (*n, r));
+            let (fast, full) = (rules.world_after(&world, rows()), rules.world(rows()));
+            assert_eq!(names(&fast), names(&full), "{next:?} after {tables:?}");
+            match fast {
+                Ok(fast) => (world, tables, accepted) = (fast, next, accepted + 1),
+                Err(_) => refused += 1,
+            }
+        }
+    }
+    eprintln!("{accepted} accepted, {refused} refused");
+    assert!(accepted > 1_000 && refused > 1_000);
+}
+
+/// Which `given` have to be checked again after an edit of the rules.
+#[test]
+fn a_scope_contains_what_can_change_the_answer() {
+    let old = Rules::new(PROGRAM).unwrap();
+    let all = ["one_segment", "known", "apart", "together", "enough", "first"];
+    let differ = |edit: &[&str]| -> Vec<&str> {
+        let new = Rules::new(&PROGRAM.replace(edit[0], edit[1])).unwrap();
+        let same = |g: &str| {
+            let (a, b) = (old.scope(g), new.scope(g));
+            let bytes = a.as_ref().map(|s| s.bytes()) == b.as_ref().map(|s| s.bytes());
+            assert_eq!(a == b, bytes);
+            bytes
+        };
+        all.into_iter().filter(|g| !same(g)).collect()
+    };
+    assert_eq!(differ(EDITS[0]), ["apart", "together"]);
+    assert_eq!(differ(EDITS[1]), ["known", "apart", "together", "enough"]);
+    assert_eq!(differ(EDITS[2]), ["enough"]);
+    assert_eq!(differ(EDITS[3]), ["apart"]);
+    assert_eq!(differ(EDITS[4]), ["known"], "it is gone");
+    assert_eq!(differ(EDITS[6]), [""; 0], "an unused rule");
+    // The order of the choices is part of the type: too careful, but simple.
+    assert!(!differ(EDITS[7]).contains(&"first"), "only the places changed");
+    let inputs = |g| old.scope(g).unwrap().inputs().map(String::from).collect::<Vec<_>>();
+    assert_eq!(inputs("one_segment"), ["client"]);
+    assert_eq!(inputs("together"), ["blocked", "client", "team"]);
+    assert!(old.scope("nothing").is_none());
+}

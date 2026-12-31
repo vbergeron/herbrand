@@ -86,6 +86,66 @@ pub enum Value {
 }
 
 impl Value {
+    /// The tag tells what follows, so no value is the start of another one.
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Value::Int(n) => {
+                out.push(b'i');
+                // The sign goes last, so that small negative numbers are short too.
+                number(out, ((n << 1) ^ (n >> 127)) as u128);
+            }
+            Value::Symbol(s) => {
+                out.push(b's');
+                text(out, s);
+            }
+            Value::Choice(c) => {
+                out.push(b'c');
+                text(out, c);
+            }
+            Value::Record(name, fields) => {
+                out.push(b'r');
+                text(out, name);
+                number(out, fields.len() as u128);
+                for (field, v) in fields {
+                    text(out, field);
+                    v.write(out);
+                }
+            }
+            Value::List(items) => {
+                out.push(b'l');
+                number(out, items.len() as u128);
+                items.iter().for_each(|v| v.write(out));
+            }
+        }
+    }
+
+    /// Takes one value from the start. `None` for bytes that `write` cannot give. `depth` is
+    /// how many more values can be inside each other.
+    fn read(bytes: &mut &[u8], depth: usize) -> Option<Value> {
+        let depth = depth.checked_sub(1)?;
+        let (tag, rest) = bytes.split_first()?;
+        *bytes = rest;
+        Some(match tag {
+            b'i' => {
+                let n = read_number(bytes)?;
+                Value::Int((n >> 1) as i128 ^ -((n & 1) as i128))
+            }
+            b's' => Value::Symbol(read_text(bytes)?),
+            b'c' => Value::Choice(read_text(bytes)?),
+            b'r' => {
+                let name = read_text(bytes)?;
+                let count = read_number(bytes)?;
+                let field = |_| Some((read_text(bytes)?, Value::read(bytes, depth)?));
+                Value::Record(name, (0..count).map(field).collect::<Option<_>>()?)
+            }
+            b'l' => {
+                let count = read_number(bytes)?;
+                Value::List((0..count).map(|_| Value::read(bytes, depth)).collect::<Option<_>>()?)
+            }
+            _ => return None,
+        })
+    }
+
     /// The term that the evaluator and the emitter use. A symbol keeps its quotes, so it
     /// cannot be confused with a constructor of the same name.
     pub fn term(&self) -> Term {
@@ -103,6 +163,43 @@ impl Value {
             }
         }
     }
+}
+
+/// Seven bits in each byte, the smallest first. The high bit says that more follows.
+fn number(out: &mut Vec<u8>, mut n: u128) {
+    while n >= 128 {
+        out.push(n as u8 | 128);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+fn read_number(bytes: &mut &[u8]) -> Option<u128> {
+    let mut n = 0;
+    for shift in (0..128).step_by(7) {
+        let (byte, rest) = bytes.split_first()?;
+        *bytes = rest;
+        let part = u128::from(byte & 127);
+        n |= part << shift;
+        if byte & 128 == 0 {
+            // Each number is written in one way only: no bits lost, no useless byte.
+            return (n >> shift == part && (part > 0 || shift == 0)).then_some(n);
+        }
+    }
+    None
+}
+
+/// The length, then the text.
+fn text(out: &mut Vec<u8>, text: &str) {
+    number(out, text.len() as u128);
+    out.extend(text.as_bytes());
+}
+
+fn read_text(bytes: &mut &[u8]) -> Option<String> {
+    let len = usize::try_from(read_number(bytes)?).ok()?;
+    let (text, rest) = bytes.split_at_checked(len)?;
+    *bytes = rest;
+    String::from_utf8(text.to_vec()).ok()
 }
 
 /// Writes a value as in a query.
@@ -135,7 +232,7 @@ fn separated(f: &mut fmt::Formatter<'_>, values: &[Value]) -> fmt::Result {
     Ok(())
 }
 
-/// One row of an `input`. Only [`Table::row`] makes one: its values have the right types.
+/// One row of an `input`. [`Table::row`] makes one: its values have the right types.
 /// Whether it satisfies each `given` depends on the other rows, and is not known here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Row {
@@ -155,6 +252,27 @@ impl Row {
 
     pub fn terms(&self) -> Vec<Term> {
         self.values.iter().map(Value::term).collect()
+    }
+
+    /// The same bytes for equal rows of a table, and only for them. The name of the table is
+    /// not there. They must not change: they are on disks, and digests come from them.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.values.iter().for_each(|v| v.write(&mut out));
+        out
+    }
+
+    /// The row that has these bytes, in the table of this `input`. `None` if there is none.
+    ///
+    /// The bytes tell the values without the program, so old rows can always be read. But
+    /// they can have the wrong types for a newer program: [`crate::rules::Rules::world`]
+    /// refuses these.
+    pub fn read(input: &str, mut bytes: &[u8]) -> Option<Row> {
+        let mut values = Vec::new();
+        while !bytes.is_empty() {
+            values.push(Value::read(&mut bytes, 100)?);
+        }
+        Some(Row { input: input.into(), values })
     }
 }
 

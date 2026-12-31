@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use herbrand_history::{Changes, History, Id, Invariant, Pruned, Refused, State, Time, table};
+use herbrand_history::{
+    Changes, Digest, History, Id, Invariant, Pruned, Refused, State, Time, table,
+};
 
 type Row = (&'static str, u8);
 
@@ -534,4 +536,33 @@ fn an_invariant_is_told_what_changed() {
     let told = |id| h.version(id).unwrap().conflict.clone().unwrap();
     assert_eq!(told(main), r#"v0 -> v1: +{("b", 1)} -{}"#);
     assert_eq!(told(merge), r#"v1 -> v3: +{} -{("a", 1)}"#);
+}
+
+#[test]
+fn a_digest_names_the_content() {
+    let bytes = |r: &Row| format!("{r:?}");
+    let mut h = History::start(unique, "main", [table("t", [("a", 1)])], "", Time(0));
+    let first = h.tip("main").unwrap();
+    h.branch("draft", first).unwrap();
+    let main = h.commit("main", [table("t", [("a", 1), ("b", 1)])], "x", Time(1)).unwrap();
+    let draft = h.commit("draft", [table("t", [("b", 1), ("a", 1)])], "y", Time(2)).unwrap();
+    assert_eq!(h.digests(main, bytes), h.digests(draft, bytes));
+    assert_ne!(h.digests(main, bytes), h.digests(first, bytes));
+    let before = h.digests(main, bytes);
+    h.compress();
+    assert_eq!(h.digests(main, bytes), before);
+    assert_ne!(Digest::of(["ab", "c"]), Digest::of(["a", "bc"]));
+    assert_ne!(Digest::of([""; 0]), Digest::of([""]));
+}
+
+/// These values come from another program:
+/// `printf '\0\0\0\0\0\0\0\3abc' | sha256sum`. They must never change.
+#[test]
+fn a_digest_is_sha_256() {
+    let nothing = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    assert_eq!(Digest::of([""; 0]).to_string(), nothing);
+    assert_eq!(
+        Digest::of(["abc"]).to_string(),
+        "sha256:c3494ca1a2cf8eeb8a11ded316fb55b83c3bbbedb6313cd50415251e5d09e12f"
+    );
 }
