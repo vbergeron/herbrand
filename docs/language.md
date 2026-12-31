@@ -159,6 +159,12 @@ terminate and to give plain values; a reversed query may return a constraint
 such as "t is at most 49". It may also run
 forever after its last answer, when it looks for a list or a tree of unknown size.
 
+The value of a `symbol` is written between double quotes, in a query and in its answers:
+`client("c42", s)`. A program cannot contain one, because these values come from the data.
+
+A query that depends on an `input` needs data. Without it, this is an error, because `no`
+would be misleading. Each answer is printed once.
+
 An answer with constraints is printed only if some numbers satisfy it. When neither an
 example nor a contradiction is found, it ends with `(no example found)`. A query stops after
 10 answers, or after 1000 sets of constraints that nothing satisfies.

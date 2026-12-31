@@ -6,6 +6,8 @@ pub enum Tok {
     Lower(String),
     Keyword(&'static str),
     Int(i64),
+    /// Between double quotes: the value of a `symbol`.
+    Text(String),
     /// Punctuation and operators.
     Sym(&'static str),
     Eof,
@@ -17,6 +19,7 @@ impl Tok {
             Tok::Upper(s) | Tok::Lower(s) => format!("`{s}`"),
             Tok::Keyword(s) => format!("the keyword `{s}`"),
             Tok::Int(n) => format!("`{n}`"),
+            Tok::Text(s) => format!("the symbol {s:?}"),
             Tok::Sym(s) => format!("`{s}`"),
             Tok::Eof => "the end of the file".into(),
         }
@@ -57,7 +60,16 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diag>> {
             let is_word = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
             let word: String = rest.iter().copied().take_while(|c| is_word(c)).collect();
             let span = |len| Span { line: i + 1, col: at + 1, len };
-            let (tok, len) = if rest[0].is_ascii_digit() {
+            let (tok, len) = if rest[0] == '"' {
+                match text_literal(rest) {
+                    Ok((s, len)) => (Tok::Text(s), len),
+                    Err((message, len)) => {
+                        diags.push(Diag::new(span(len), message));
+                        at += len;
+                        continue;
+                    }
+                }
+            } else if rest[0].is_ascii_digit() {
                 match word.parse::<i64>() {
                     Ok(n) => (Tok::Int(n), word.len()),
                     Err(_) => {
@@ -111,4 +123,45 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diag>> {
         if tokens.is_empty() { last } else { Span { col: last.col + last.len, len: 1, ..last } };
     tokens.push(Token { tok: Tok::Eof, span });
     Ok(tokens)
+}
+
+/// Reads what `{:?}` writes, so an answer can be used in the next query. Returns the text
+/// and its length in the source.
+fn text_literal(rest: &[char]) -> Result<(String, usize), (&'static str, usize)> {
+    let mut out = String::new();
+    let mut i = 1;
+    loop {
+        match rest.get(i) {
+            None => return Err(("this text has no closing `\"`", rest.len())),
+            Some('"') => return Ok((out, i + 1)),
+            Some('\\') => {
+                i += 1;
+                out.push(match rest.get(i) {
+                    Some(c @ ('"' | '\\' | '\'')) => *c,
+                    Some('n') => '\n',
+                    Some('r') => '\r',
+                    Some('t') => '\t',
+                    Some('0') => '\0',
+                    Some('u') => {
+                        let code: String =
+                            rest[i + 1..].iter().take_while(|c| **c != '}').collect();
+                        i += code.chars().count() + 1;
+                        let hex = code.strip_prefix('{').filter(|h| !h.starts_with('+'));
+                        let c = hex.and_then(|h| u32::from_str_radix(h, 16).ok());
+                        c.and_then(char::from_u32)
+                            .filter(|_| i < rest.len())
+                            .ok_or(("expected a character code, such as `\\u{e9}`", rest.len()))?
+                    }
+                    _ => {
+                        return Err((
+                            "`\\` must be followed by `\"`, `\\`, `n`, `r`, `t`, `0` or `u{...}`",
+                            i,
+                        ));
+                    }
+                });
+            }
+            Some(c) => out.push(*c),
+        }
+        i += 1;
+    }
 }

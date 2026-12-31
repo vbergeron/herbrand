@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::{self, BinOp, CmpOp, Decl, ExprKind, Literal};
 use crate::core::*;
+use crate::data::Value;
 use crate::diag::Span;
 use crate::types::Types;
 
@@ -247,6 +248,7 @@ impl<'a> Lowerer<'a> {
                 v
             }
             ExprKind::Constructor(c) => Term::Con(c.clone(), vec![]),
+            ExprKind::Symbol(s) => Value::Symbol(s.clone()).term(),
             ExprKind::Record(fields) => {
                 let (name, declared) = self.record(&ty);
                 let types: HashMap<&str, &Ty> =

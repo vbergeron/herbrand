@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use crate::core::*;
-use crate::eval::lower_first;
+use crate::eval::{World, lower_first};
 use crate::statics::Modes;
 
 pub fn emit(program: &Program) -> String {
@@ -103,12 +103,26 @@ fn goals(body: &[Lit], names: &Names, modes: &Modes) -> Vec<String> {
 }
 
 /// A program that prints the answers of a query, in the syntax of the language.
-pub fn emit_query(program: &Program, vars: &[Var], query: &[Lit], limit: usize) -> String {
+pub fn emit_query(
+    program: &Program,
+    data: Option<&World>,
+    vars: &[Var],
+    query: &[Lit],
+    limit: usize,
+) -> String {
     let modes = Modes::new(program);
     let names = Names::new(vars, &[], query);
     let mut out = emit(program);
+    // A symbol can contain any character, whatever the settings of the computer.
+    out.push_str(":- set_stream(user_output, encoding(utf8)).\n");
+    for (name, rows) in data.into_iter().flatten() {
+        out.push('\n');
+        for row in rows {
+            let _ = writeln!(out, "{}.", names.atom(name, row));
+        }
+    }
     let mut printer: Vec<String> = PRINTER.split_terminator(".\n").map(String::from).collect();
-    printer.push("(:- dynamic '$name'/2, '$choice'/1, '$record'/2)".into());
+    printer.push("(:- dynamic '$printed'/1, '$name'/2, '$choice'/1, '$record'/2)".into());
     for (name, def) in &program.types {
         match def {
             TypeDef::Symbol => {}
@@ -158,7 +172,8 @@ const PRINTER: &str = r"'$answers'(Vars, Goal, Limit) :-
     Count = count(0, 0),
     (   call(Goal),
         (   '$verdict'(Vars, Note)
-        ->  '$answer'(Vars, Note), '$count'(1, Count, N), N >= Limit,
+        ->  '$answer'(Vars, Text), \+ '$printed'(Text), assertz('$printed'(Text)),
+            format('~w~w~n', [Text, Note]), '$count'(1, Count, N), N >= Limit,
             Stop = 'answers'
         ;   '$count'(2, Count, N), N >= 1000,
             Stop = 'combinations of conditions that no value satisfies'
@@ -225,15 +240,14 @@ const PRINTER: &str = r"'$answers'(Vars, Goal, Limit) :-
 '$linear'(A + B) :- '$linear'(A), '$linear'(B).
 '$linear'(A - B) :- '$linear'(A), '$linear'(B).
 '$linear'(A * B) :- ( integer(A), '$linear'(B) ; integer(B), '$linear'(A) ), !.
-'$answer'(Vars, Note) :-
+'$answer'(Vars, Text) :-
     copy_term(Vars, Shown, Residual),
     '$own_names'(Shown),
     term_variables(Shown-Residual, Others), '$number'(Others, 1),
     findall(S, ( member(X-T, Shown), T \== '$free'(X), '$show'(T, S0), atomic_list_concat([X, ' = ', S0], S) ), Values),
     findall(S, ( member(G, Residual), '$constraint'(G, S) ), Constraints),
     append(Values, Constraints, All),
-    (   All == [] -> Text = yes ; atomic_list_concat(All, ', ', Text) ),
-    format('~w~w~n', [Text, Note]).
+    (   All == [] -> Text = yes ; atomic_list_concat(All, ', ', Text) ).
 '$own_names'([]).
 '$own_names'([X-T|Vs]) :- ( var(T) -> T = '$free'(X) ; true ), '$own_names'(Vs).
 '$number'([], _).
@@ -312,6 +326,16 @@ const OPERATORS: &[&str] = &[
 
 /// A name used alone, as a value or before `/`.
 fn atom(name: &str) -> String {
+    // A symbol from the data keeps its double quotes, so it is never a constructor. Prolog
+    // only reads ASCII here, because its encoding depends on the computer.
+    if name.starts_with('"') {
+        let escaped = name.chars().map(|c| match c {
+            '\'' | '\\' => format!("\\{c}"),
+            ' '..='~' => c.into(),
+            _ => format!("\\x{:x}\\", c as u32),
+        });
+        return format!("'{}'", escaped.collect::<String>());
+    }
     let name = lower_first(name);
     if OPERATORS.contains(&name.as_str()) { format!("({name})") } else { name }
 }

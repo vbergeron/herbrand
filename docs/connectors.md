@@ -10,9 +10,8 @@ Status: **proposed**, except this, **decided** by the owner:
 - the Rust API that creates values comes first, and does not depend on any source. A first
   version is in `src/data.rs`.
 
-A connector gives the rows of the `input` relations: customers, orders, prices. Today
-`query` runs without any, so `client(c, Vip)` answers `no`, which looks like "no customer is
-Vip" and means "no data".
+A connector gives the rows of the `input` relations: customers, orders, prices. From Rust,
+`query` runs on them. The command `herbrand query` cannot load any yet.
 
 ## What the language requires
 
@@ -60,7 +59,26 @@ let row = client.row([("id", "c42".into()), ("segment", "Vip".into())])?;
 - A symbol keeps its quotes inside the program: a customer called `Vip` is not the choice
   `Vip`.
 
-Not covered: the Prolog emitter does not write these symbols yet.
+## Asking a question about data
+
+**Implemented** in `src/rules.rs`:
+
+```rust
+let rules = Rules::new(source)?;
+let world = rules.world([("client", &rows)])?;   // every type, every `given`
+let prolog = world.query("client(\"c42\", s)", 10)?;
+```
+
+Only `Rules::world` makes a `World`, so no question is ever asked about data that breaks a
+`given`. A version of the history becomes a world in one line, so "as of" needs nothing more:
+`tests/history.rs` asks the same question at two times and on two branches.
+
+Rows remember neither the program nor its version, so `world` checks their types again. This
+is what makes an old commit safe after the program changed.
+
+**Measured** on the shop of the book, with 32,000 customers and as many orders: 8 s to check
+the data, and 1.2 s for a query. The check is quadratic, because the evaluator reads the whole
+table for each row. An index is needed before 100,000 rows.
 
 ## History
 
@@ -258,7 +276,8 @@ it was not checked. **Open**, and not needed for the first version.
 
 ## When the data is wrong
 
-**Proposed: refuse everything, and report every problem** (the first 20, and their number).
+From Rust, `Rules::world` refuses the data, and gives one example for each broken `given`.
+With files, **proposed: refuse everything, and report every problem** (the first 20, and their number).
 
 ```
 error: `one_segment` is broken by the data: c = "c42", s1 = Vip, s2 = Standard
@@ -274,17 +293,16 @@ conditions already have to list the values of its variables, so this query alway
 
 ## Names in a query
 
-`client("c42", s)` needs a way to write a symbol. **Proposed: between double quotes, in
-queries only.** A program still cannot name a customer: a rule about one person belongs in the
+`client("c42", s)` needs a way to write a symbol. **Implemented as proposed, to be confirmed by
+the owner: between double quotes, in queries only.** A program still cannot name a customer: a rule about one person belongs in the
 data. Answers use the same form: `c = "c42"`.
 
 ## Without data
 
-A query that needs an `input`, without `--data`, becomes an error that names it:
+A query that needs an `input`, directly or through a rule, is an error when there is no data:
 
 ```
 error: this question needs the rows of `client`
-  help: add `--data FOLDER`
 ```
 
 `shipping(t) = 0` needs none, and works as today.
@@ -295,11 +313,11 @@ error: this question needs the rows of `client`
 | --- | --- | --- |
 | 0 | Values, in `src/data.rs` | Done: `tests/data.rs` |
 | 0b | Commits, branches, merges and time, in memory, in `history/` | Done: random histories in `history/tests` |
-| 1 | The error above | No query answers `no` for lack of data |
-| 2 | Symbols between quotes, in queries and answers | An answer can be pasted into the next question |
+| 1 | The error above | Done: `tests/world.rs` |
+| 2 | Symbols between quotes, in queries and answers | Done: an answer can be pasted into the next question |
 | 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
-| 4 | Each `given` checked | Random data: the same verdict as the reference evaluator |
-| 4b | Use the history from the commands | "As of" in `query` |
+| 4 | Each `given` checked, in Rust | Done, with the reference evaluator. To do: an index |
+| 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
 | 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
 | 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |
 

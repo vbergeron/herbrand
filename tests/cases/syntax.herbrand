@@ -129,3 +129,11 @@ rule Shipping(t: Int)
 
 === error 1: the end of the file
 law l(t): t =
+
+=== error 3: a program cannot name a value of a `symbol`
+symbol Person
+input client(id: Person)
+rule known(p: Person) | only: client("c42") -> known(p)
+
+=== error 1: no closing
+law l(t): t = "a

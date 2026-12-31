@@ -148,6 +148,7 @@ impl Runner<'_> {
                 let ty = self.type_of(node, &t).or(want.cloned()).ok_or_else(unknown)?;
                 Ok((t, ty))
             }
+            ExprKind::Symbol(_) => unreachable!("the parser accepts it in a query only"),
             ExprKind::Constructor(c) => {
                 let owner = types
                     .iter()

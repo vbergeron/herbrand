@@ -11,7 +11,7 @@ use crate::statics::Modes;
 
 /// The tuples of each `input`.
 pub type World = BTreeMap<String, Vec<Vec<Term>>>;
-type Values = BTreeMap<usize, Term>;
+pub type Values = BTreeMap<usize, Term>;
 
 /// The evaluation could not be completed: overflow, or too much work.
 #[derive(Debug)]
@@ -229,14 +229,23 @@ impl<'a> Evaluator<'a> {
     /// Does the data satisfy every `given`?
     pub fn is_world(&self, world: &World) -> Res<bool> {
         for g in &self.program.givens {
-            let fuel = Fuel::new(20_000);
-            for v in self.solve(world, &g.statement.all_hyps(), Values::new(), &fuel)? {
-                if self.solve(world, &g.statement.all_goals(), v, &fuel)?.is_empty() {
-                    return Ok(false);
-                }
+            if self.broken(world, &g.statement, 20_000)?.is_some() {
+                return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// Values for which a `given` does not hold, using at most this many calls.
+    pub fn broken(&self, world: &World, given: &Statement, calls: usize) -> Res<Option<Values>> {
+        let fuel = Fuel::new(calls);
+        let goals = given.all_goals();
+        for v in self.solve(world, &given.all_hyps(), Values::new(), &fuel)? {
+            if self.solve(world, &goals, v.clone(), &fuel)?.is_empty() {
+                return Ok(Some(v));
+            }
+        }
+        Ok(None)
     }
 
     fn violation(&self, world: &World, s: &Statement, sample: &mut Gen) -> Res<Option<Values>> {

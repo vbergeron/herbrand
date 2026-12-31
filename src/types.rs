@@ -275,6 +275,8 @@ struct Clauses<'a> {
     solved: Vec<Option<Ty>>,
     pending: Vec<Pending>,
     exprs: Vec<(Span, Ty)>,
+    /// The texts between quotes.
+    symbols: Vec<(Span, String, Ty)>,
     diags: Vec<Diag>,
 }
 
@@ -288,6 +290,7 @@ impl<'a> Clauses<'a> {
             solved: vec![],
             pending: vec![],
             exprs: vec![],
+            symbols: vec![],
             diags: vec![],
         }
     }
@@ -529,6 +532,11 @@ impl<'a> Clauses<'a> {
                     self.fresh()
                 }
             },
+            ExprKind::Symbol(text) => {
+                let ty = self.fresh();
+                self.symbols.push((e.span, text.clone(), ty.clone()));
+                ty
+            }
             ExprKind::List(items, rest) => {
                 let item = self.fresh();
                 for i in items {
@@ -610,6 +618,7 @@ impl<'a> Clauses<'a> {
 
     fn finish(mut self, literals: &[&Literal], types: &mut Types, out: &mut Vec<Diag>) {
         self.solve_pending();
+        self.symbols();
         // After another error, a missing type is usually only a consequence.
         if self.diags.is_empty() {
             let unknown: Vec<_> = self
@@ -636,6 +645,25 @@ impl<'a> Clauses<'a> {
         }
         self.diags.sort_by_key(|d| (d.span.line, d.span.col));
         out.append(&mut self.diags);
+    }
+
+    /// A text between quotes is the value of a `symbol`, and of nothing else.
+    fn symbols(&mut self) {
+        for (span, text, ty) in std::mem::take(&mut self.symbols) {
+            let ty = self.resolve(&ty);
+            let symbol = |n: &String| {
+                self.env.types.get(n).is_some_and(Option::is_none)
+                    && !self.env.constructors.values().any(|t| t == n)
+            };
+            if matches!(&ty, Ty::Unknown(_)) || matches!(&ty, Ty::Named(n) if symbol(n)) {
+                continue;
+            }
+            let constructor = self.env.constructors.get(&text).map(|t| Ty::Named(t.clone()));
+            let d = self.error(span, format!("expected a value of type {ty}, found a symbol"));
+            if constructor == Some(ty) {
+                d.help = Some(format!("write `{text}` without quotes"));
+            }
+        }
     }
 
     /// Settles field accesses and records until nothing more can be learned.

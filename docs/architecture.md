@@ -20,7 +20,8 @@ Checking needs no Prolog installation. Running does.
 | `search`, `linear` | Finds proofs and arithmetic certificates | no |
 | `verify` | States the promises and runs the proofs | yes |
 | `data` | Values from outside, checked against the types | yes |
-| `eval` | Reference evaluator and counterexamples | no |
+| `rules` | A program with its data, and the questions about them | yes |
+| `eval` | Reference evaluator and counterexamples | to check data only |
 | `prolog` | Emitter, and the printer of answers | to execute only |
 
 Three outcomes are possible for a law, and for the result promised by a rule:

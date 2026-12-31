@@ -187,6 +187,8 @@ pub enum ExprKind {
     Wildcard,
     Int(i64),
     Constructor(String),
+    /// The value of a `symbol`, only in a query.
+    Symbol(String),
     Record(Vec<(Name, Expr)>),
     Field(Box<Expr>, Name),
     /// `[a, b, ..rest]`
