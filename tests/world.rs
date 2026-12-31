@@ -267,3 +267,23 @@ fn lines(t: &Term) -> Vec<(i64, i64)> {
     let [Term::Int(q), Term::Int(p)] = line.as_slice() else { unreachable!() };
     [vec![((*q) as i64, (*p) as i64)], lines(rest)].concat()
 }
+
+/// A law without a proof does not change the answers: it is a warning, and an error in
+/// strict mode.
+#[test]
+fn strict_mode_answers_only_when_every_law_is_proved() {
+    if !swipl::available() {
+        return;
+    }
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/book/examples/unproved.herbrand");
+    let ask = |options: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_herbrand"));
+        let out = command.args(["query", file, "shipping(60) = s"]).args(options).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (out.status.success(), text(out.stdout), text(out.stderr))
+    };
+    let (ok, answer, message) = ask(&[]);
+    assert!(ok && answer == "s = 0\n" && message.starts_with("warning: the law small"));
+    let (ok, answer, message) = ask(&["--strict"]);
+    assert!(!ok && answer.is_empty() && message.starts_with("error: the law small"));
+}

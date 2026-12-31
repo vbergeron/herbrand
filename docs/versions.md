@@ -1,8 +1,8 @@
 # Versions of the rules and of the data
 
 Status: the owner wants to **choose the time of the rules and the time of the data
-separately**, and has decided that **a conflict is recorded**, not refused, and that a question
-about a version in conflict is an error. The rest is **proposed** here. A prototype works in
+separately**, and has decided that **a conflict is recorded**, not refused. What is decided is
+listed [below](#decided-by-the-owner); the rest is **proposed**. A prototype works in
 memory: `tests/versions.rs`.
 
 ## Two histories
@@ -60,7 +60,7 @@ against these rules, and then every law of this version of the rules holds.
 | --- | --- |
 | A rule, a fact or a law changed | Works |
 | The rules have an input that the data does not know | Refused: `there is no data for ...` |
-| The data has an input that the rules do not know | Ignored, see below |
+| The data has an input that the rules do not know | Ignored |
 | A field, or the type of a field, changed | Refused, with the row |
 | A constructor was added | Old data works. New data with old rules works until a row uses it |
 | A `given` was added | Refused if the data breaks it |
@@ -74,22 +74,20 @@ data forever.
 New rules that refuse the current data are recorded too. The question "now, now" is then an
 error until the data follows, and nothing waits for anything else.
 
-## To decide
+## Decided by the owner
 
-1. **Rules with a law that is not proved.** Can they answer questions? Proposed: yes, with a
-   warning, because a law does not change what the rules compute; this is what `herbrand query`
-   does today. They are in conflict all the same, so the last valid version is one where
-   everything is proved. Rules that do not compile answer nothing.
-2. **Valid rules and valid data that do not fit together.** "The last valid version" does not
-   say which of the two goes back. Proposed: neither. The error says what does not fit, and the
-   person chooses the two times.
-   The reverse exists: data in conflict with its own rules can satisfy others. Proposed: what
-   counts is the pair, so this question has an answer.
-3. **Inputs that the rules do not know.** Proposed: ignore them when a question combines two
-   times, because rules that do not mention them cannot depend on them. When data is written,
-   an unknown input is a conflict: it is probably a mistake in a name.
-4. **A journal of operations**, as in Jujutsu, to undo a merge. Proposed: later, with the
-   storage. Pruning would stay impossible to undo.
+1. **Rules with a law that is not proved can answer questions**, with a warning, because a law
+   does not change what the rules compute. In strict mode, it is an error. They are in conflict
+   all the same, so the last valid version is one where everything is proved. Rules that do not
+   compile answer nothing.
+2. **What counts is the pair.** Rules and data that fit together give an answer, even if the
+   data is in conflict with the rules of its own time. Otherwise the error says what does not
+   fit, and the person chooses the two times: neither goes back by itself.
+3. **Inputs that the rules do not know** are ignored when a question combines two times,
+   because rules that do not mention them cannot depend on them. When data is written, an
+   unknown input is a conflict: it is probably a mistake in a name.
+
+A journal to undo operations is a detail of the storage, and is left to it.
 
 Later, because they need something else first:
 

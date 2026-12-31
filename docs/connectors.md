@@ -305,8 +305,9 @@ conditions already have to list the values of its variables, so this query alway
 
 ## Names in a query
 
-`client("c42", s)` needs a way to write a symbol. **Implemented as proposed, to be confirmed by
-the owner: between double quotes, in queries only.** A program still cannot name a customer: a rule about one person belongs in the
+`client("c42", s)` needs a way to write a symbol. Implemented between double quotes, in queries
+only. **The owner would prefer no quotes**, closer to the rules. Open: without them, `c42` is a
+variable, and `client(c42, s)` lists every customer. A program still cannot name a customer: a rule about one person belongs in the
 data. Answers use the same form: `c = "c42"`.
 
 ## Without data
@@ -347,6 +348,6 @@ building anything for speed.
 
 1. Is the connection described outside the program?
 2. Does one wrong row refuse the whole load?
-3. Are symbols written between double quotes, in queries only?
+3. How is a symbol written in a query, if not between double quotes?
 4. Which source comes first: PostgreSQL, files, or the facts of an existing Prolog
    program? It decides step 6, and whether `lookup` is urgent.
