@@ -79,9 +79,38 @@ Only `Rules::world` makes a `World`, so no question is ever asked about data tha
 Rows remember neither the program nor its version, so `world` checks their types again. This
 is what makes an old commit safe after the program changed.
 
-**Measured** on the shop of the book, with 32,000 customers and as many orders: 8 s to check
-the data, and 1.2 s for a query. The check is quadratic, because the evaluator reads the whole
-table for each row. An index is needed before 100,000 rows.
+### Checking only what a change touches
+
+**Implemented.** The content is the truth, and the changes say what to check again.
+`World::change` takes the rows added and removed, and works in two steps:
+
+1. **What can be touched.** From the rows that changed, go up through the rules to every tuple
+   that may have appeared or disappeared. A `given` that no such tuple can reach is not checked.
+2. **Check the `given` for these tuples only**, whether they appear in its conditions, under a
+   `not`, or in its conclusion. So removing a customer checks their orders.
+
+The first step ignores the other conditions of a rule, so it can go too wide, and never too
+narrow. A rule that calls itself and depends on an input counts as touched everywhere.
+
+This needs a valid starting point: after a conflict, the check is complete again. Random
+changes, on a program with six kinds of `given`, get the same verdict as a complete check.
+
+`history/` gives these changes to its caller at each version, and accepts them with
+`History::change`. `tests/history.rs` puts the two together, and keeps each valid `World`, so a
+question about it checks nothing.
+
+**Measured** on the shop of the book, with 32,000 customers and as many orders:
+
+| | Time |
+| --- | --- |
+| Complete check | 7 s |
+| One row more | 0.06 s |
+| 1,000 rows more | 1 s |
+| A query | 1.2 s |
+
+The complete check is quadratic, because the evaluator reads the whole table for each row. It
+remains for the first load, after a conflict, and for a new pair of rules and data. An index
+would make it fast.
 
 ## History
 
@@ -333,7 +362,7 @@ error: this question needs the rows of `client`
 | 1 | The error above | Done: `tests/world.rs` |
 | 2 | Symbols in queries and answers | Done: an answer can be pasted into the next question |
 | 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
-| 4 | Each `given` checked, in Rust | Done, with the reference evaluator. To do: an index |
+| 4 | Each `given` checked, in Rust | Done, and only what changes. To do: an index, for the first load |
 | 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
 | 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
 | 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |

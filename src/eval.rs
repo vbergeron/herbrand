@@ -7,11 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::*;
 use crate::kernel::arith::Poly;
-use crate::statics::Modes;
+use crate::statics::{Modes, recursive};
 
 /// The tuples of each `input`.
 pub type World = BTreeMap<String, Vec<Vec<Term>>>;
 pub type Values = BTreeMap<usize, Term>;
+/// A tuple where some arguments are not known.
+pub type Pattern = Vec<Option<Term>>;
+pub type Touched = BTreeMap<String, BTreeSet<Pattern>>;
 
 /// The evaluation could not be completed: overflow, or too much work.
 #[derive(Debug)]
@@ -248,6 +251,76 @@ impl<'a> Evaluator<'a> {
         Ok(None)
     }
 
+    /// The tuples whose presence may have changed in each relation, when these tuples of the
+    /// inputs were added or removed. An unknown argument stands for every value.
+    ///
+    /// This can contain too much, never too little: the other conditions of a rule are not
+    /// looked at.
+    pub fn touched(&self, changed: &World) -> Touched {
+        let recursive = recursive(self.program);
+        let mut all = Touched::new();
+        let mut left: Vec<(String, Pattern)> = Vec::new();
+        for (name, tuples) in changed {
+            left.extend(
+                tuples.iter().map(|t| (name.clone(), t.iter().cloned().map(Some).collect())),
+            );
+        }
+        while let Some((name, tuple)) = left.pop() {
+            let known = all.entry(name.clone()).or_default();
+            // Everything is already there.
+            if known.contains(&vec![None; tuple.len()]) || !known.insert(tuple.clone()) {
+                continue;
+            }
+            for (caller, pred) in &self.program.preds {
+                for (clause, l) in
+                    pred.clauses.iter().flat_map(|c| c.body.iter().map(move |l| (c, l)))
+                {
+                    let Some(values) = agree(l, &name, &tuple) else { continue };
+                    // A rule that calls itself could build larger and larger tuples.
+                    let head = clause.head.iter();
+                    let pattern = match recursive.contains(caller) {
+                        true => head.map(|_| None).collect(),
+                        false => head.map(|h| value(h, &values)).collect(),
+                    };
+                    left.push((caller.clone(), pattern));
+                }
+            }
+        }
+        all
+    }
+
+    /// Like [`Evaluator::broken`], when the `given` held before the change that touched
+    /// these tuples. If it no longer holds, then one of its conditions became true or its
+    /// conclusion became false, for a tuple that was touched: only these are tried.
+    pub fn broken_by(
+        &self,
+        world: &World,
+        given: &Statement,
+        touched: &Touched,
+        calls: usize,
+    ) -> Res<Option<Values>> {
+        let fuel = Fuel::new(calls);
+        let (hyps, goals) = (given.all_hyps(), given.all_goals());
+        let mut tried = BTreeSet::new();
+        for l in hyps.iter().chain(&goals) {
+            let Some(name) = relation(l) else { continue };
+            for tuple in touched.get(&name).into_iter().flatten() {
+                let Some(mut values) = agree(l, &name, tuple) else { continue };
+                // What exists for the conclusion may now be something else.
+                values.retain(|v, _| *v < given.vars.len());
+                if !tried.insert(values.clone()) {
+                    continue;
+                }
+                for v in self.solve(world, &hyps, values, &fuel)? {
+                    if self.solve(world, &goals, v.clone(), &fuel)?.is_empty() {
+                        return Ok(Some(v));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn violation(&self, world: &World, s: &Statement, sample: &mut Gen) -> Res<Option<Values>> {
         let fuel = Fuel::new(20_000);
         let mut left = s.all_hyps();
@@ -359,6 +432,16 @@ fn constants(l: &Lit, out: &mut BTreeSet<i128>) {
 }
 
 /// Matches a pattern with a value, giving values to its unknown variables.
+/// The values of the variables when this condition is about this tuple. `None` if it cannot
+/// be.
+fn agree(l: &Lit, name: &str, tuple: &Pattern) -> Option<Values> {
+    let (Lit::Atom(p, args) | Lit::Not(p, args)) = l else { return None };
+    let mut values = Values::new();
+    let same =
+        |(a, t): (&Term, &Option<Term>)| t.as_ref().is_none_or(|t| matches(a, t, &mut values));
+    (p == name && args.iter().zip(tuple).all(same)).then_some(values)
+}
+
 fn matches(pattern: &Term, t: &Term, values: &mut Values) -> bool {
     match (pattern, t) {
         (Term::Var(v), _) => match values.get(v) {
