@@ -6,8 +6,12 @@
 
 - *Real rules.* The examples are small. Porting five to ten rules from an existing rule base,
   and proving one theorem that matters there, is the real test of the language.
-- *Data.* Loading customers and orders, checking their types and each `given`, and reporting
-  the lines that break them.
+- *Proofs about actions.* Each `given` is checked after a change. Nothing proves yet that an
+  action can never break one.
+- *Other sources.* Data is written as changes. A program must translate what comes from a
+  database or another format.
+- *Speed.* Each command starts from the files. A service with many questions needs a Herbrand
+  that stays open.
 - *Links stored as data.* A rule cannot follow links such as "reports to" or "belongs to"
   through the data, because they may form a loop. A tree written as a value works.
 - *Values.* No decimal numbers, dates or text.
@@ -47,9 +51,9 @@ Three other changes follow from it:
 
 - *Explanations.* Why does this customer get this price? A derivation already contains the
   answer: the cases that were used, by name.
-- *Changes.* Rules describe a state. Actions modify it, and should say which part they touch.
-- *Two versions of a policy.* For which orders does the new policy give another price than
-  the old one? This is a question about two rules, and Herbrand is made for such questions.
+- *Two versions of a policy.* On a branch, a new policy can be tried on the customers of today.
+  But for which orders, among all those that are possible, does it give another price than the old
+  one? This is a question about two rules, and Herbrand is made for such questions.
 
 These are directions, not promises.
 
@@ -65,6 +69,7 @@ their combination, for business rules.
   [Datalog], [Programs that end, a single meaning], [Lists, records and integers in recursions; proofs],
   [Answer set programming], [Logical rules with `not`], [One meaning, never several],
   [Rocq, Lean], [Written proofs, a small kernel], [Far less general, and rules that run and answer questions as they are],
+  [Datomic, Git], [Every version stays, branches, questions about the past], [Rules have versions too, and hypotheses are checked],
   [LPTP, Twelf, Abella], [Proofs about logic programs, by following how a fact was derived], [Meant for people who write rules],
   [Rule engines], [The subject], [No order of priority between rules, no hidden state],
 )

@@ -1,0 +1,6 @@
+$ herbrand apply store mistake.changes --time 2026-02-10
+Alan is a Vip: +1 -0
+in conflict: `one_segment` is broken by the data: c = alan, s1 = Standard, s2 = Vip
+
+$ herbrand query store 'discount(alan) = d?'
+error: the data does not suit the rules: `one_segment` is broken by the data: c = alan, s1 = Standard, s2 = Vip

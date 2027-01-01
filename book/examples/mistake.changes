@@ -1,0 +1,2 @@
+change "Alan is a Vip"
+  + client(alan, Vip)
