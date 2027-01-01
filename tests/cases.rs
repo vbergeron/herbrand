@@ -7,9 +7,10 @@
 //! - `error N: TEXT`: the program is refused, with one error on line N of the
 //!   example, whose message contains TEXT.
 //! - `proved`: every promise and every law is proved.
-//! - `unproved: TEXT`: exactly one warning, usually a statement that has neither a
-//!   proof nor a counterexample.
-//! - `false: TEXT`: exactly one statement is refuted.
+//! - `unproved: TEXT`: exactly one warning, usually a statement that has no proof, and no
+//!   counterexample that this test can find.
+//! - `false: TEXT`: exactly one statement is not proved and has a counterexample. Herbrand does
+//!   not look for it: this test does. Or the program is refused because of its hypotheses.
 //!
 //! A line starting with `#` is a comment. All the mismatches are reported at
 //! once. To run some examples only: `CASE=text cargo test --test cases`.
@@ -19,9 +20,15 @@ use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use herbrand::core::{Pred, Program, Promise, Statement};
 use herbrand::diag::Diag;
-use herbrand::verify::{Mode, Status};
+use herbrand::search::one_result;
+use herbrand::verify::{Mode, Report, Status, title, totality, uniqueness};
 use herbrand::{analyse, check};
+
+mod worlds;
+
+use worlds::counterexample;
 
 /// Far above the usual time (a few milliseconds): a search that explodes.
 const SLOW: Duration = Duration::from_secs(5);
@@ -51,6 +58,48 @@ fn cases(text: &str) -> Vec<Case<'_>> {
     headers.iter().enumerate().map(build).collect()
 }
 
+/// The statements that are not proved and have a counterexample. A law may use the promises: when
+/// one of them is false, nothing is said about the laws.
+fn refuted(report: &Report) -> Vec<String> {
+    let program: &Program = report.kernel.program();
+    let proved = |name: &str| report.kernel.theorems().any(|(_, t)| t.name() == name);
+    let example = |s: &Statement| counterexample(program, s).map(|c| (c.show(program, s), c));
+    let two = |name: &str, pred: &Pred| {
+        let (shown, c) = example(&uniqueness(name, pred))?;
+        let result = |i: usize| program.show(&c.values[&(pred.inputs() + i)], &|_| "_".into());
+        let (name, a, b) = (title(name, pred), result(0), result(1));
+        Some(format!("{name} gives two results, {a} and {b}, for {shown}"))
+    };
+    let none = |name: &str, pred: &Pred| {
+        let (shown, _) = example(&totality(name, pred))?;
+        let ty = &pred.params[pred.inputs()].ty;
+        Some(format!(
+            "{} promises a result (: {ty}), but no case covers {shown}",
+            title(name, pred)
+        ))
+    };
+    let mut found = Vec::new();
+    for (name, pred) in &program.preds {
+        if pred.promise != Promise::None && !proved(&one_result(name)) {
+            found.extend(two(name, pred));
+        }
+        if pred.promise == Promise::ExactlyOne && !proved(&format!("{name}, a result")) {
+            found.extend(none(name, pred));
+        }
+    }
+    if found.is_empty() {
+        for (law, l) in program.laws.iter().zip(&report.laws) {
+            if !matches!(l.status, Status::Proved(_))
+                && let Some((shown, _)) = example(&law.statement)
+            {
+                let admitted = if l.status == Status::Admitted { "admitted " } else { "" };
+                found.push(format!("the {admitted}law {} is false: {shown}", l.name));
+            }
+        }
+    }
+    found
+}
+
 /// What happens, written like an expectation.
 fn outcome(case: &Case, only_form: bool) -> String {
     let one = |kind: &str, diags: &[Diag]| match diags {
@@ -69,6 +118,10 @@ fn outcome(case: &Case, only_form: bool) -> String {
     }
     match check(&case.source, Mode::Normal) {
         Err(diags) => one("false", &diags),
+        Ok(report) if !refuted(&report).is_empty() => match refuted(&report).as_slice() {
+            [one] => format!("false: {one}"),
+            all => format!("{} problems: {}", all.len(), all.join(" / ")),
+        },
         Ok(report) if !report.warnings.is_empty() => {
             let mut text = one("unproved", &report.warnings);
             for detail in report.warnings.iter().filter_map(|d| d.detail.as_ref()) {

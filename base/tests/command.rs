@@ -206,7 +206,7 @@ fn actions_choose_rows_and_changes_follow_each_other() {
     assert_eq!(changes(place.ok(&["log", "again"])), changes(log));
 }
 
-/// The search for counterexamples stops after some work. An action must not.
+/// Checking a `given` stops after some work. An action must not.
 #[test]
 fn an_action_reads_all_the_data() {
     let place = Place::new("many");

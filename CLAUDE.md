@@ -65,7 +65,7 @@ Its programs and the commands it prints are files, run by `base/tests/book.rs`: 
 - Examples live in `tests/cases/*.herbrand`, not in Rust. Add one there for each
   bug or rejected program; `tests/cases.rs` describes the format.
 - `CASE=text cargo test --test cases` runs the examples that contain `text`.
-- Try a new example with `herbrand check --explain` before writing what you expect
+- Try a new example with `herbrand check` before writing what you expect
   from it. If the result is a surprise, find out why: never copy it blindly.
 - Rust tests are for what a case cannot say: wrong proofs given to the kernel,
   random programs, comparison with SWI-Prolog.

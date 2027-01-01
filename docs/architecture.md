@@ -4,7 +4,7 @@
 source
   |  parse, types, modes, stratification, termination
   +--> tactics, search --> kernel --> report
-  +--> evaluator --> counterexamples
+  +--> evaluator --> checks of the data
   +--> Prolog emitter --> SWI-Prolog
 ```
 
@@ -23,7 +23,7 @@ Checking needs no Prolog installation. Running does.
 | `data` | Values from outside, checked against the types | yes |
 | `action` | Actions and changes: what they do to the rows | yes |
 | `rules` | A program with its data, and the questions about them | yes |
-| `eval` | Reference evaluator and counterexamples | to check data only |
+| `eval` | Reference evaluator | to check data only |
 | `prolog` | Emitter, and the printer of answers | to execute only |
 
 Three outcomes are possible for a law, and for the result promised by a rule:
@@ -31,17 +31,18 @@ Three outcomes are possible for a law, and for the result promised by a rule:
 | | Normal mode | `--strict`, for releases |
 | --- | --- | --- |
 | Proved | accepted | accepted |
-| Neither proved nor refuted, or without a proof | warning | error |
+| Not proved, or without a proof | warning | error |
 | Proved, with a part of the proof that is not needed | warning | error |
-| Refuted by a counterexample | error | error |
 
 `--strict` also refuses every `admit law`. An unproved statement is never used in
 another proof. `emit` runs a program that has only
-warnings. `query` also runs it when a law is false, with a warning: a law does not
-change what the rules compute. A rule that breaks its promise is always refused.
+warnings, and so does `query`: a law does not change what the rules compute.
+Hypotheses that contradict each other are always refused, when the kernel can show it: see
+[semantics.md](semantics.md#known-limits).
 
-`--explain` shows where a missing proof stops: what is known, and what is still
-to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs.md).
+`check` shows where a missing proof stops: what is known, and what is still to prove.
+`herbrand prove FILE LAW` shows it for one law, with the declarations that can help: see
+[proofs.md](proofs.md).
 
 The crate `history/` keeps versions of data. It knows nothing about the language: see
 [connectors.md](connectors.md#history). The crate `base/` is the only one that uses both: it keeps the
@@ -73,20 +74,27 @@ The names of the source are kept, except the few that Prolog reserves: `call`,
 
 ## Diagnostics
 
-Messages are part of the language. They name the rule, the case and, when
-possible, a concrete value:
+Messages are part of the language. They name the rule and the case, and show where a
+proof stops:
 
 ```
-error: `shipping` promises a result (: Int), but no case covers t = 50
+warning: `shipping` promises a result (: Int), but this could not be proved
  --> pricing.herbrand:1:6
   |
 1 | rule shipping(t: Int): Int
   |      ^^^^^^^^
   help: add a case, or declare the result as Int?
+
+stuck, knowing
+    t <= 50
+    t >= 50
+when looking for
+    shipping(t) = result
 ```
 
-An unproved law is called *false* only when a counterexample was found, and *not
-proved* otherwise.
+Herbrand never says that a law is *false*, only that it is *not proved*. To find a
+counterexample, read the facts where the proof stops, or ask for the opposite of the law with
+`herbrand query`.
 
 ## Not in scope for now
 

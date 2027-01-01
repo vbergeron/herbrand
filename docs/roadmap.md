@@ -53,10 +53,9 @@ Nested values, such as a tree of categories, already work by structural recursio
 This step is about links stored as data, `input parent(a: Node, b: Node)`:
 recursion over facts, with tabling in SWI and a matching proof rule.
 
-## M5. Explanations and counterexamples
+## M5. Explanations
 
-`why`, `why-not`, and a search for small worlds that violate a law. A first
-version of that search exists: it explains the laws that fail.
+`why` and `why-not`.
 
 ## Later
 

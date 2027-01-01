@@ -24,6 +24,8 @@ is forgotten:
 
 #session("gap")
 
+The last lines show where the proof stops: when `t <= 50` and `t >= 50`, so for 50.
+
 If it writes `t <= 50`, an order of 50 has two shipping costs:
 
 #session("overlap")
@@ -42,9 +44,13 @@ yet".
 
 #session("first-check")
 
-There is nothing to prove, because the law is false. Before asking anyone to work on a
-proof, Herbrand tries small values, and values that appear in the program. It found the
-customer with the pencil.
+Herbrand shows what is known, and what is left to prove. It does not say whether the law is
+true. Before working on a proof, ask for the opposite: a smaller order that costs more.
+
+#session("counterexample")
+
+The law is false. An order between 46 and 49 costs more than an order between 50 and 53. The
+customer with the pencil is among them.
 
 == A decision
 
@@ -146,7 +152,7 @@ Nobody wrote a function that goes from a shipping cost to an order.
   columns: (auto, 1fr),
   table.header([Step], [Who does it]),
   [Write the rules and the laws], [A person who knows the business, or an agent they supervise],
-  [Find a counterexample], [Herbrand],
+  [Find a counterexample], [A person or an agent, with a question to Herbrand],
   [Decide what the rule should be], [A person],
   [Write the proof], [A person or an agent],
   [Check the proof], [Herbrand, in a small kernel],

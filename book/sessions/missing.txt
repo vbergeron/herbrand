@@ -6,5 +6,10 @@ warning: the law never_minus_one: `auto` does not find a proof
   |       ^^^^
   help: write the first tactic yourself: `induction`, `cases`, `split` or `use`
 
+facts
+  nothing
+goal
+  len(l) != -1
+
 UNPROVED  never_minus_one
 ok, with 1 warning

@@ -6,12 +6,15 @@ use std::collections::BTreeSet;
 use herbrand::analyse;
 use herbrand::ast::LawProof;
 use herbrand::core::*;
-use herbrand::eval::{Evaluator, Gen, Random};
+use herbrand::eval::{Evaluator, Random};
 use herbrand::kernel::{Kernel, Measure};
 use herbrand::verify::Mode;
 use herbrand::{check, prolog, script, search};
 
 mod swipl;
+mod worlds;
+
+use worlds::{Gen, counterexample};
 
 const PROGRAM: &str = "
 symbol Person
@@ -292,7 +295,7 @@ fn fuzz(seed: u64, count: usize, on_derivations: bool) {
         let Some(proof) = proof else { continue };
         k.clone().prove("fuzz", law.statement.clone(), &proof).expect("the kernel accepts it");
         proved += 1;
-        let example = Evaluator::new(&program).counterexample(&law.statement);
+        let example = counterexample(&program, &law.statement);
         if let Some(c) = example {
             panic!("UNSOUND: {text}\nfalse for {}", c.show(&program, &law.statement));
         }

@@ -36,9 +36,8 @@ second case, `t >= 45`, so `50 - t` is at most 5. The three branches close by th
 none is written.
 
 When a branch does not close, it must be written, under the name of the case. This is
-deliberate. Suppose that a fourth case is added to the rule. If it makes the law false, Herbrand
-shows a counterexample when it finds one. If the law still holds, but needs one more argument,
-the message names the branch to write.
+deliberate. Suppose that a fourth case is added to the rule. If the law needs one more argument, or
+is now false, the message names the branch to write, and shows what is known there.
 
 == Using a rule or a law
 

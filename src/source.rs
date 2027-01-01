@@ -124,3 +124,33 @@ fn used(law: &Declaration) -> BTreeSet<String> {
     };
     tokens.windows(2).filter_map(name).collect()
 }
+
+/// What helps to prove a statement about these relations: their declarations, and the
+/// hypotheses and the laws that mention one of them, without their proofs. `text` is what is
+/// known and what is left to prove, and `usable` says which laws may be used.
+pub fn environment(source: &str, text: &str, usable: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let calls = |text: &str| -> BTreeSet<String> {
+        let words = text.match_indices('(').map(|(i, _)| {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            text[..i].rsplit(|c| !word(c)).next().unwrap_or("").to_string()
+        });
+        words.filter(|w| !w.is_empty()).collect()
+    };
+    let about = calls(text);
+    let Ok(all) = split(source) else { return vec![] };
+    all.iter()
+        .filter_map(|d| {
+            let statement = match d.text.find("\nproof") {
+                Some(end) if d.sort == Sort::Law => &d.text[..end],
+                _ => &d.text,
+            };
+            let useful = match d.sort {
+                Sort::Input | Sort::Fact | Sort::Rule => about.contains(&d.name),
+                Sort::Given => !calls(statement).is_disjoint(&about),
+                Sort::Law => usable(&d.name) && !calls(statement).is_disjoint(&about),
+                Sort::Type | Sort::Action => false,
+            };
+            useful.then(|| statement.trim_end().to_string())
+        })
+        .collect()
+}

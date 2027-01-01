@@ -38,7 +38,7 @@ struct Problem<'a>(Error, &'a str, String);
 pub fn run(command: &str, folder: &str, text: &str, options: &Options, strict: bool) -> ExitCode {
     match act(command, folder, text, options, strict) {
         Ok(code) => code,
-        Err(Problem(Error::Source(diags), path, source)) => fail(&diags, path, &source, false),
+        Err(Problem(Error::Source(diags), path, source)) => fail(&diags, path, &source),
         Err(Problem(e, ..)) => {
             eprintln!("error: {}", message(&e));
             ExitCode::FAILURE

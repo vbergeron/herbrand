@@ -35,8 +35,8 @@ came from a sentence like that, not from a long answer.
 
 - Restricting the language makes proofs simpler. Between accepting more programs and
   keeping a clear meaning, keep the clear meaning.
-- An unproved law costs a search for a counterexample, up to a second: this is what makes
-  tests slow, not the proofs.
+- A search for counterexamples in random worlds made the checks slow, not the proofs. It now
+  exists only in the tests, in `tests/worlds`, to check that nothing false is proved.
 - The first prover contained unsound reasoning that looked right. It was found by
   rereading, before any test did.
 - A false statement that stays unproved is worth as much as a true one that passes.

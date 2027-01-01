@@ -102,11 +102,14 @@ proof
 
 - **Arithmetic.** Nobody wants to write that `t >= 50` and `t < 50` contradict each
   other. The solver gives a certificate, and the kernel checks it.
-- **Counterexamples.** A law that is not proved is tested on small data. If it is false,
-  only that is reported: no agent should work on a false law.
 - **The promises of the rules**, tried by the search.
 
 `auto` receives no new heuristics, and can shrink later.
+
+**Counterexamples are not automatic.** A law that is not proved may be false. The agent decides,
+with the facts where the proof stops. It can also ask for the opposite of the law: for
+`a <= b -> to_pay(a) <= to_pay(b)`, the query `a? <= b?, to_pay(a?) > to_pay(b?)` gives every
+counterexample. A law about an `input` needs data for that.
 
 Open: an e-graph, which groups the expressions known to be equal, could help `auto` to combine
 equalities. It would stay outside the kernel, and only suggest steps. First, find real laws where
@@ -134,15 +137,23 @@ facts
 goal
   not even(n + 1)
 
+environment
+
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+
 UNPROVED  alternate
 ```
 
+- The environment contains the rules, facts and inputs that appear in the facts and the goals,
+  then each `given` and each earlier law about them. Only laws that can be used are shown.
 - All the branches are reported at once, each with its first error or its `?`.
 - A message says what is missing: the premise that is not among the facts, or the
   branch that is not covered.
 - A law that is not proved is never used by another.
 - The command succeeds only when the law is proved. `--json` gives the same content.
-- `check --explain` shows the same thing for all the laws.
+- `check` shows the facts and the goal of all the laws, without the environment.
 
 ## Promises
 

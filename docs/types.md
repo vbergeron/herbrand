@@ -99,8 +99,7 @@ relation. So a law can rely on it, even when a search has failed somewhere else.
 **A result must not disappear without a word.** With `rule minus(a: Nat, b: Nat):
 Nat?` and the case `minus(a, b) = a - b`, `minus(2, 5)` has no result, and nothing
 says so today. Proposed: for each case, prove that the conditions imply the type
-of the result. Without a proof it is a warning, or an error with `--strict`; with
-a counterexample it is an error. Here the author must write `a >= b`.
+of the result. Without a proof it is a warning, or an error with `--strict`. Here the author must write `a >= b`.
 
 ## One type for another
 

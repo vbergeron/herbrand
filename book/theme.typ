@@ -44,7 +44,7 @@
 // Commands and what they print, from `sessions/`: `base/tests/book.rs` runs them again.
 #let session(name) = {
   show regex("(?m)^\\$ .*$"): set text(weight: "bold", fill: ink)
-  show regex("(?m)^(error|FALSE)"): set text(weight: "bold", fill: rgb("#B3261E"))
+  show regex("(?m)^(error)"): set text(weight: "bold", fill: rgb("#B3261E"))
   show regex("(?m)^(warning|UNPROVED|ADMITTED)"): set text(weight: "bold", fill: rgb("#8A4B08"))
   show regex("(?m)^(proved|ok)\\b"): set text(weight: "bold", fill: bottle)
   show raw: set text(size: 0.92em)

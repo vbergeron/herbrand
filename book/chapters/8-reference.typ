@@ -17,7 +17,6 @@
   columns: (auto, 1fr),
   table.header([Option], [Effect]),
   [`--strict`], [Refuses what is not proved, and every `admit law`],
-  [`--explain`], [Shows where each missing proof stops],
   [`--json`], [With `prove`, prints the same content as data],
 )
 

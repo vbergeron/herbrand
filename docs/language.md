@@ -154,8 +154,7 @@ silent assumption.
 
 1. Usable as a lemma, like `Admitted` in Rocq.
 2. Contagious: every law that depends on it is reported as such.
-3. Still tested: a counterexample on small inputs is an error.
-4. Refused with `--strict`, intended for releases.
+3. Refused with `--strict`, intended for releases.
 
 ## Queries
 

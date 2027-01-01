@@ -1,0 +1,8 @@
+$ herbrand query first.herbrand 'a? <= b?, to_pay(a?) > to_pay(b?)'
+warning: the law fair: this part of the proof is left to write
+  --> first.herbrand:13:3
+   |
+13 |   ?
+   |   ^
+
+a? >= 46, a? <= 49, a? + 5 = _1, b? >= 50, b? <= 53, b? <= _1+ -1, _1 >= 51, _1 <= 54

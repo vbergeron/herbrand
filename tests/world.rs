@@ -4,10 +4,13 @@ use std::collections::BTreeSet;
 
 use herbrand::core::{Kind, Term};
 use herbrand::data::{Raw, Row};
-use herbrand::eval::{Evaluator, Gen, Random};
+use herbrand::eval::{Evaluator, Random};
 use herbrand::rules::{Invalid, Rules, World};
 
 mod swipl;
+mod worlds;
+
+use worlds::Gen;
 
 const PROGRAM: &str = "symbol Person
 type Segment = Vip | Standard

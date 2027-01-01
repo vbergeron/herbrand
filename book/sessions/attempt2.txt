@@ -15,4 +15,10 @@ facts
 goal
   not even(n + 1)
 
+environment
+
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+
 UNPROVED  alternate

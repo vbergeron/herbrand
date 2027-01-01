@@ -20,9 +20,9 @@ rule f(l: [C]): Int
 | some: f([_, ..r]) = g(r)
 rule g(l: [C]): Int
 | some: g([_, ..r]) = f(r)";
-    let diags = herbrand::check(source, herbrand::verify::Mode::Normal).err().unwrap();
+    let diags = herbrand::check(source, herbrand::verify::Mode::Normal).unwrap().warnings;
     let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(messages.len(), 2);
-    assert!(messages[0].contains("`f` promises a result (: Int), but no case covers l = ["));
-    assert!(messages[1].contains("`g` promises a result (: Int), but no case covers l = ["));
+    assert!(messages[0].contains("`f` promises a result (: Int), but this could not be proved"));
+    assert!(messages[1].contains("`g` promises a result (: Int), but this could not be proved"));
 }

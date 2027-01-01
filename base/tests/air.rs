@@ -61,7 +61,7 @@ fn every_law_and_promise_is_proved() {
 }
 
 #[test]
-fn false_laws_are_refuted() {
+fn false_laws_are_not_proved() {
     let place = Place::new("false");
     let rules = std::fs::read_to_string(example("rules.herbrand")).unwrap();
     for law in [
@@ -78,7 +78,7 @@ fn false_laws_are_refuted() {
         std::fs::write(place.0.join("false.herbrand"), format!("{rules}\nlaw {law}\nproof auto\n"))
             .unwrap();
         let (ok, text) = place.run(&["check", "false.herbrand"]);
-        assert!(!ok && text.contains("the law l is false"), "{law}\n{text}");
+        assert!(ok && text.contains("UNPROVED  l\n") && text.contains("\ngoal\n"), "{law}\n{text}");
     }
 }
 
