@@ -1,0 +1,7 @@
+$ herbrand apply store too-early.changes
+error: change "Alan asks to be a Vip": no case of the action applies to promote(alan)
+ --> too-early.changes:2:3
+  |
+2 |   promote(alan)
+  |   ^^^^^^^
+  help: its conditions read the data as it was before this change

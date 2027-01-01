@@ -1,0 +1,5 @@
+$ herbrand branch store trial
+new branch trial, from main
+
+$ herbrand rules store trial.herbrand --branch trial --note '15 for a Vip' --time 2026-03-01
+new rules on trial

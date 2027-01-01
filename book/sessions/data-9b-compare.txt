@@ -1,0 +1,7 @@
+$ herbrand query store 'discount(c?) = d?'
+c? = ada, d? = 10
+c? = alan, d? = 0
+
+$ herbrand query store 'discount(c?) = d?' --branch trial
+c? = ada, d? = 15
+c? = alan, d? = 0

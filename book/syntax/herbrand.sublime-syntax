@@ -42,6 +42,9 @@ contexts:
     - include: terms
 
   terms:
+    # A name between quotes: no word in it is special.
+    - match: '"(?:[^"\\]|\\.)*"'
+      scope: string.quoted.double.herbrand
     - match: '--.*$'
       scope: comment.line.herbrand
     - match: '(\|)\s*({{name}})(?=\s*:|\s+with\b)'

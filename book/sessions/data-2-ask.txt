@@ -1,0 +1,7 @@
+$ herbrand query store 'client(c?, s?)'
+c? = ada, s? = Standard
+c? = alan, s? = Standard
+
+$ herbrand query store 'amount(o?, a?)'
+o? = o1, a? = 120
+o? = o2, a? = 50

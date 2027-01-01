@@ -14,6 +14,7 @@ keyword has one role.
   [`input`], [Data that comes from outside], [Checks its use],
   [`given`], [What is assumed about this data], [Uses it in proofs],
   [`rule`], [What is derived], [Checks cases, ends, promises],
+  [`action`], [What can change the data], [Checks its effects],
   [`law`], [What must be true], [Checks its proof],
   [`admit law`], [A law without a proof], [Reports it everywhere],
 )
@@ -54,7 +55,7 @@ The program does not know the customers. It says what their data looks like:
 
 The `given` is a hypothesis: "a customer has only one segment". No rule can guarantee it,
 since the data comes from elsewhere. The program states it in the open, and proofs may use
-it.
+it. When the data arrives, Herbrand checks it: see @data.
 
 This is the difference between `given` and `law`. A `given` is required _from the world_. A
 `law` is deduced _from the program_. One keyword for both would let a law that nobody can
@@ -98,6 +99,15 @@ each `c`, and can be asked in both directions.
 `discount(c) <= 10` is false for a stranger, because there is nothing to compare. So is
 `discount(c) > 10`. A condition about a result says two things: that the result exists, and
 that it satisfies the condition.
+
+== Actions
+
+A rule derives, and changes nothing. What changes the data is an `action`:
+
+#code("shop", "cancel")
+
+Its cases are those of a rule, but the conclusion is a list of effects: `+` adds a row to an
+`input`, `-` removes one. To cancel an order is to remove its row. Actions are used in @data.
 
 == What is refused
 

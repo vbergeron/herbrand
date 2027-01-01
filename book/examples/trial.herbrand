@@ -1,0 +1,66 @@
+-- A small shop: orders, shipping and discounts.
+symbol Person
+symbol OrderId
+type Segment = Vip | Standard
+type Line = { qty: Nat, price: Nat }
+
+input client(id: Person, segment: Segment)
+
+input order(id: OrderId, by: Person, lines: [Line])
+
+given one_segment(c, s1, s2):
+  client(c, s1), client(c, s2) -> s1 = s2
+
+rule total(ls: [Line]): Nat
+| empty: total([]) = 0
+| next:  total([l, ..rest]) = l.qty * l.price + total(rest)
+
+rule shipping(t: Nat): Nat
+| free:  t >= 50          -> shipping(t) = 0
+| close: t >= 45, t < 50  -> shipping(t) = 50 - t
+| full:  t < 45           -> shipping(t) = 5
+
+rule to_pay(t: Nat): Nat
+| only: to_pay(t) = t + shipping(t)
+
+rule discount(c: Person): Nat?
+| vip: client(c, Vip) -> discount(c) = 15
+| std: client(c, Standard), not client(c, Vip)
+       -> discount(c) = 0
+
+rule amount(o: OrderId, a: Nat)
+| only: order(o, _, ls) -> amount(o, to_pay(total(ls)))
+
+action promote(c: Person)
+| big: client(c, Standard), order(o, c, _), amount(o, a), a >= 100
+       -> - client(c, Standard), + client(c, Vip)
+
+action cancel(o: OrderId)
+| only: order(o, c, ls) -> - order(o, c, ls)
+
+law fair(a, b):
+  a <= b -> to_pay(a) <= to_pay(b)
+proof
+  compute
+  cases shipping(a)
+  | close: cases shipping(b)
+  | full: cases shipping(b)
+
+law shipping_bounded(t):
+  shipping(t) <= 5
+proof
+  cases shipping(t)
+
+law vip_gets_fifteen(c):
+  client(c, Vip) -> discount(c) = 15
+proof
+  use discount.vip(c)
+
+law total_concat(a, b):
+  total(a ++ b) = total(a) + total(b)
+proof
+  induction a
+  | []: compute
+  | [x, ..r]:
+    use total_concat(r, b)
+    compute

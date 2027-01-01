@@ -1,0 +1,5 @@
+$ herbrand query store 'discount(ada) = d?'
+d? = 10
+
+$ herbrand query store 'discount(ada) = d?' --data-at 2026-01-31
+d? = 0

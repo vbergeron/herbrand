@@ -1,8 +1,8 @@
 //! What the book prints is true: its programs are files in `book/examples`, and each
 //! command shown, in `book/sessions`, is run again here.
 //!
-//! After a change of the messages: `UPDATE=1 cargo test --test book`, then read the
-//! diff. The text around a session may no longer match it.
+//! After a change of the messages: `UPDATE=1 cargo test -p herbrand-base --test book`, then
+//! read the diff. The text around a session may no longer match it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -31,8 +31,7 @@ fn arguments(command: &str) -> Vec<String> {
 }
 
 /// The warnings and errors come first, as in a terminal.
-fn run(args: &[String]) -> String {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../book/examples");
+fn run(args: &[String], examples: &Path) -> String {
     let exe = env!("CARGO_BIN_EXE_herbrand");
     let out = Command::new(exe).args(args).current_dir(examples).output().unwrap();
     [out.stderr, out.stdout].map(|b| String::from_utf8(b).unwrap()).concat()
@@ -42,6 +41,13 @@ fn run(args: &[String]) -> String {
 fn the_sessions_are_real() {
     let swipl = Command::new("swipl").arg("--version").output().is_ok();
     let mut wrong = String::new();
+    // The sessions write here. They are in the order of their names, and can continue each other.
+    let place = std::env::temp_dir().join(format!("herbrand-book-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&place);
+    std::fs::create_dir(&place).unwrap();
+    for file in files("examples") {
+        std::fs::copy(&file, place.join(file.file_name().unwrap())).unwrap();
+    }
     for path in files("sessions") {
         let shown = std::fs::read_to_string(&path).unwrap();
         if shown.contains("$ herbrand query") && !swipl {
@@ -51,7 +57,7 @@ fn the_sessions_are_real() {
         let mut real = String::new();
         for line in shown.lines().filter(|l| l.starts_with("$ ")) {
             let args = line.strip_prefix("$ herbrand ").expect(line);
-            real += &format!("{line}\n{}\n\n", run(&arguments(args)).trim_end());
+            real += &format!("{line}\n{}\n\n", run(&arguments(args), &place).trim_end());
         }
         let real = format!("{}\n", real.trim_end());
         if real != shown {
@@ -62,6 +68,7 @@ fn the_sessions_are_real() {
             }
         }
     }
+    std::fs::remove_dir_all(&place).unwrap();
     assert!(wrong.is_empty(), "{wrong}");
 }
 
@@ -74,7 +81,7 @@ fn nothing_escapes_the_checks() {
     let sessions: String = files("sessions").iter().map(read).collect();
     let mut errors = BTreeSet::new();
     for path in files("examples") {
-        if !sessions.contains(&format!(" {}.herbrand", stem(&path))) {
+        if !sessions.contains(&format!(" {}", path.file_name().unwrap().to_str().unwrap())) {
             errors.insert(format!("no session runs {}", path.display()));
         }
     }

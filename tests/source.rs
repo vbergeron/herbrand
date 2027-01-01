@@ -24,6 +24,9 @@ fn a_program_is_the_set_of_its_declarations() {
     for dir in ["examples", "book/examples"] {
         for entry in std::fs::read_dir(format!("{root}/{dir}")).unwrap() {
             let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "herbrand") {
+                continue;
+            }
             let source = std::fs::read_to_string(&path).unwrap();
             let set = split(&source).unwrap();
             let joined = join(&set);

@@ -36,7 +36,7 @@ Data is written and changed with `action` and `change`: `docs/actions.md`. How i
 kept is in `docs/connectors.md`. Values are in `src/data.rs`. Versions are in the crate
 `history/`, which must not depend on the rest, nor the rest on it: only the crate `base/` knows both. It keeps
 the rules and the data in a folder, asks SWI-Prolog, and contains the command `herbrand`. Versions of the rules are described in
-`docs/versions.md`. The second edition of the book comes next, when the owner asks for it. Then:
+`docs/versions.md`. Next:
 
 Proofs written with tactics are described in `docs/proofs.md`: the next step there is the
 proofs of promises. To prove a law, run `herbrand prove FILE LAW` and edit its `proof`

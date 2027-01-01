@@ -39,6 +39,8 @@ if wanted rust; then
     has swipl "the tests that run Prolog are skipped"
     step format cargo fmt --all --check
     step clippy cargo clippy --quiet --workspace --all-targets -- -D warnings
+    # Apart, so that the time limit of the tests does not count the compiler.
+    step build cargo test --quiet --workspace --no-run
     # Without --no-fail-fast, a failure would hide those of the next files.
     step tests cargo test --quiet --workspace --no-fail-fast
 fi

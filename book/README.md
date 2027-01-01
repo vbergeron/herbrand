@@ -10,7 +10,7 @@ $ typst compile --ignore-system-fonts book/herbrand.typ
 | File | Content |
 | --- | --- |
 | `herbrand.typ` | The book: it includes the `chapters/` |
-| `examples/` | The programs. A chapter shows one with `#code("shop", "fair")`: a file, and the declarations to print |
+| `examples/` | The programs, and the files of changes, shown with `#changes`. A chapter shows one with `#code("shop", "fair")`: a file, and the declarations to print |
 | `sessions/` | Commands and what they print, shown with `#session("shop-check")` |
 | `theme.typ` | Cover, pages, code blocks, tables, logo |
 | `specimen.typ` | One page of each thing, to judge the look |
@@ -18,8 +18,9 @@ $ typst compile --ignore-system-fonts book/herbrand.typ
 | `logo/` | The logo: in green, on a dark background, in black, and as an icon |
 
 **What the book prints is checked.** `base/tests/book.rs` runs each command of `sessions/` again,
-and compares. After a change of a message, `UPDATE=1 cargo test --test book` rewrites them:
-read the diff, and the text around it. To add a session, write its lines `$ herbrand ...`
+and compares. After a change of a message, `UPDATE=1 cargo test -p herbrand-base --test book` rewrites them:
+read the diff, and the text around it. The sessions run in the order of their names, in one copy
+of `examples/`: those of the chapter on data continue each other. To add a session, write its lines `$ herbrand ...`
 and do the same. A program that does not work yet is shown with `#planned`.
 
 **The logo.** `|` starts each case of a rule, and `⊢` means "can be proved". The bar,
