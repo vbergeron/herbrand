@@ -241,42 +241,57 @@ Section Script.
 
   (** A certificate stays correct when facts are added or moved. *)
   Definition moved_used (g : nat -> nat) (u : used) : used :=
-    match u with UHyp i => UHyp (g i) | ULine i => ULine i end.
-  Definition moved (g : nat -> nat) (c : cert) : cert :=
-    map (map (fun p => {| product := map (moved_used g) (product p); by_ := by_ p |})) c.
+    match u with UHyp i => UHyp (g i) | u => u end.
+  Definition moved_part (g : nat -> nat) (p : part) : part :=
+    {| product := map (moved_used g) (product p); by_ := by_ p |}.
+  Definition moved_split (g : nat -> nat) (s : split) : split :=
+    match s with SInteger p => SInteger p | SUnequal i => SUnequal (g i) end.
+  Fixpoint moved (g : nat -> nat) (c : cert) : cert :=
+    match c with
+    | End => End
+    | Line ps c => Line (map (moved_part g) ps) (moved g c)
+    | Either s l h => Either (moved_split g s) (moved g l) (moved g h)
+    end.
   Lemma get_moved L L' g : (forall i l, nth_error L i = Some l -> nth_error L' (g i) = Some l) ->
     forall ls us cs, get L ls us = Some cs -> get L' ls (map (moved_used g) us) = Some cs.
   Proof.
     intros G ls. induction us as [|u us IH]; simpl; auto. intros cs.
     destruct (said L ls u) as [c|] eqn:K; [|discriminate].
     assert (K' : said L' ls (moved_used g u) = Some c).
-    { destruct u as [i|i]; simpl in *; auto.
+    { destruct u as [i|i|p]; simpl in *; auto.
       destruct (nth_error L i) as [l|] eqn:E; [|discriminate]. rewrite (G _ _ E). auto. }
     rewrite K'. destruct (get L ls us); [|discriminate]. rewrite (IH _ eq_refl). auto.
   Qed.
   Lemma total_moved L L' g ls ps c :
     (forall i l, nth_error L i = Some l -> nth_error L' (g i) = Some l) ->
     total L ls ps = Some c ->
-    total L' ls (map (fun p => {| product := map (moved_used g) (product p); by_ := by_ p |}) ps)
-      = Some c.
+    total L' ls (map (moved_part g) ps) = Some c.
   Proof.
     intros G. revert c. induction ps as [|q ps IH]; simpl; auto. intros c.
     destruct (part_constr L ls q) as [a|] eqn:Pq; [|discriminate].
     destruct (total L ls ps); [|discriminate]. rewrite (IH _ eq_refl).
-    assert (Q : part_constr L' ls
-      {| product := map (moved_used g) (product q); by_ := by_ q |} = Some a); [|rewrite Q; auto].
-    unfold part_constr in *. simpl. destruct (product q) as [|u us] eqn:Ei; [discriminate|].
+    assert (Q : part_constr L' ls (moved_part g q) = Some a); [|rewrite Q; auto].
+    unfold part_constr, moved_part in *. simpl. destruct (product q) as [|u us] eqn:Ei; [discriminate|].
     destruct (get L ls (u :: us)) as [cs|] eqn:E; [|discriminate].
     apply (get_moved L L' g G) in E. simpl map in *. rewrite E. auto.
+  Qed.
+  Lemma sides_moved L L' g s x : (forall i l, nth_error L i = Some l -> nth_error L' (g i) = Some l) ->
+    sides L s = Some x -> sides L' (moved_split g s) = Some x.
+  Proof.
+    intros G. destruct s as [p|i]; cbn [sides moved_split]; auto.
+    destruct (nth_error L i) as [l|] eqn:E; [|discriminate]. rewrite (G _ _ E). auto.
   Qed.
   Lemma absurd_moved L L' g c :
     (forall i l, nth_error L i = Some l -> nth_error L' (g i) = Some l) ->
     is_absurd L c = true -> is_absurd L' (moved g c) = true.
   Proof.
     intros G. unfold is_absurd. generalize (@nil constr) as ls.
-    induction c as [|ps c IH]; simpl; auto. intros ls.
-    destruct (total L ls ps) as [l|] eqn:T; [|discriminate].
-    rewrite (total_moved _ _ _ _ _ _ G T). auto.
+    induction c as [|ps c IH|s l IHl h IHh]; cbn [refutes moved]; auto; intros ls.
+    - destruct (total L ls ps) as [l|] eqn:T; [|discriminate].
+      rewrite (total_moved _ _ _ _ _ _ G T). auto.
+    - destruct (sides L s) as [[x y]|] eqn:S; [|discriminate].
+      rewrite (sides_moved _ _ _ _ _ G S). intros Q. apply andb_true_iff in Q.
+      destruct Q as [Q1 Q2]. apply andb_true_iff. auto.
   Qed.
   Definition mover (L L' : list lit) (i : nat) : nat :=
     match nth_error L i with

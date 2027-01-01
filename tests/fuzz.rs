@@ -639,11 +639,12 @@ rule call(x: Int): Int
 }
 
 /// The solver against a list of every value. What it refutes must have no solution, and the
-/// kernel must accept its certificate. It may miss something, but not often.
+/// kernel must accept its certificate. With cases, it finds everything
+/// here; without, it may miss something, but not often.
 #[test]
 fn arithmetic_agrees_with_enumeration() {
     use herbrand::kernel::arith::is_absurd;
-    let (mut without, mut refuted) = (0, 0);
+    let (mut without, mut refuted) = (0, [0, 0]);
     for seed in 0..3_000 {
         let mut rng = Random(seed * 7919 + 1);
         let unknowns = 2 + rng.below(2);
@@ -658,49 +659,93 @@ fn arithmetic_agrees_with_enumeration() {
             let sum = (0..unknowns).fold(int(0), |sum, v| {
                 bin(Arith::Add, sum, bin(Arith::Mul, int(rng.below(13) as i128 - 6), var(v)))
             });
-            let op = [Cmp::Eq, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge][rng.below(5)];
+            let op = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge][rng.below(6)];
             facts.push(Lit::Cmp(op, sum, int(rng.below(25) as i128 - 12)));
-        }
-        fn value(e: &Expr, values: &[i128]) -> i128 {
-            match e {
-                Expr::Term(Term::Int(n)) => *n,
-                Expr::Term(Term::Var(v)) => values[*v],
-                Expr::Bin(op, a, b) => {
-                    let (a, b) = (value(a, values), value(b, values));
-                    match op {
-                        Arith::Add => a + b,
-                        Arith::Sub => a - b,
-                        Arith::Mul => a * b,
-                    }
-                }
-                _ => unreachable!("only numbers here"),
-            }
         }
         let solution = (0..5i128.pow(unknowns as u32)).find(|n| {
             let values: Vec<i128> = (0..unknowns).map(|v| n / 5i128.pow(v as u32) % 5).collect();
-            facts.iter().all(|f| match f {
-                Lit::Cmp(op, a, b) => {
-                    let (a, b) = (value(a, &values), value(b, &values));
-                    match op {
-                        Cmp::Eq => a == b,
-                        Cmp::Ne => a != b,
-                        Cmp::Lt => a < b,
-                        Cmp::Le => a <= b,
-                        Cmp::Gt => a > b,
-                        Cmp::Ge => a >= b,
-                    }
-                }
-                _ => unreachable!("only comparisons here"),
-            })
+            facts.iter().all(|f| holds(f, &values))
         });
-        let certificate = herbrand::linear::absurd(&facts);
-        if let Some(c) = &certificate {
-            assert!(solution.is_none(), "seed {seed} has a solution");
-            assert!(is_absurd(&facts, None, c), "seed {seed}: wrong certificate");
-            refuted += 1;
+        let found = [herbrand::linear::absurd(&facts), herbrand::linear::absurd_hard(&facts)];
+        for (c, refuted) in found.iter().zip(&mut refuted) {
+            if let Some(c) = c {
+                assert!(solution.is_none(), "seed {seed} has a solution");
+                assert!(is_absurd(&facts, None, c), "seed {seed}: wrong certificate");
+                *refuted += 1;
+            }
         }
         without += usize::from(solution.is_none());
     }
-    eprintln!("{refuted} refuted out of {without} without solution");
-    assert!(refuted * 100 >= without * 95, "{refuted} refuted out of {without}");
+    eprintln!("{refuted:?} refuted out of {without} without solution");
+    assert_eq!(refuted[1], without);
+    assert!(refuted[0] * 100 >= without * 90);
+}
+
+/// Products: whatever the solver writes, the kernel must accept it, and a small value of the
+/// unknowns must not contradict it.
+#[test]
+fn products_have_correct_certificates() {
+    use herbrand::kernel::arith::is_absurd;
+    let one = |seed: u64| {
+        let mut rng = Random(seed * 7919 + 1);
+        let bin = |op, a, b| Expr::Bin(op, Box::new(a), Box::new(b));
+        let mut facts = Vec::new();
+        for _ in 0..2 + rng.below(3) {
+            let mut sum = Expr::Term(Term::Int(rng.below(7) as i128 - 3));
+            for _ in 0..1 + rng.below(3) {
+                let factor = Expr::Term(Term::Int(rng.below(7) as i128 - 3));
+                let product = (0..[1, 1, 2, 2, 2, 3][rng.below(6)])
+                    .fold(factor, |p, _| bin(Arith::Mul, p, Expr::Term(Term::Var(rng.below(3)))));
+                sum = bin(Arith::Add, sum, product);
+            }
+            let op = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge][rng.below(6)];
+            facts.push(Lit::Cmp(op, sum, Expr::Term(Term::Int(0))));
+        }
+        let Some(c) = herbrand::linear::absurd_hard(&facts) else { return false };
+        assert!(is_absurd(&facts, None, &c), "seed {seed}: wrong certificate");
+        let solution = (0..11usize.pow(3)).find(|n| {
+            let values = [n % 11, n / 11 % 11, n / 121].map(|v| v as i128 - 5);
+            facts.iter().all(|f| holds(f, &values))
+        });
+        assert_eq!(solution, None, "seed {seed} has a solution");
+        true
+    };
+    let refuted: usize = std::thread::scope(|scope| {
+        let parts = (0..4).map(|part| {
+            scope.spawn(move || (part..400).step_by(4).filter(|seed| one(*seed)).count())
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|p| p.join().unwrap()).sum()
+    });
+    eprintln!("{refuted} refuted");
+    assert!(refuted > 70, "{refuted}");
+}
+
+fn value(e: &Expr, values: &[i128]) -> i128 {
+    match e {
+        Expr::Term(Term::Int(n)) => *n,
+        Expr::Term(Term::Var(v)) => values[*v],
+        Expr::Bin(op, a, b) => {
+            let (a, b) = (value(a, values), value(b, values));
+            match op {
+                Arith::Add => a + b,
+                Arith::Sub => a - b,
+                Arith::Mul => a * b,
+            }
+        }
+        _ => unreachable!("only numbers here"),
+    }
+}
+
+fn holds(l: &Lit, values: &[i128]) -> bool {
+    let Lit::Cmp(op, a, b) = l else { unreachable!("only comparisons here") };
+    let (a, b) = (value(a, values), value(b, values));
+    match op {
+        Cmp::Eq => a == b,
+        Cmp::Ne => a != b,
+        Cmp::Lt => a < b,
+        Cmp::Le => a <= b,
+        Cmp::Gt => a > b,
+        Cmp::Ge => a >= b,
+    }
 }

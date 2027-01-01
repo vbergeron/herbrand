@@ -5,13 +5,18 @@
 //! written from them. A distance that is negative trades its place with a quantity that can
 //! increase it. When there is none, the distances that block it, added together, are absurd.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use super::fraction::{Fraction, ONE, ZERO, whole};
-use crate::kernel::arith::{Constraint, Monomial};
+use crate::kernel::arith::{Constraint, Monomial, Poly};
 
 /// Exchanges before giving up. In practice, there are about as many as constraints.
 const MAX_STEPS: usize = 2_000;
+
+/// What a search may still spend, in numbers computed. The same problem always gives the same
+/// answer, which a limit in seconds would not guarantee.
+pub type Work = Cell<usize>;
 
 /// Cuts proposed at once.
 const MAX_TOGETHER: usize = 6;
@@ -29,6 +34,7 @@ pub enum Answer {
 }
 
 /// A quantity written from those that are at 0.
+#[derive(Clone)]
 struct Row {
     quantity: usize,
     value: Fraction,
@@ -50,6 +56,7 @@ impl Row {
 }
 
 /// Quantities are numbered: the unknowns first, then the distance of each constraint.
+#[derive(Clone)]
 pub struct Table {
     unknowns: BTreeMap<Monomial, usize>,
     equality: Vec<bool>,
@@ -59,9 +66,14 @@ pub struct Table {
 
 /// Every operation gives `None` when a number becomes too large.
 impl Table {
-    pub fn new(constraints: &[&Constraint]) -> Option<Table> {
+    /// `others` contain unknowns that later constraints may be about.
+    pub fn new<'a>(
+        constraints: &[&'a Constraint],
+        others: impl Iterator<Item = &'a Poly>,
+    ) -> Option<Table> {
         let mut unknowns = BTreeMap::new();
-        for (m, _) in constraints.iter().flat_map(|c| c.poly.terms()) {
+        let polys = constraints.iter().map(|c| &c.poly).chain(others);
+        for (m, _) in polys.flat_map(Poly::terms) {
             if !m.is_empty() && !unknowns.contains_key(m) {
                 unknowns.insert(m.clone(), unknowns.len());
             }
@@ -92,6 +104,26 @@ impl Table {
         Some(())
     }
 
+    /// What it is worth in the present solution.
+    pub fn value(&self, p: &Poly) -> Option<Fraction> {
+        let start = Fraction { top: p.number(), bottom: 1 };
+        p.terms().filter(|(m, _)| !m.is_empty()).try_fold(start, |sum, (m, k)| {
+            let unknown = *self.unknowns.get(m)?;
+            match self.rows.iter().find(|r| r.quantity == unknown) {
+                Some(r) => sum.plus(Fraction { top: k, bottom: 1 }, r.value),
+                None => Some(sum),
+            }
+        })
+    }
+
+    /// The first unknown whose value is not an integer, and the integer below.
+    pub fn broken(&self) -> Option<(&Monomial, i128)> {
+        let broken = self.rows.iter().filter(|r| self.is_unknown(r.quantity));
+        let row = broken.filter(|r| r.value.bottom != 1).min_by_key(|r| r.quantity)?;
+        let (unknown, _) = self.unknowns.iter().find(|(_, q)| **q == row.quantity)?;
+        Some((unknown, row.value.top.div_euclid(row.value.bottom)))
+    }
+
     fn is_unknown(&self, quantity: usize) -> bool {
         quantity < self.unknowns.len()
     }
@@ -101,7 +133,8 @@ impl Table {
     }
 
     /// Puts the quantity of this row at 0, and lets the one of this column change instead.
-    fn exchange(&mut self, row: usize, column: usize) -> Option<()> {
+    fn exchange(&mut self, row: usize, column: usize, work: &Work) -> Option<()> {
+        work.set(work.get().checked_sub(self.rows.len() * self.at_zero.len())?);
         let mut new = self.rows.swap_remove(row);
         // `old = value + k * new + others` becomes `new = (old - value - others) / k`.
         let by = new.from[column].inverse()?.opposite();
@@ -121,8 +154,8 @@ impl Table {
         Some(())
     }
 
-    /// `None` also after too many steps.
-    pub fn solve(&mut self) -> Option<Answer> {
+    /// `None` also after too many steps, or too much work.
+    pub fn solve(&mut self, work: &Work) -> Option<Answer> {
         for _ in 0..MAX_STEPS {
             // Always the first one: otherwise, the exchanges could turn in circles.
             let wrong = |r: &Row| {
@@ -134,7 +167,7 @@ impl Table {
                 if self.rows.iter().all(|r| r.value.bottom == 1) {
                     return Some(Answer::Possible);
                 }
-                self.move_to_corner()?;
+                self.move_to_corner(work)?;
                 return self.cuts();
             };
             let up = row.value.top < 0;
@@ -150,14 +183,14 @@ impl Table {
                 let all = blocks.chain([Some((row.quantity - first, sign))]);
                 return Some(Answer::Impossible(whole(all.collect::<Option<_>>()?)?));
             };
-            self.exchange(at, column)?;
+            self.exchange(at, column, work)?;
         }
         None
     }
 
     /// Moves the unknowns that are at 0 for no reason and prevent a cut, until a distance stops
     /// them: it is then the distance that is at 0, and it can be used in a cut.
-    fn move_to_corner(&mut self) -> Option<()> {
+    fn move_to_corner(&mut self, work: &Work) -> Option<()> {
         for column in 0..self.at_zero.len() {
             let prevents = |r: &Row| {
                 self.is_unknown(r.quantity) && r.value.bottom != 1 && r.from[column].bottom != 1
@@ -170,7 +203,7 @@ impl Table {
                 found => found,
             };
             if let Some(row) = stopped {
-                self.exchange(row, column)?;
+                self.exchange(row, column, work)?;
             }
         }
         Some(())

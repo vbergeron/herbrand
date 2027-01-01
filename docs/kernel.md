@@ -84,19 +84,42 @@ number that remains.
 2 * x = 1       is absurd
 ```
 
-This is correct for products too, which are integers. The rule is proved in `formal/Arith.v`.
-Any true consequence of linear inequalities between integers has a certificate of this kind when
-the unknowns are bounded (the cuts of Gomory and Chvátal), although it may be long.
+This is correct for products too, which are integers.
+
+A certificate can also:
+
+- use a **square** as a fact: `p * p >= 0`, for any `p`;
+- continue with **two cases**, each with its own certificate: `p <= 0` or `p >= 1` for any `p`,
+  or `a < b` or `a > b` from a fact `a != b`.
+
+All of this is proved correct in `formal/Arith.v`.
 
 The certificates come from `src/linear.rs`, which is not trusted. It tries, in this order:
 
 1. all the constraints in fractions (`simplex.rs`), which is complete for fractions;
 2. when the solution found is not made of integers, the equations alone (`equations.rs`, the
    method of Hermite), which is complete for them;
-3. then up to 10 rounds of cuts that exclude this solution;
+3. then up to 10 rounds of cuts that exclude this solution (the cuts of Gomory);
 4. the same again with products of constraints, when there are products of unknowns.
 
-Each step gives up when a number does not fit in 128 bits.
+`auto` and the promises stop there, because they ask many questions. The tactics `arith` and
+`have` ask only one, and go on:
+
+5. cases, on an unknown that is not an integer in the solution, or on a fact `a != b`;
+6. squares, all the products of two facts, and then products of facts with these squares.
+
+The effort is limited by counting operations, not seconds: the same law always gets the same
+answer. Each step also gives up when a number does not fit in 128 bits.
+
+**Compared with Rocq**, in January 2027, on random laws without a small counterexample. This is a
+measure, not a guarantee. The limits of `nia` and ours are different, and products of integers are
+undecidable: no tactic can find everything. On
+other draws, `nia` sometimes proved a law that `arith` missed, less than one in several hundred.
+
+| Laws | Proved by Rocq | Proved by `arith` | Only by Rocq | Only by `arith` |
+| --- | --- | --- | --- | --- |
+| 3,000 linear, against `lia` | 2,836 | 2,836 | 0 | 0 |
+| 2,100 with products, against `nia` | 1,950 | 2,011 | 0 | 61 |
 
 ## Pitfalls to test
 
@@ -127,9 +150,9 @@ counterexample to each one that gets proved. This is evidence, not a proof.
 
 - It does not invent lemmas. `len(l) != -1` needs `len(l) >= 0` as a law before.
 - Induction is on one variable, for the whole law, without strengthening it.
-- Arithmetic is complete for fractions, not for integers: after 10 rounds of cuts, it gives up.
+- Its arithmetic stops at step 4 above. `arith` and `have` go further.
 - Products are only tried when they involve products that already appear, and up to
-  a limit. `n * n >= 0` needs `split n >= 0` when `n` is an `Int`.
+  a limit. `n * n >= 0` needs `arith` when `n` is an `Int`.
 - A theorem is not applied to values that come from a long chain of theorems.
   Otherwise a law about `q + 1` would lead to `q + 2`, and so on.
 - Induction on a derivation is not tried for a premise with a result, such as

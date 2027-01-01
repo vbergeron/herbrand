@@ -590,3 +590,112 @@ proof
 law l(x, y): x >= 0, y >= 0, 3 * x + 5 * y = 8 -> 1 = 2
 proof
   arith
+
+# --- Cases, squares and products that `arith` finds alone ---
+
+=== proved
+law pugh(x, y): 27 <= 11 * x + 13 * y, 11 * x + 13 * y <= 45, 0 - 10 <= 7 * x - 9 * y, 7 * x - 9 * y <= 4 -> 1 = 2
+proof
+  arith
+law not_zero(x): x != 0, x >= 0 -> x >= 1
+proof
+  arith
+law only_two(x): x >= 0, x <= 2, x != 1, x != 0 -> x = 2
+proof
+  arith
+law apart(x, y): x != y, x + 1 > y, y + 1 > x -> 1 = 2
+proof
+  arith
+law coins(x, y): 3 * x + 5 * y = 4, x >= 0, y >= 0 -> 1 = 2
+proof
+  arith
+
+=== proved
+law square(n): n * n >= 0
+proof
+  arith
+law at_least(n): n * n >= n
+proof
+  arith
+law twice(a, b): a * a + b * b >= 2 * a * b
+proof
+  arith
+law area(a, b): a >= 2, b >= 3 -> a * b >= 6
+proof
+  arith
+law zero(n): n * n <= 0 -> n = 0
+proof
+  arith
+law not_zero(a): a != 0 -> a * a >= 1
+proof
+  arith
+law inside(a, c): c * a * c > 0, a <= 0 -> 1 = 2
+proof
+  arith
+law round_first(a): 2 * a < 0 -> a * a * a <= 0 - a * a
+proof
+  arith
+law sign(a, b): a * b > 0, a > 0 -> b > 0
+proof
+  arith
+# A fact multiplied by the square of `2 * a + 1`.
+law flat(a, b): b >= 0, b <= 0, b * b - 3 * a * b > 2 -> 1 = 2
+proof
+  arith
+# A fact multiplied by an equality that is already multiplied by an unknown.
+law factor(a, b, c): c <= 0 - 1, c + 2 * c * b - 2 * a * b <= c * b, 3 * c * a * b = 2 * a * a - c - a * c + 2, b * a + 3 * a = 0 -> 1 = 2
+proof
+  arith
+# The least value of `a * a - 3 * a` is -2, by the square of `2 * a - 3`.
+law least(a): a * a + 3 > 3 * a
+proof
+  arith
+law between(a, b): a >= 0, b >= 0, a < b -> a * a < b * b
+proof
+  arith
+
+# False for `x = 1, y = 2`, which the random search of the tests does not meet.
+=== unproved: `arith` does not close this branch
+law l(x, y): 27 <= 11 * x + 13 * y, 11 * x + 13 * y <= 45, 0 - 11 <= 7 * x - 9 * y, 7 * x - 9 * y <= 4 -> 1 = 2
+proof
+  arith
+
+=== false: the law l is false
+law l(x): x >= 0, x <= 2, x != 1 -> x = 2
+proof
+  arith
+
+=== false: the law l is false
+law l(n): n * n > n
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a * a + b * b >= 2 * a * b + 1
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a >= 2, b >= 3 -> a * b >= 7
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a <= 2, b <= 3 -> a * b <= 6
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a * b > 0 -> b > 0
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a < b -> a * a < b * b
+proof
+  arith
+
+=== false: the law l is false
+law l(a): a != 0 -> a * a >= 2
+proof
+  arith

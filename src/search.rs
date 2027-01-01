@@ -193,6 +193,8 @@ pub(crate) type Holes = HashMap<usize, Term>;
 pub(crate) struct Search<'a> {
     /// Without it, a comparison must be among the facts.
     pub(crate) arithmetic: bool,
+    /// Is everything that the arithmetic solver knows tried? Only when a tactic asks.
+    pub(crate) hard: bool,
     kernel: &'a Kernel,
     /// The theorems that may be used.
     theorems: Vec<TheoremId>,
@@ -232,6 +234,7 @@ impl<'a> Search<'a> {
         Search {
             kernel,
             arithmetic: true,
+            hard: false,
             theorems,
             totality: total,
             recursive,
@@ -899,6 +902,7 @@ impl<'a> Search<'a> {
                 let expand = |p| names.as_ref().map_or(Some(Poly::clone(&p)), |d| d.expand(p));
                 linear::stated(s.hyps(), l, &expand)
             }
+            Lit::Cmp(..) if self.hard && !s.hyps().contains(l) => linear::entails_hard(s.hyps(), l),
             _ => evidence(s, l),
         }
     }
@@ -1085,7 +1089,7 @@ fn replacement(i: usize, h: &Lit) -> Option<Step> {
     let Expr::Term(value) = isolate(a, b, var)? else { return None };
     // The hypothesis is `k * (x - value) = 0`, where k is 1 or -1.
     let k = poly.terms().find(|(m, _)| **m == [var])?.1;
-    let certificate = |k| vec![vec![times(Used::Hyp(i), k), times(Used::Assumed, 1)]];
+    let certificate = |k| vec![vec![times(Used::Hyp(i), k), times(Used::Assumed, 1)]].into();
     let cs = vec![certificate(-k), certificate(k)];
     Some(Step::Replace { var, value, evidence: Evidence::Arithmetic(cs) })
 }

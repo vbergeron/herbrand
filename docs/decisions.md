@@ -64,6 +64,7 @@ above.
 | Scryer Prolog for execution | Attractive for embedding, but less mature than SWI. May be revisited |
 | Unrestricted negation, as in ASP | Several models or none; the rules here are deterministic |
 | Data in JSON files, one for each `input` | A second way to write a row. The owner preferred effects in the language: [actions.md](actions.md) |
+| `arith with (a >= 2) * (b >= 3)`, where the author gives the products | One tactic that chooses is better. The products are tried only when the rest fails |
 | A crate for the arithmetic solver | `farkas-core` gives certificates, but for fractions only, and replaces the memory allocator of the program. `nocompiler-logic` rounds, but adds facts two by two, which grows quickly. SMT solvers such as `oxiz` are very large. All were young in January 2027. The first two gave the ideas: the simplex method, and rounding in the certificate. Ours has no dependency. A faster simplex would not change much: on the income tax, it takes about 0.5 seconds out of 3, and memory allocation was the real cost |
 | A single keyword for `given` and `law` | An unprovable law could silently become an assumption |
 

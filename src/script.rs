@@ -466,62 +466,36 @@ impl<'a> Runner<'a> {
     }
 
     /// What closes the branch, with this tactic.
-    fn close_with(&mut self, node: &mut Node, kind: &TacticKind) -> Option<Proof> {
+    fn close_with(&mut self, node: &Node, kind: &TacticKind) -> Option<Proof> {
         let last = |step| Proof { step, children: vec![] };
         if matches!(kind, TacticKind::Absurd) {
             return self.contradiction(&node.sequent);
         }
-        loop {
-            self.search.budget = BUDGET;
-            self.search.arithmetic = matches!(kind, TacticKind::Arith);
-            let line = Line { sequent: node.sequent.clone(), steps: vec![] };
-            let reached = self.search.reach_goal(&line, 0);
-            let arithmetic = std::mem::replace(&mut self.search.arithmetic, false);
-            if reached.is_some() || !arithmetic {
-                return reached;
-            }
-            if let Some(c) = linear::absurd(node.sequent.hyps()) {
-                return Some(last(Step::Absurd(c)));
-            }
-            if !self.strict(node) {
-                return None;
-            }
+        self.search.budget = BUDGET;
+        let line = Line { sequent: node.sequent.clone(), steps: vec![] };
+        if !matches!(kind, TacticKind::Arith) {
+            return self.search.reach_goal(&line, 0);
         }
+        // What is quick first, on each goal and on the facts.
+        self.search.arithmetic = true;
+        let hyps = node.sequent.hyps();
+        let mut found = self.search.reach_goal(&line, 0);
+        found = found.or_else(|| linear::absurd(hyps).map(|c| last(Step::Absurd(c))));
+        self.search.hard = true;
+        found = found.or_else(|| self.search.reach_goal(&line, 0));
+        (self.search.arithmetic, self.search.hard) = (false, false);
+        found.or_else(|| linear::absurd_hard(hyps).map(|c| last(Step::Absurd(c))))
     }
 
     /// Says which tactic closes this branch, if one does.
     fn advise(&mut self, node: &Node, d: Diag) -> Diag {
         for kind in [TacticKind::Exact, TacticKind::Absurd, TacticKind::Arith] {
-            if self.close_with(&mut node.copy(), &kind).is_some() {
+            if self.close_with(node, &kind).is_some() {
                 let (name, why) = closing(&kind);
                 return d.help(format!("write `{name}`: {why}"));
             }
         }
         d
-    }
-
-    /// From `a <= b` and `a != b`, adds `a < b`.
-    fn strict(&self, node: &mut Node) -> bool {
-        let hyps = node.sequent.hyps();
-        for (h, l) in hyps.iter().enumerate() {
-            let Lit::Cmp(Cmp::Ne, a, b) = l else { continue };
-            let holds = |op| linear::entails(hyps, &Lit::Cmp(op, a.clone(), b.clone())).is_some();
-            let kept = match (holds(Cmp::Le), holds(Cmp::Ge)) {
-                (true, false) if !holds(Cmp::Lt) => 0,
-                (false, true) if !holds(Cmp::Gt) => 1,
-                _ => continue,
-            };
-            let step = Step::Unequal(h);
-            let Ok(mut left) = node.sequent.step(self.kernel, &step) else { continue };
-            let other = left.remove(1 - kept);
-            let Some(c) = linear::absurd(other.hyps()) else { continue };
-            let closed = vec![Proof { step: Step::Absurd(c), children: vec![] }];
-            let (before, after) = if kept == 1 { (closed, vec![]) } else { (vec![], closed) };
-            node.sequent = left.remove(0);
-            node.frames.push(Frame { step, before, after });
-            return true;
-        }
-        false
     }
 
     /// A call has one result: two names for it are equal.
@@ -582,7 +556,7 @@ impl<'a> Runner<'a> {
             }
             TacticKind::Compute => return self.compute(node, span),
             kind @ (TacticKind::Exact | TacticKind::Absurd | TacticKind::Arith) => {
-                if let Some(proof) = self.close_with(&mut node, kind) {
+                if let Some(proof) = self.close_with(&node, kind) {
                     return Ok(Applied::Done(node.close(proof)));
                 }
                 let (name, _) = closing(kind);
@@ -606,12 +580,7 @@ impl<'a> Runner<'a> {
                     return Err(Diag::new(l.span(), "`have` takes a comparison of integers")
                         .help("state anything else as a separate law, then `use` it"));
                 }
-                let evidence = loop {
-                    match linear::entails(node.sequent.hyps(), &lit) {
-                        None if self.strict(&mut node) => {}
-                        found => break found,
-                    }
-                };
+                let evidence = linear::entails_hard(node.sequent.hyps(), &lit);
                 let Some(evidence) = evidence else {
                     let message = format!("cannot show {}", self.quote(&node, &lit));
                     return Err(Diag::new(l.span(), message).help(

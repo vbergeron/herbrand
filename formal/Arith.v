@@ -121,11 +121,14 @@ Proof.
   - intros E. rewrite IH; auto. ring.
 Qed.
 
-(** A part multiplies hypotheses, or lines of the certificate that come before. *)
-Inductive used := UHyp (i : nat) | ULine (i : nat).
+(** A part multiplies hypotheses, lines of the certificate that come before, or squares. *)
+Inductive used := UHyp (i : nat) | ULine (i : nat) | USquare (p : poly).
 Record part := { product : list used; by_ : poly }.
-(** Each line is a sum of parts, then rounded. The last one is absurd. *)
-Definition cert := list (list part).
+(** Each line is a sum of parts, then rounded. At the end, the last one is absurd. [Either]
+    continues with [p <= 0] and with [p >= 1], or with both sides of [a <> b]. *)
+Inductive split := SInteger (p : poly) | SUnequal (i : nat).
+Inductive cert := End | Line (ps : list part) (c : cert) | Either (s : split) (low high : cert).
+Definition sums : list (list part) -> cert := fold_right Line End.
 
 Definition is_constant (p : poly) : option Z :=
   match filter (fun '(c, _) => negb (c =? 0)) (norm p) with
@@ -144,6 +147,7 @@ Definition said (hyps : list lit) (lines : list constr) (u : used) : option cons
   match u with
   | UHyp i => match nth_error hyps i with Some l => constraint l | None => None end
   | ULine i => nth_error lines i
+  | USquare p => Some (popp (pmul p p), false)
   end.
 Fixpoint get (hyps : list lit) (lines : list constr) (us : list used) : option (list constr) :=
   match us with
@@ -217,11 +221,26 @@ Definition absurd_constr (c : constr) : bool :=
   | Some k => if snd c then negb (k =? 0) else 0 <? k
   | None => false
   end.
+Definition sides (hyps : list lit) (s : split) : option (constr * constr) :=
+  match s with
+  | SInteger p => Some ((p, false), ((1, []) :: popp p, false))
+  | SUnequal i =>
+      match nth_error hyps i with
+      | Some (LCmp Ne a b) => match constraint (LCmp Lt a b), constraint (LCmp Gt a b) with
+                              | Some l, Some h => Some (l, h) | _, _ => None end
+      | _ => None
+      end
+  end.
 Fixpoint refutes (hyps : list lit) (lines : list constr) (c : cert) : bool :=
   match c with
-  | [] => match rev lines with l :: _ => absurd_constr l | [] => false end
-  | ps :: c => match total hyps lines ps with
-               | Some l => refutes hyps (lines ++ [rounded l]) c | None => false end
+  | End => match rev lines with l :: _ => absurd_constr l | [] => false end
+  | Line ps c => match total hyps lines ps with
+                 | Some l => refutes hyps (lines ++ [rounded l]) c | None => false end
+  | Either s low high =>
+      match sides hyps s with
+      | Some (l, h) => refutes hyps (lines ++ [l]) low && refutes hyps (lines ++ [h]) high
+      | None => false
+      end
   end.
 Definition is_absurd (hyps : list lit) (c : cert) : bool := refutes hyps [] c.
 
@@ -232,10 +251,25 @@ Proof.
   intros H L. revert cs. induction us as [|u us IH]; simpl; intros cs; [intros [= <-]; auto|].
   destruct (said hyps lines u) as [c|] eqn:K; [|discriminate].
   destruct (get hyps lines us); [|discriminate]. intros [= <-]. constructor; auto.
-  destruct u as [i|i]; simpl in K.
+  destruct u as [i|i|p]; simpl in K.
   - destruct (nth_error hyps i) eqn:E; [|discriminate]. eapply constraint_ok; eauto.
     rewrite Forall_forall in H. apply H. eapply nth_error_In; eauto.
   - rewrite Forall_forall in L. apply L. eapply nth_error_In; eauto.
+  - injection K as <-. unfold csem. simpl. rewrite pev_opp, pev_mul. nia.
+Qed.
+Lemma sides_ok A N r hyps s l h :
+  Forall (sat A N r) hyps -> sides hyps s = Some (l, h) -> csem r l \/ csem r h.
+Proof.
+  intros H. destruct s as [p|i]; cbn [sides].
+  - intros [= <- <-]. unfold csem. simpl. rewrite pev_opp. lia.
+  - destruct (nth_error hyps i) as [x|] eqn:E; [|discriminate].
+    destruct x as [| | | |o a b]; try discriminate. destruct o; try discriminate.
+    destruct (constraint (LCmp Lt a b)) as [l'|] eqn:L; [|discriminate].
+    destruct (constraint (LCmp Gt a b)) as [h'|] eqn:G; [|discriminate]. intros [= <- <-].
+    assert (S : sat A N r (LCmp Ne a b)).
+    { rewrite Forall_forall in H. apply H. eapply nth_error_In; eauto. }
+    assert (D : sat A N r (LCmp Lt a b) \/ sat A N r (LCmp Gt a b)) by (simpl in *; lia).
+    destruct D; [left|right]; eapply constraint_ok; eauto.
 Qed.
 
 Lemma part_ok A N r hyps lines p c :
@@ -270,7 +304,7 @@ Theorem is_absurd_ok A N r hyps c :
 Proof.
   intros H. unfold is_absurd. assert (L : Forall (csem r) []) by constructor.
   revert L. generalize (@nil constr) as lines.
-  induction c as [|ps c IH]; simpl; intros lines L.
+  induction c as [|ps c IH|s l IHl h IHh]; cbn [refutes]; intros lines L.
   - destruct (rev lines) as [|l ls] eqn:E; [discriminate|].
     assert (S : csem r l).
     { rewrite Forall_forall in L. apply L. apply in_rev. rewrite E. left. auto. }
@@ -281,20 +315,46 @@ Proof.
   - destruct (total hyps lines ps) as [l|] eqn:T; [|discriminate].
     apply IH. apply Forall_app. split; auto. constructor; auto.
     apply rounded_ok. eapply total_ok; eauto.
+  - destruct (sides hyps s) as [[x y]|] eqn:S; [|discriminate].
+    intros Q. apply andb_true_iff in Q. destruct Q as [Q1 Q2].
+    destruct (sides_ok A N r _ _ _ _ H S);
+      [apply (IHl (lines ++ [x]))|apply (IHh (lines ++ [y]))]; auto;
+      apply Forall_app; split; auto.
 Qed.
 
 (** What is true only for integers, and what rounding must not prove. *)
 Definition one_line (k : Z) (i : nat) : list part := [{| product := [UHyp i]; by_ := [(k, [])] |}].
 Definition double : expr := EMul (ETerm (Int 2)) (ETerm (Var 0)).
-Example parity : is_absurd [LCmp Eq double (ETerm (Int 1))] [one_line 1 0] = true.
+Example parity : is_absurd [LCmp Eq double (ETerm (Int 1))] (sums [one_line 1 0]) = true.
 Proof. vm_compute. reflexivity. Qed.
 (** [1 <= 2 * x] gives [1 <= x], so not [x <= 0]. *)
 Example round_up : is_absurd [LCmp Le (ETerm (Int 1)) double; LCmp Le (ETerm (Var 0)) (ETerm (Int 0))]
-  [one_line 1 0; [{| product := [ULine 0]; by_ := [(1, [])] |}; {| product := [UHyp 1]; by_ := [(1, [])] |}]]
+  (sums [one_line 1 0; [{| product := [ULine 0]; by_ := [(1, [])] |}; {| product := [UHyp 1]; by_ := [(1, [])] |}]])
   = true.
 Proof. vm_compute. reflexivity. Qed.
 (** [-1 <= 2 * x] gives [0 <= x], and not [1 <= x]. *)
 Example round_negative : is_absurd [LCmp Le (ETerm (Int (-1))) double; LCmp Le (ETerm (Var 0)) (ETerm (Int 0))]
-  [one_line 1 0; [{| product := [ULine 0]; by_ := [(1, [])] |}; {| product := [UHyp 1]; by_ := [(1, [])] |}]]
+  (sums [one_line 1 0; [{| product := [ULine 0]; by_ := [(1, [])] |}; {| product := [UHyp 1]; by_ := [(1, [])] |}]])
   = false.
+Proof. vm_compute. reflexivity. Qed.
+(** A square is not negative, and [x <> 0] has two sides. Alone, each of them proves nothing. *)
+Definition var0 : expr := ETerm (Var 0).
+Definition use u : part := {| product := [u]; by_ := [(1, [])] |}.
+Example square : is_absurd [LCmp Lt (EMul var0 var0) (ETerm (Int 0))]
+  (sums [[use (UHyp 0); use (USquare [(1, [0%nat])])]]) = true.
+Proof. vm_compute. reflexivity. Qed.
+Definition two_sides s : cert :=
+  Either s (sums [[use (ULine 0); use (UHyp 1)]]) (sums [[use (ULine 0); use (UHyp 2)]]).
+Definition zero : expr := ETerm (Int 0).
+Example unequal : is_absurd [LCmp Ne var0 zero; LCmp Ge var0 zero; LCmp Le var0 zero]
+  (two_sides (SUnequal 0)) = true.
+Proof. vm_compute. reflexivity. Qed.
+Example only_unequal : is_absurd [LCmp Le var0 zero; LCmp Ge var0 zero; LCmp Le var0 zero]
+  (two_sides (SUnequal 0)) = false.
+Proof. vm_compute. reflexivity. Qed.
+Example around_one : is_absurd [LCmp Ge var0 zero; LCmp Ge var0 (ETerm (Int 1)); LCmp Le var0 zero]
+  (two_sides (SInteger [(1, [0%nat])])) = true.
+Proof. vm_compute. reflexivity. Qed.
+Example one_side : is_absurd [LCmp Ge var0 zero; LCmp Ge var0 zero; LCmp Le var0 zero]
+  (two_sides (SInteger [(1, [0%nat])])) = false.
 Proof. vm_compute. reflexivity. Qed.

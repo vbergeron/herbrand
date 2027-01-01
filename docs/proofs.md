@@ -139,11 +139,9 @@ Arithmetic used to close the branches too. This was removed by the owner: the so
 everywhere, and most of the time for nothing. In the French income tax, these failures took 26
 seconds out of 30.
 
-Open: `arith` still multiplies the facts by itself when there are products. Proposed: the author
-gives them, `arith with (a >= 2) * (b >= 3)`.
-
-`arith` knows that the unknowns are integers: it proves `2 * x != 1`. How it works, and where it
-stops, is in [kernel.md](kernel.md#arithmetic-certificates).
+**There is one tactic for numbers**, decided by the owner: `arith` chooses the sums, the rounding,
+the cases, the squares and the products by itself. It does what `lia` and `nia` do in Rocq. How it
+works, and where it stops, is in [kernel.md](kernel.md#arithmetic-certificates).
 
 **Counterexamples are not automatic.** A law that is not proved may be false. The agent decides,
 with the facts where the proof stops. It can also ask for the opposite of the law: for
