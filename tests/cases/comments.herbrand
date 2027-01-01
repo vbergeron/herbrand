@@ -1,0 +1,50 @@
+# Comments: `#` until the end of the line, `###` around several lines.
+# See `tests/cases.rs` for the format.
+type Colour = Red | Blue ### here
+and there ### input a(x: Colour)
+
+=== proved
+###
+rule broken(
+# a line inside
+## "
+###
+rule p(x: Colour, n: Int) # after some code
+## two are like one, even before ###
+| one: a(x) -> ### inside ### p(x, 1)
+law one(x, n): p(x, n) -> n = 1 # before the proof
+proof auto
+
+# --- Refused ---
+
+=== error 2: this comment has no closing `###`
+symbol P
+### it starts here
+symbol Q
+
+# The third one opens another comment.
+=== error 3: this comment has no closing `###`
+### one ###
+symbol P
+###
+
+# It could open a comment, or be a decoration.
+=== error 1: too many `#`
+####
+symbol P
+
+=== error 2: too many `#`
+###
+####
+###
+
+# --- `--` is not a comment: it is two signs ---
+
+=== proved
+rule f(n: Int): Int
+| only: f(n) = n --1
+law up(n): f(n) = n + 1
+proof auto
+
+=== error 1: expected a declaration, found `-`
+symbol P -- a person

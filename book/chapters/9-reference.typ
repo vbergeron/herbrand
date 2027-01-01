@@ -89,7 +89,8 @@ Changes are in their own file, with one effect or one action on each line.
   [`f(x)`], [The result of a rule],
   [`p(x)` `not p(x)`], [The relation holds, or does not],
   [`_`], [A value that does not matter],
-  [`-- text`], [A comment],
+  [`# text`], [A comment, until the end of the line],
+  [`### text ###`], [A comment, on one or several lines],
 )
 
 == Proofs

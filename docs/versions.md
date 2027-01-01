@@ -39,7 +39,8 @@ merge of texts, as in Git, would have accepted it. The merge is recorded with th
 and a later version solves the conflict.
 
 The layout between declarations is lost: `join` always writes them in the same order. The
-comments stay with the declaration below them.
+comments stay with the declaration below them, except a `###` comment that begins on the last
+line of a declaration: it stays with this one.
 
 ## Any rules, any data
 

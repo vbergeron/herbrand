@@ -20,7 +20,8 @@ keyword has one role.
 )
 
 Types and constructors start with an uppercase letter, everything else with a lowercase
-letter. A comment starts with `--`.
+letter. A comment starts with `#` and ends with the line. A longer one is written between
+two `###`.
 
 == Types
 

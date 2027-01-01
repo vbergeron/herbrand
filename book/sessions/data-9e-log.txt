@@ -1,28 +1,28 @@
 $ herbrand log store
--- 2026-01-05T23:59:59  rules
+# 2026-01-05T23:59:59  rules
 
--- 2026-01-10T23:59:59  data
+# 2026-01-10T23:59:59  data
 change "The first customers"
   + client(ada, Standard)
   + client(alan, Standard)
 
--- 2026-01-10T23:59:59  data
+# 2026-01-10T23:59:59  data
 change "Orders of the first week"
   + order(o1, ada, [{ qty: 4, price: 30 }])
   + order(o2, alan, [{ qty: 1, price: 12 }, { qty: 7, price: 5 }])
 
--- 2026-02-01T23:59:59  data
+# 2026-02-01T23:59:59  data
 change "Ada becomes a Vip"
   - client(ada, Standard)
   + client(ada, Vip)
 
--- 2026-02-10T23:59:59  data
--- in conflict: `one_segment` is broken by the data: c = alan, s1 = Standard, s2 = Vip
+# 2026-02-10T23:59:59  data
+# in conflict: `one_segment` is broken by the data: c = alan, s1 = Standard, s2 = Vip
 change "Alan is a Vip"
   + client(alan, Vip)
 
--- 2026-02-11T23:59:59  data
+# 2026-02-11T23:59:59  data
 change "Alan was not meant to be a Vip"
   - client(alan, Vip)
 
--- 2026-03-15T23:59:59  rules  merge trial  (discount, vip_gets_fifteen, vip_gets_ten)
+# 2026-03-15T23:59:59  rules  merge trial  (discount, vip_gets_fifteen, vip_gets_ten)

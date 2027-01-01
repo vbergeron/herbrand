@@ -11,8 +11,7 @@
 //!   proof nor a counterexample.
 //! - `false: TEXT`: exactly one statement is refuted.
 //!
-//! A line starting with `#` is a comment. All the mismatches are reported at
-//! once. To run some examples only: `CASE=text cargo test --test cases`.
+//! All the mismatches are reported at once. To run some examples only: `CASE=text cargo test --test cases`.
 
 use std::fmt::Write;
 use std::panic::catch_unwind;
@@ -42,7 +41,7 @@ fn cases(text: &str) -> Vec<Case<'_>> {
         let end = headers.get(k + 1).copied().unwrap_or(lines.len());
         let mut source = String::new();
         for (i, line) in lines[..end].iter().enumerate() {
-            let kept = (i < shared || i > *start) && !line.starts_with('#');
+            let kept = i < shared || i > *start;
             source += if kept { line } else { "" };
             source += "\n";
         }

@@ -79,6 +79,14 @@ fn messages_show_the_place_and_the_source() {
     );
 }
 
+#[test]
+fn a_text_can_contain_the_marks_of_comments() {
+    use herbrand::lexer::{Tok, lex};
+    let tokens = lex("\"# a ### b -- c\" # d").unwrap();
+    let found: Vec<Tok> = tokens.into_iter().map(|t| t.tok).collect();
+    assert_eq!(found, [Tok::Text("# a ### b -- c".into()), Tok::Eof]);
+}
+
 /// The colours of the book must follow the language.
 #[test]
 fn the_syntax_colouring_knows_every_word() {

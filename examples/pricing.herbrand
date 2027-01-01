@@ -1,4 +1,4 @@
--- The M1 example: three rules, and laws that hold for every input.
+# The M1 example: three rules, and laws that hold for every input.
 
 symbol Person
 type Segment = Vip | Standard
