@@ -541,3 +541,52 @@ law l(t): t = 1
 proof
   split t = 1
   | [1, ..r]: auto
+
+# --- Integers are not fractions ---
+
+=== proved
+law parity(x): 2 * x != 1
+proof
+  arith
+law half(x): 2 * x >= 1 -> x >= 1
+proof
+  arith
+law half_below(x): 2 * x <= -1 -> x <= -1
+proof
+  arith
+# Each fact can be rounded only after the two are added.
+law together(x, y): x + y = 2 * y + 1, x + y = 2 * x - 2 -> 1 = 2
+proof
+  arith
+law thirds(x, y): 3 * x + 6 * y != 4
+proof
+  arith
+law between(x, y): 4 * x - 2 * y > 0, 4 * x - 2 * y < 2 -> 1 = 2
+proof
+  arith
+law even_and_odd(x, y, z): y = 2 * x, y = 2 * z + 1 -> 1 = 2
+proof
+  arith
+law coins(x, y): x >= 0, y >= 0, 3 * x + 5 * y = 7 -> 1 = 2
+proof
+  arith
+
+=== false: the law l is false
+law l(x): 2 * x >= -1 -> x >= 1
+proof
+  arith
+
+=== false: the law l is false
+law l(x): 2 * x <= 1 -> x <= -1
+proof
+  arith
+
+=== false: the law l is false
+law l(x): 2 * x != 2
+proof
+  arith
+
+=== false: the law l is false
+law l(x, y): x >= 0, y >= 0, 3 * x + 5 * y = 8 -> 1 = 2
+proof
+  arith

@@ -1,7 +1,11 @@
-//! Finds arithmetic certificates, by elimination of the unknowns one by one.
-//! Not trusted: the kernel checks each certificate.
+//! Finds arithmetic certificates: see [`eliminate`]. Not trusted: the kernel checks each of them.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod equations;
+mod fraction;
+mod simplex;
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use crate::core::{Cmp, Lit};
 use crate::kernel::Evidence;
@@ -9,93 +13,13 @@ use crate::kernel::arith::{
     Certificate, Constraint, Monomial, Part, Poly, Used, constraint, product, times,
 };
 
-/// Beyond this number of inequalities, give up.
-const MAX_ROWS: usize = 400;
+use simplex::{Answer, Table};
+
+/// Times that the solution in fractions is excluded, before giving up.
+const MAX_CUTS: usize = 10;
 
 /// Products of constraints added to the hypotheses, for each of the two sorts.
 const MAX_PRODUCTS: usize = 40;
-
-#[derive(Clone)]
-struct Row {
-    coeffs: BTreeMap<Monomial, i128>,
-    equality: bool,
-    /// The combination of the initial constraints that gives this row.
-    from: BTreeMap<usize, i128>,
-}
-
-impl Row {
-    /// `self * a + other * b`
-    fn combine(&self, a: i128, other: &Row, b: i128) -> Option<Row> {
-        fn sum<K: Ord + Clone>(
-            x: &BTreeMap<K, i128>,
-            a: i128,
-            y: &BTreeMap<K, i128>,
-            b: i128,
-        ) -> Option<BTreeMap<K, i128>> {
-            let mut out = BTreeMap::new();
-            for (m, k) in [(x, a), (y, b)] {
-                for (key, c) in m {
-                    let e: &mut i128 = out.entry(key.clone()).or_insert(0);
-                    *e = e.checked_add(c.checked_mul(k)?)?;
-                }
-            }
-            out.retain(|_, c| *c != 0);
-            Some(out)
-        }
-        let mut row = Row {
-            coeffs: sum(&self.coeffs, a, &other.coeffs, b)?,
-            equality: self.equality && other.equality,
-            from: sum(&self.from, a, &other.from, b)?,
-        };
-        let all = || row.coeffs.values().chain(row.from.values());
-        let g = all().fold(0, |g, c| gcd(g, c.unsigned_abs()));
-        if g > 1 {
-            let g = g as i128;
-            row.coeffs.values_mut().chain(row.from.values_mut()).for_each(|c| *c /= g);
-        }
-        Some(row)
-    }
-
-    /// The multiplier that makes this row absurd, if it is.
-    fn absurd(&self) -> Option<i128> {
-        if self.coeffs.len() != 1 {
-            return None;
-        }
-        match self.coeffs.get(&vec![])? {
-            c if *c > 0 => Some(1),
-            _ if self.equality => Some(-1),
-            _ => None,
-        }
-    }
-}
-
-/// Of the inequalities that differ by a number, only the strongest is useful.
-fn without_repetitions(rows: Vec<Row>) -> Vec<Row> {
-    let mut out: Vec<Row> = Vec::new();
-    let mut at: BTreeMap<Vec<(Monomial, i128)>, usize> = BTreeMap::new();
-    for r in rows {
-        let number = |r: &Row| r.coeffs.get(&vec![]).copied().unwrap_or(0);
-        let unknowns: Vec<(Monomial, i128)> =
-            r.coeffs.iter().filter(|(m, _)| !m.is_empty()).map(|(m, c)| (m.clone(), *c)).collect();
-        if r.equality {
-            out.push(r);
-        } else if unknowns.is_empty() && number(&r) <= 0 {
-            // Always true.
-        } else if let Some(i) = at.get(&unknowns) {
-            if number(&r) > number(&out[*i]) {
-                out[*i] = r;
-            }
-        } else {
-            at.insert(unknowns, out.len());
-            out.push(r);
-        }
-    }
-    out
-}
-
-fn gcd(a: u128, b: u128) -> u128 {
-    if b == 0 { a } else { gcd(b, a % b) }
-}
 
 /// A constraint, and how it was obtained.
 struct Known {
@@ -204,68 +128,118 @@ fn divides(m: &Monomial, n: &Monomial) -> bool {
     m.iter().all(|x| left.any(|y| x == y))
 }
 
-/// Fourier-Motzkin elimination.
-fn eliminate(known: &[Known]) -> Option<Certificate> {
-    let row = |(i, k): (usize, &Known)| Row {
-        coeffs: k.constraint.poly.terms().map(|(m, c)| (m.clone(), c)).collect(),
-        equality: k.constraint.equality,
-        from: BTreeMap::from([(i, 1)]),
-    };
-    let mut rows = without_repetitions(known.iter().enumerate().map(row).collect());
-    loop {
-        if let Some((row, k)) = rows.iter().find_map(|r| Some((r, r.absurd()?))) {
-            let scaled = |(i, c): (&usize, &i128)| {
-                let Part { product, by } = &known[*i].part;
-                let by = Poly::default().add_scaled(by, c.checked_mul(k)?)?;
-                Some(Part { product: product.clone(), by })
-            };
-            return row.from.iter().map(scaled).collect();
-        }
-        // An equality eliminates an unknown without adding rows.
-        let by_equality = rows.iter().enumerate().find_map(|(i, r)| {
-            let m = r.coeffs.keys().find(|m| r.equality && !m.is_empty())?;
-            Some((i, m.clone()))
-        });
-        let mut next = Vec::new();
-        if let Some((i, m)) = by_equality {
-            let eq = rows.remove(i);
-            let e = eq.coeffs[&m];
-            for r in rows {
-                match r.coeffs.get(&m) {
-                    None => next.push(r),
-                    Some(c) => next.push(r.combine(e.abs(), &eq, -c * e.signum())?),
+/// The constraints, and the certificate being written.
+struct System<'a> {
+    known: &'a [Known],
+    /// The lines of the certificate. What they say is among the constraints.
+    lines: Certificate,
+    /// What the solver works on: first one for each `known`, then some lines.
+    constraints: Vec<(Cow<'a, Constraint>, Origin)>,
+}
+
+#[derive(Clone, Copy)]
+enum Origin {
+    Known(usize),
+    Line(usize),
+}
+
+impl System<'_> {
+    /// Adds the line that sums these constraints, and says whether it is absurd.
+    fn add(&mut self, sum: &[(usize, i128)]) -> Option<bool> {
+        let mut parts = Vec::new();
+        let mut total = Constraint { poly: Poly::default(), equality: true };
+        for (i, k) in sum {
+            let (c, origin) = &self.constraints[*i];
+            parts.push(match origin {
+                Origin::Known(i) => {
+                    let Part { product, by } = &self.known[*i].part;
+                    let by = Poly::default().add_scaled(by, *k)?;
+                    Part { product: product.clone(), by }
                 }
-            }
-        } else {
-            let unknowns: BTreeSet<&Monomial> =
-                rows.iter().flat_map(|r| r.coeffs.keys()).filter(|m| !m.is_empty()).collect();
-            let signs = |m: &Monomial| {
-                let of = |s: i128| {
-                    rows.iter().filter(|r| r.coeffs.get(m).is_some_and(|c| c.signum() == s)).count()
-                };
-                of(1) * of(-1)
-            };
-            let m = (*unknowns.iter().min_by_key(|m| signs(m))?).clone();
-            for (i, r) in rows.iter().enumerate() {
-                let Some(c) = r.coeffs.get(&m) else {
-                    next.push(r.clone());
-                    continue;
-                };
-                for s in &rows[i + 1..] {
-                    if let Some(d) = s.coeffs.get(&m)
-                        && c.signum() != d.signum()
-                    {
-                        next.push(r.combine(d.abs(), s, c.abs())?);
+                Origin::Line(i) => times(Used::Line(*i), *k),
+            });
+            total.poly = total.poly.add_scaled(&c.poly, *k)?;
+            total.equality &= c.equality;
+        }
+        let rounded = total.rounded()?;
+        let absurd = rounded.is_absurd();
+        self.constraints.push((Cow::Owned(rounded), Origin::Line(self.lines.len())));
+        self.lines.push(parts);
+        Some(absurd)
+    }
+
+    /// The lines that the last one needs.
+    fn certificate(self) -> Certificate {
+        let mut lines = self.lines;
+        let mut needed = vec![false; lines.len()];
+        *needed.last_mut().expect("the last line is absurd") = true;
+        for i in (0..lines.len()).rev() {
+            if needed[i] {
+                for used in lines[i].iter().flat_map(|p| &p.product) {
+                    if let Used::Line(j) = used {
+                        needed[*j] = true;
                     }
                 }
             }
         }
-        let next = without_repetitions(next);
-        if next.len() > MAX_ROWS {
-            return None;
+        let place = |i: usize| needed[..i].iter().filter(|n| **n).count();
+        for used in lines.iter_mut().flatten().flat_map(|p| &mut p.product) {
+            if let Used::Line(i) = used {
+                *i = place(*i);
+            }
         }
-        rows = next;
+        lines.into_iter().zip(&needed).filter(|(_, n)| **n).map(|(l, _)| l).collect()
     }
+}
+
+/// Shows that these constraints have no solution in integers.
+///
+/// The simplex method says whether they have one in fractions. If the one it finds is not made of
+/// integers, the equations are tried alone: see [`equations`]. Then, some sums of the constraints
+/// can be rounded, which excludes this solution (the cuts of Gomory), and the search starts again
+/// with them.
+fn eliminate(known: &[Known]) -> Option<Certificate> {
+    let all = known.iter().enumerate();
+    let mut system = System {
+        known,
+        lines: vec![],
+        constraints: all.map(|(i, k)| (Cow::Borrowed(&k.constraint), Origin::Known(i))).collect(),
+    };
+    // What can be rounded alone is the cheapest to use.
+    for (i, Known { constraint: c, .. }) in known.iter().enumerate() {
+        let common = c.common()?;
+        let useful = c.is_absurd() || common > 1 && c.poly.number() % common != 0;
+        if useful && system.add(&[(i, 1)])? {
+            return Some(system.certificate());
+        }
+    }
+    let constraints: Vec<&Constraint> = system.constraints.iter().map(|(c, _)| &**c).collect();
+    let mut table = Table::new(&constraints)?;
+    for round in 0..MAX_CUTS {
+        match table.solve()? {
+            Answer::Impossible(sum) => {
+                return system.add(&sum)?.then(|| system.certificate());
+            }
+            Answer::Possible => return None,
+            Answer::Cuts(cuts) => {
+                if round == 0
+                    && let Some(sum) = equations::solve(known.iter().map(|k| &k.constraint))
+                {
+                    return system.add(&sum)?.then(|| system.certificate());
+                }
+                if cuts.is_empty() {
+                    return None;
+                }
+                for sum in &cuts {
+                    if system.add(sum)? {
+                        return Some(system.certificate());
+                    }
+                    table.add(&system.constraints.last()?.0)?;
+                }
+            }
+        }
+    }
+    None
 }
 
 fn numbered(hyps: &[Lit]) -> impl Iterator<Item = (Used, &Lit)> {

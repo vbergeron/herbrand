@@ -117,7 +117,10 @@ fn certificates_are_checked() {
         "law bad(x, y): x <= y, y <= x + 3 -> x = y\nlaw good(x, y): x <= y, y <= x -> x = y",
     );
     let exact = |a, b| {
-        end(Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![a, b])] })
+        end(Step::Exact {
+            witness: vec![],
+            evidence: vec![Evidence::Arithmetic(vec![vec![a], vec![b]])],
+        })
     };
     let first = vec![times(Used::Hyp(1), 1), times(Used::Assumed, 1)];
     let second = vec![times(Used::Hyp(0), 1), times(Used::Assumed, 1)];
@@ -127,13 +130,14 @@ fn certificates_are_checked() {
     let negative = vec![times(Used::Hyp(0), -1), times(Used::Assumed, 1)];
     refuse(&mut k, &laws[1], exact(negative, second.clone()), "does not prove");
     // Both sides of an equality are needed.
-    let half = Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![first])] };
+    let half =
+        Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![vec![first]])] };
     refuse(&mut k, &laws[1], end(half), "does not prove");
     refuse(&mut k, &laws[1], end(Step::Absurd(vec![])), "certificate is wrong");
     refuse(
         &mut k,
         &laws[1],
-        end(Step::Absurd(vec![times(Used::Hyp(9), 1)])),
+        end(Step::Absurd(vec![vec![times(Used::Hyp(9), 1)]])),
         "certificate is wrong",
     );
     let overflow = vec![
@@ -141,7 +145,7 @@ fn certificates_are_checked() {
         times(Used::Hyp(1), i128::MAX),
         times(Used::Assumed, i128::MAX),
     ];
-    refuse(&mut k, &laws[1], end(Step::Absurd(overflow)), "certificate is wrong");
+    refuse(&mut k, &laws[1], end(Step::Absurd(vec![overflow])), "certificate is wrong");
 }
 
 #[test]
@@ -187,7 +191,7 @@ rule sum(n: Nat): Nat
 /// Each hypothesis with its coefficient, and the opposite of the goal.
 fn sum(parts: &[(usize, i128)]) -> Evidence {
     let hyps = parts.iter().map(|(h, k)| times(Used::Hyp(*h), *k));
-    Evidence::Arithmetic(vec![hyps.chain([times(Used::Assumed, 1)]).collect()])
+    Evidence::Arithmetic(vec![vec![hyps.chain([times(Used::Assumed, 1)]).collect()]])
 }
 
 fn minus(a: Term, n: i128) -> Expr {
@@ -258,7 +262,7 @@ fn induction_only_on_derivations_inside() {
     let zero =
         Step::Use { source: Source::Clause("even".into(), 0), instance: vec![], evidence: vec![] };
     for sign in [1, -1] {
-        let absurd = end(Step::Absurd(vec![times(Used::Hyp(3), sign)]));
+        let absurd = end(Step::Absurd(vec![vec![times(Used::Hyp(3), sign)]]));
         let made = then(use_it(Term::Int(0), 2), vec![absurd]);
         refuse(&mut k, &laws[0], start(then(zero.clone(), vec![made])), "strictly smaller");
     }
@@ -318,7 +322,10 @@ law good(x, y): stock(x), stock(y) -> x * y >= 0
 law square(x, y): x = y + 1 -> x * x = x * y + x",
     );
     let exact = |cs: Vec<Vec<Part>>| {
-        end(Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(cs)] })
+        end(Step::Exact {
+            witness: vec![],
+            evidence: vec![Evidence::Arithmetic(cs.into_iter().map(|c| vec![c]).collect())],
+        })
     };
     let part = |product: &[usize], by: Poly| Part {
         product: product.iter().map(|i| Used::Hyp(*i)).collect(),
@@ -342,11 +349,16 @@ law square(x, y): x = y + 1 -> x * x = x * y + x",
         refuse(&mut k, &laws[1], proof, "does not prove");
     }
     // The empty product would be `-1 <= 0`, or worse with another sign.
-    refuse(&mut k, &laws[1], end(Step::Absurd(vec![part(&[], one())])), "certificate is wrong");
     refuse(
         &mut k,
         &laws[1],
-        end(Step::Absurd(vec![part(&[], Poly::constant(-1))])),
+        end(Step::Absurd(vec![vec![part(&[], one())]])),
+        "certificate is wrong",
+    );
+    refuse(
+        &mut k,
+        &laws[1],
+        end(Step::Absurd(vec![vec![part(&[], Poly::constant(-1))]])),
         "certificate is wrong",
     );
     // An equality can be multiplied by an unknown, with either sign. Here
@@ -358,4 +370,36 @@ law square(x, y): x = y + 1 -> x * x = x * y + x",
     let results = [both, swapped]
         .map(|cs| k.clone().prove("square", laws[2].statement.clone(), &exact(cs)).is_ok());
     assert_eq!(results.iter().filter(|ok| **ok).count(), 1);
+}
+
+#[test]
+fn rounding_is_checked() {
+    let (mut k, laws) = setup(
+        "law bad(x): 2 * x >= 1, x <= 1 -> 1 = 2
+law good(x): 2 * x >= 1, x <= 0 -> 1 = 2
+law parity(x): 2 * x = 1 -> 1 = 2
+law even(x): 2 * x = 2 -> 1 = 2",
+    );
+    let hyp = |i, by| times(Used::Hyp(i), by);
+    let line = |i, by| times(Used::Line(i), by);
+    let wrong = "certificate is wrong";
+    let rounded = vec![vec![hyp(0, 1)], vec![line(0, 1), hyp(1, 1)]];
+    let absurd = |lines: &Vec<Vec<Part>>| end(Step::Absurd(lines.clone()));
+    k.prove("good", laws[1].statement.clone(), &absurd(&rounded)).unwrap();
+    refuse(&mut k, &laws[0], absurd(&rounded), wrong);
+    // A rounded inequality is still an inequality.
+    refuse(&mut k, &laws[1], absurd(&vec![vec![hyp(0, 1)], vec![line(0, -1), hyp(1, 1)]]), wrong);
+    // A line uses only those before it, and the last one is what counts.
+    for lines in [
+        vec![vec![line(0, 1)]],
+        vec![vec![line(1, 1)], vec![hyp(0, 1)]],
+        vec![rounded[0].clone(), rounded[1].clone(), vec![hyp(0, 1)]],
+        vec![vec![]],
+    ] {
+        refuse(&mut k, &laws[1], absurd(&lines), wrong);
+    }
+    for by in [1, -1, 3] {
+        k.prove("parity", laws[2].statement.clone(), &absurd(&vec![vec![hyp(0, by)]])).unwrap();
+        refuse(&mut k, &laws[3], absurd(&vec![vec![hyp(0, by)]]), wrong);
+    }
 }

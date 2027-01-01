@@ -74,6 +74,30 @@ about it, a certificate can multiply constraints together: from `n >= 0` and
 `m = n - 1`, `m * m = n * m - m`. An inequality can only be multiplied by a number
 that is not negative, or by another inequality.
 
+A certificate has several lines. Each line is a sum of multiplied constraints, and can use
+the lines before it. The last one must be absurd. After each sum, the kernel **rounds**: the
+unknowns are integers, so it divides by what all the coefficients have in common and rounds the
+number that remains.
+
+```
+2 * x >= 1      becomes  x >= 1
+2 * x = 1       is absurd
+```
+
+This is correct for products too, which are integers. The rule is proved in `formal/Arith.v`.
+Any true consequence of linear inequalities between integers has a certificate of this kind when
+the unknowns are bounded (the cuts of Gomory and Chvátal), although it may be long.
+
+The certificates come from `src/linear.rs`, which is not trusted. It tries, in this order:
+
+1. all the constraints in fractions (`simplex.rs`), which is complete for fractions;
+2. when the solution found is not made of integers, the equations alone (`equations.rs`, the
+   method of Hermite), which is complete for them;
+3. then up to 10 rounds of cuts that exclude this solution;
+4. the same again with products of constraints, when there are products of unknowns.
+
+Each step gives up when a number does not fit in 128 bits.
+
 ## Pitfalls to test
 
 These are easy to get wrong. `tests/kernel.rs` writes a wrong proof for each, and
@@ -103,7 +127,7 @@ counterexample to each one that gets proved. This is evidence, not a proof.
 
 - It does not invent lemmas. `len(l) != -1` needs `len(l) >= 0` as a law before.
 - Induction is on one variable, for the whole law, without strengthening it.
-- Integers are treated as rationals: `2 * n != 1` is true but not proved.
+- Arithmetic is complete for fractions, not for integers: after 10 rounds of cuts, it gives up.
 - Products are only tried when they involve products that already appear, and up to
   a limit. `n * n >= 0` needs `split n >= 0` when `n` is an `Int`.
 - A theorem is not applied to values that come from a long chain of theorems.

@@ -9,7 +9,7 @@ Definition ev x := ETerm (Var x).
 Definition en z := ETerm (Int z).
 Definition nil_ := Con 0 [].
 Definition cons_ a l := Con 1 [a; l].
-Definition c i k : part := {| product := [i]; by_ := [(k, [])] |}.
+Definition c i k : part := {| product := [UHyp i]; by_ := [(k, [])] |}.
 (** A chain of steps that leave one sequent, then a last proof. *)
 Fixpoint chain (l : list step) (p : proof) : proof :=
   match l with [] => p | a :: l => Node a [chain l p] end.
@@ -30,13 +30,13 @@ Definition alternate_with (inst : list term) (evs : list evidence) :=
   Node (Split (LAtom 0 [v 1])) [
     Node (Unfold 0) [
       chain [Subst 3 false] (Node (Unfold 2) [
-        chain [Subst 4 false] (last (Absurd [c 1 (-1)]));
-        chain [Subst 4 false] (last (Absurd [c 6 1; c 5 1; c 1 1]))]);
+        chain [Subst 4 false] (last (Absurd [[c 1 (-1)]]));
+        chain [Subst 4 false] (last (Absurd [[c 6 1; c 5 1; c 1 1]]))]);
       chain [Subst 3 false] (Node (Unfold 2) [
-        chain [Subst 7 false] (last (Absurd [c 5 1; c 4 1; c 1 (-1)]));
+        chain [Subst 7 false] (last (Absurd [[c 5 1; c 4 1; c 1 (-1)]]));
         chain [Subst 7 false; Use (SInd ESame ESame) inst evs] (last (Contradiction 10 11))])];
     last (Exact [] [EHyp 2])].
-Definition by_ih := EArith [[c 0 1; c 9 (-1); c 2 (-1); c 5 1]; [c 0 1; c 9 1; c 2 1; c 5 (-1)]].
+Definition by_ih := EArith [[[c 0 1; c 9 (-1); c 2 (-1); c 5 1]]; [[c 0 1; c 9 1; c 2 1; c 5 (-1)]]].
 Example alternate_ok : prove even_p [] alternate (Some (MDeriv 0))
   (alternate_with [v 3; v 5] [EHyp 6; by_ih]) = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -64,8 +64,8 @@ Definition alternate_script (last_step : script) :=
         tactics [TSubst (LEq (v 1) (v 4)) false; TUse OnHypothesis [v 3; v 5]] last_step])];
     Do (TDone []) []].
 Definition run_alternate m sc := remaining even_p []
-  (guess [[[c 0 1; c 9 (-1); c 2 (-1); c 5 1]; [c 0 1; c 9 1; c 2 1; c 5 (-1)]]])
-  (guess_absurd [[c 1 (-1)]; [c 6 1; c 5 1; c 1 1]; [c 5 1; c 4 1; c 1 (-1)]])
+  (guess [[[[c 0 1; c 9 (-1); c 2 (-1); c 5 1]]; [[c 0 1; c 9 1; c 2 1; c 5 (-1)]]]])
+  (guess_absurd [[[c 1 (-1)]]; [[c 6 1; c 5 1; c 1 1]]; [[c 5 1; c 4 1; c 1 (-1)]]])
   (start alternate m) sc.
 Example alternate_scripted :
   run_alternate (Some (MDeriv 0)) (alternate_script (Do (TContradiction 0 [v 5]) [])) = Some [].
@@ -93,7 +93,7 @@ Proof. vm_compute. reflexivity. Qed.
 (** Forged: a derivation built during the proof is not a smaller one. *)
 Example rebuilt : prove even_p [] seven (Some (MDeriv 0))
   (chain [Use (SCase 0 0) [] []; Use (SInd ESame ESame) [Int 0] [EHyp 1]]
-    (last (Absurd [c 2 (-1)]))) = false.
+    (last (Absurd [[c 2 (-1)]]))) = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (** ** Types with a condition: [[Nat]] and [[Percent]] as relations *)
@@ -117,13 +117,13 @@ Definition positive := st [SList SInt; SInt] [LAtom 0 [v 0]; LAtom 2 [v 0; v 1]]
                           [LCmp Le (en 0) (ev 1)].
 Definition positive_proof := Node (Unfold 0) [
   chain [Subst 2 false] (Node (Unfold 1) [
-    chain [Subst 4 false] (last (Exact [] [EArith [[c 0 1]]]));
+    chain [Subst 4 false] (last (Exact [] [EArith [[[c 0 1]]]]));
     last (Clash 3)]);
   chain [Subst 2 false] (Node (Unfold 1) [
     last (Clash 5);
     chain [Inject 5; Subst 9 true; Subst 10 true; Subst 6 true;
            Use (SInd ESame ESame) [v 3; v 7] [EHyp 4; EHyp 7]]
-      (last (Exact [] [EArith [[c 0 1; c 9 (-1); c 4 1; c 12 1]]]))])].
+      (last (Exact [] [EArith [[[c 0 1; c 9 (-1); c 4 1; c 12 1]]]]))])].
 Example lists_ok : prove_all lists_p []
   [(included, Some (MDeriv 0), included_proof); (positive, Some (MDeriv 0), positive_proof)] = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -178,13 +178,13 @@ Definition sum_p : program := {| pdatas := []; prels := [rule 0
    cl [SInt; SInt; SInt; SInt] [v 0; v 1]
       [LCmp Eq (ev 2) (ESub (ev 0) (en 1)); LCmp Le (en 0) (ev 2); LAtom 0 [v 2; v 3];
        LCmp Eq (ev 1) (EAdd (ev 0) (ev 3))]]] |}.
-Definition low := EArith [[c 0 1; c 4 (-1); c 3 1]].
-Definition high := EArith [[c 0 1; c 4 1]].
+Definition low := EArith [[[c 0 1; c 4 (-1); c 3 1]]].
+Definition high := EArith [[[c 0 1; c 4 1]]].
 Definition sum_exists hyps := st [SInt] hyps [SInt] [LAtom 0 [v 0; v 1]].
 Definition sum_proof evs := Node (Split (LCmp Eq (ev 0) (en 0))) [
   chain [Replace 0 (Int 0) (EHyp 1); Use (SCase 0 0) [] []] (last (Exact [Int 0] [EHyp 2]));
   Node (Unequal 1) [
-    last (Absurd [c 0 1; c 2 1]);
+    last (Absurd [[c 0 1; c 2 1]]);
     chain [Let (ESub (ev 0) (en 1)); Use (SInd low high) [v 2] evs; Let (EAdd (ev 0) (ev 3));
            Use (SCase 0 1) [v 0; v 4; v 2; v 3] [EHyp 3; low; EHyp 4; EHyp 5]]
       (last (Exact [v 4] [EHyp 6]))]].
@@ -193,12 +193,12 @@ Example sum_ok : prove sum_p [] (sum_exists [LCmp Le (en 0) (ev 0)]) (Some (MInt
 Proof. vm_compute. reflexivity. Qed.
 (** Below 0 there is no sum: without [n >= 0], the law is false. *)
 Example sum_below_zero : prove sum_p [] (sum_exists [LCmp Eq (en 0) (en 0)]) (Some (MInt 0))
-  (sum_proof [EArith [[c 0 1]; [c 0 1]]]) = false.
+  (sum_proof [EArith [[[c 0 1]]; [[c 0 1]]]]) = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (** Forged: going down for ever, below 0, "proves" [0 = 1]. *)
 Example no_lower_bound : prove sum_p [] (st [SInt] [] [] [LCmp Eq (en 0) (en 1)]) (Some (MInt 0))
-  (chain [Let (ESub (ev 0) (en 1)); Use (SInd ESame (EArith [[c 0 1; c 1 1]])) [v 1] []]
+  (chain [Let (ESub (ev 0) (en 1)); Use (SInd ESame (EArith [[[c 0 1; c 1 1]]])) [v 1] []]
     (last (Exact [] [EHyp 1]))) = false.
 Proof. vm_compute. reflexivity. Qed.
 
@@ -223,8 +223,8 @@ Definition pricing : program :=
     rule 0 [cl [Lines] [nil_; v 0; v 0] [];                                 (* 4: append *)
             cl [SData 1; Lines; Lines; Lines] [cons_ (v 0) (v 1); v 2; cons_ (v 0) (v 3)]
                [LAtom 4 [v 1; v 2; v 3]]]] |}.
-Definition always := EArith [[c 0 1]].
-Definition equal := EArith [[c 0 1]; [c 0 1]].
+Definition always := EArith [[[c 0 1]]].
+Definition equal := EArith [[[c 0 1]]; [[c 0 1]]].
 
 Definition shipping_bounded :=
   st [SInt] [] [SInt] [LAtom 1 [v 0; v 1]; LCmp Le (ev 1) (en 5)].
@@ -269,7 +269,7 @@ Definition concat_proof := Node (Cases 0) [
          Use (SCase 3 1) [v 8; v 9; v 7; v 15; v 12] [EHyp 4; EHyp 8]]
     (last (Exact [cons_ (line (v 8) (v 9)) (v 10); v 14; v 15; v 13]
       [EHyp 9; EHyp 10; EHyp 11; EHyp 5;
-       EArith [[c 0 1; c 8 (-1); c 9 1; c 7 (-1)]; [c 0 1; c 8 1; c 9 (-1); c 7 1]]]))].
+       EArith [[[c 0 1; c 8 (-1); c 9 1; c 7 (-1)]]; [[c 0 1; c 8 1; c 9 (-1); c 7 1]]]]))].
 
 Example pricing_ok : prove_all pricing []
   [(shipping_bounded, None, shipping_proof); (vip_gets_ten, None, vip_proof);
@@ -307,7 +307,7 @@ Example later_law : prove pricing [] total_concat (Some (MData 0)) concat_proof 
 Proof. vm_compute. reflexivity. Qed.
 (** [x <= 0] multiplied by -1. *)
 Example negative_part : prove pricing [] (st [SInt] [LCmp Le (ev 0) (en 0)] []
-  [LCmp Ge (ev 0) (en 0)]) None (last (Exact [] [EArith [[c 0 1; c 1 (-1)]]])) = false.
+  [LCmp Ge (ev 0) (en 0)]) None (last (Exact [] [EArith [[[c 0 1; c 1 (-1)]]]])) = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (** ** The hypotheses of the theorems are satisfied: the statements above hold. *)

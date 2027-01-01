@@ -140,8 +140,10 @@ everywhere, and most of the time for nothing. In the French income tax, these fa
 seconds out of 30.
 
 Open: `arith` still multiplies the facts by itself when there are products. Proposed: the author
-gives them, `arith with (a >= 2) * (b >= 3)`. Also proposed: a solver for integers, which
-rounds, with a new rule of the kernel. Today, `arith` does not prove `2 * x != 1`.
+gives them, `arith with (a >= 2) * (b >= 3)`.
+
+`arith` knows that the unknowns are integers: it proves `2 * x != 1`. How it works, and where it
+stops, is in [kernel.md](kernel.md#arithmetic-certificates).
 
 **Counterexamples are not automatic.** A law that is not proved may be false. The agent decides,
 with the facts where the proof stops. It can also ask for the opposite of the law: for

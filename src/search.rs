@@ -1085,7 +1085,7 @@ fn replacement(i: usize, h: &Lit) -> Option<Step> {
     let Expr::Term(value) = isolate(a, b, var)? else { return None };
     // The hypothesis is `k * (x - value) = 0`, where k is 1 or -1.
     let k = poly.terms().find(|(m, _)| **m == [var])?.1;
-    let certificate = |k| vec![times(Used::Hyp(i), k), times(Used::Assumed, 1)];
+    let certificate = |k| vec![vec![times(Used::Hyp(i), k), times(Used::Assumed, 1)]];
     let cs = vec![certificate(-k), certificate(k)];
     Some(Step::Replace { var, value, evidence: Evidence::Arithmetic(cs) })
 }
