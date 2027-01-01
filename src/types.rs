@@ -54,10 +54,10 @@ pub fn check(program: &Program) -> Result<Types, Vec<Diag>> {
 }
 
 /// Checks a query against a program that has already been accepted.
-pub fn check_query(program: &Program, query: &[Literal]) -> Result<Types, Vec<Diag>> {
+pub fn check_query(program: &Program, place: &str, query: &[Literal]) -> Result<Types, Vec<Diag>> {
     let env = declare(program, &mut Vec::new());
     let (mut types, mut diags) = (Types::default(), Vec::new());
-    let mut c = Clauses::new(&env, "query".into());
+    let mut c = Clauses::new(&env, place.into());
     query.iter().for_each(|l| c.literal(l));
     c.finish(&query.iter().collect::<Vec<_>>(), &mut types, &mut diags);
     if diags.is_empty() { Ok(types) } else { Err(diags) }
@@ -66,7 +66,7 @@ pub fn check_query(program: &Program, query: &[Literal]) -> Result<Types, Vec<Di
 // --- Declarations ---
 
 /// Reports the names that appear twice.
-fn unique<'a>(names: impl IntoIterator<Item = &'a Name>, what: &str, diags: &mut Vec<Diag>) {
+pub fn unique<'a>(names: impl IntoIterator<Item = &'a Name>, what: &str, diags: &mut Vec<Diag>) {
     let mut seen: HashMap<&str, Span> = HashMap::new();
     for n in names {
         if let Some(first) = seen.get(n.text.as_str()) {
@@ -114,6 +114,7 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
                 unique(header.params.iter().map(|p| &p.name), "parameter", diags);
                 unique(cases.iter().map(|c| &c.name), "case", diags);
             }
+            Decl::Action { name, .. } => relations.push(name),
             Decl::Given { name, vars, .. } | Decl::Law { name, vars, .. } => {
                 statements.push(name);
                 unique(vars, "variable", diags);
@@ -232,7 +233,7 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
         }
         Decl::Rule { header, cases } => {
             for case in cases {
-                let place = format!("rule {}, case {}", header.name.text, case.name.text);
+                let place = crate::core::place(&header.name.text, &case.name.text);
                 let mut c = Clauses::new(env, place);
                 case.clause.premises.iter().for_each(|l| c.literal(l));
                 c.conclusion(header, &case.clause.conclusion);
@@ -250,7 +251,8 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
             c.statement(vars, clause);
             c.finish(&clause.literals(), types, diags);
         }
-        Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } => {}
+        // The cases of an action are checked as rules: see `action`.
+        Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } | Decl::Action { .. } => {}
     }
 }
 
@@ -659,11 +661,16 @@ impl<'a> Clauses<'a> {
             if matches!(&ty, Ty::Named(n) if symbol(n)) {
                 continue;
             }
+            // After another error, a missing type is usually only a consequence.
+            if has_unknown(&ty) && !self.diags.is_empty() {
+                continue;
+            }
             let constructor = self.env.constructors.get(&text).map(|t| Ty::Named(t.clone()));
             let help = if constructor.as_ref() == Some(&ty) {
                 Some(format!("write `{text}` without quotes"))
             } else {
-                is_bare_symbol(&text).then(|| format!("write `{text}?` for a variable"))
+                (is_bare_symbol(&text) && self.place == "query")
+                    .then(|| format!("write `{text}?` for a variable"))
             };
             let message = match ty {
                 Ty::Unknown(_) => format!("the type of the symbol `{text}` cannot be determined"),
@@ -817,15 +824,16 @@ fn find(e: &Expr, test: &dyn Fn(&ExprKind) -> bool) -> Option<Span> {
     }
 }
 
-fn wildcard(e: &Expr) -> Option<Span> {
+pub fn wildcard(e: &Expr) -> Option<Span> {
     find(e, &|k| matches!(k, ExprKind::Wildcard))
 }
 
-fn not_constant(e: &Expr) -> Option<Span> {
+pub fn not_constant(e: &Expr) -> Option<Span> {
     find(e, &|k| {
         !matches!(
             k,
             ExprKind::Int(_)
+                | ExprKind::Symbol(_)
                 | ExprKind::Constructor(_)
                 | ExprKind::Record(_)
                 | ExprKind::List(_, None)

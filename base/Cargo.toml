@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "The rules and the data of Herbrand, with their versions, in a folder"
 
+[[bin]]
+name = "herbrand"
+path = "src/main.rs"
+
 # The only crate that knows the other two.
 [dependencies]
 herbrand = { path = ".." }

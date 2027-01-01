@@ -1,6 +1,6 @@
 # Handoff
 
-*Updated on 30 December 2026, for the session that takes over.*
+*Updated on 1 January 2027, for the session that takes over.*
 
 The author runs a real rule engine in Prolog, and proving things about it with LPTP
 costs too much effort. That is where Herbrand comes from. When in doubt, go back to
@@ -19,8 +19,9 @@ came from a sentence like that, not from a long answer.
 - The next work is described step by step in [implementation.md](implementation.md).
   Step 1 is done.
 - Proofs are written with tactics, by an agent: [proofs.md](proofs.md). The proofs of
-  promises come after the loading of data, planned in [connectors.md](connectors.md), and
-  before step 2 of the types.
+  promises come before step 2 of the types.
+- Data is written and changed in the language, [actions.md](actions.md), and kept in a folder
+  with its history, [connectors.md](connectors.md). The command is in `base/`.
 - *The Herbrand Book* is in `book/`: the best introduction to the language. Its examples
   are tested.
 - The CI runs `check.sh` in three parts, and skips what already passed with the same

@@ -1,0 +1,114 @@
+# Actions: rules whose conclusions are effects on the data.
+symbol Person
+type Segment = Vip | Standard
+input client(id: Person, segment: Segment)
+input stock(id: Person, left: Nat)
+input visit(id: Person)
+rule spent(c: Person): Nat?
+| only: stock(c, n) -> spent(c) = n + 1
+
+=== valid
+action promote(c: Person)
+| standard: client(c, Standard) -> - client(c, Standard), + client(c, Vip)
+
+# A case can have no condition, and an action can choose its rows.
+=== valid
+action register(c: Person, s: Segment)
+| only: + client(c, s)
+action close(s: Segment)
+| visited: client(c, s), visit(c) -> - visit(c), - client(c, s)
+| other: client(c, s), not visit(c) -> - client(c, s)
+
+# A parameter that one case does not need is not a mistake.
+=== valid
+action sell(c: Person, n: Nat)
+| some: stock(c, left), left > n -> - stock(c, left), + stock(c, left - n)
+| last: stock(c, left) -> - stock(c, left)
+
+# An effect on a list or a record is written like a condition.
+=== valid
+type Line = { qty: Nat, price: Nat }
+input order(id: Person, lines: [Line])
+action add(o: Person, q: Nat)
+| only: order(o, ls) -> - order(o, ls), + order(o, [{ qty: q, price: 1 }, ..ls])
+
+=== error 1: no case uses the parameter `s`
+action register(c: Person, s: Segment)
+| only: + client(c, Vip)
+
+=== error 2: action a, case only: the variable `d` is used only once
+action a(c: Person)
+| only: + visit(c), + visit(d)
+
+=== error 2: action a, case only: a condition does not give a single value to `s`
+action a(c: Person)
+| only: client(c, t), t != s -> + client(c, s)
+
+=== error 2: action a, case only: `_` is ambiguous in an effect
+action a(c: Person)
+| only: - client(c, _)
+
+=== error 2: action a, case only: `spent` is not an `input`
+action a(c: Person)
+| only: + spent(c, 1)
+
+=== error 2: action a, case only: `client` takes 2 arguments, found 1
+action a(c: Person)
+| only: + client(c)
+
+=== error 2: action a, case only: expected a value of type Segment, found Person
+action a(c: Person)
+| only: + client(c, c)
+
+=== error 2: has no value when `not visit(...)` is checked
+action a(c: Person)
+| only: not visit(d), client(c, s) -> - client(c, s), + visit(d)
+
+=== error 3: the case `only` is already declared
+action a(c: Person)
+| only: + visit(c)
+| only: - visit(c)
+
+=== error 1: the relation `visit` is already declared
+action visit(c: Person)
+| only: + visit(c)
+
+=== error 2: the relation `a` is already declared
+action a(c: Person) | only: + visit(c)
+action a(c: Person) | only: - visit(c)
+
+=== error 1: the parameter `c` is already declared
+action a(c: Person, c: Person)
+| only: + visit(c)
+
+=== error 2: expected `+` or `-`, found `visit`
+action a(c: Person)
+| only: client(c, s) -> visit(c)
+
+=== error 2: expected `->`
+action a(c: Person)
+| only: client(c, s)
+
+=== error 1: cannot promise a result
+action a(c: Person): Nat
+| only: + visit(c)
+
+=== error 1: expected `|` and a case of the action
+action a(c: Person)
+
+# The effects are not conditions, and an action is not a relation.
+=== error 2: `promote` is not declared
+action promote(c: Person) | only: + visit(c)
+rule r(c: Person) | only: promote(c) -> r(c)
+
+=== error 1: expected a declaration, found the keyword `change`
+change "x"
+  + visit(c42)
+
+# It is checked with the other declarations, and changes nothing to the proofs.
+=== proved
+given one_stock(c, m, n): stock(c, m), stock(c, n) -> m = n
+action promote(c: Person)
+| standard: client(c, Standard) -> - client(c, Standard), + client(c, Vip)
+law one(c): spent(c) >= 1 -> spent(c) >= 0
+proof auto

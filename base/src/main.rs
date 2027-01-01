@@ -1,20 +1,41 @@
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use herbrand::diag::Diag;
 use herbrand::verify::{LawReport, Mode, Report, Status};
 use herbrand::{check, prolog, query};
 
-const USAGE: &str = "usage:
+use folder::Options;
+
+mod clock;
+mod folder;
+
+const USAGE: &str = r#"usage:
   herbrand check FILE          check the program and its proofs
   herbrand prove FILE LAW      show what is left to prove in one law
   herbrand emit FILE           print the Prolog program
   herbrand query FILE QUERY    answer a query with SWI-Prolog, for example
                                'total([{ qty: q?, price: 10 }]) = 50'
 
+  herbrand new FOLDER FILE     put a program in a folder, which keeps its versions and the data
+  herbrand rules FOLDER FILE   replace the rules
+  herbrand apply FOLDER FILE   apply a file of changes to the data, for example
+                                 change "c42 arrives"
+                                   + client(c42, Vip)
+  herbrand query FOLDER QUERY  the same as with a program, on the data
+  herbrand log FOLDER          show every change
+  herbrand branch FOLDER NAME  start a branch, to try something
+  herbrand merge FOLDER NAME   bring back what a branch has changed
+
   --strict                     refuse what is not proved, instead of a warning
   --explain                    show where each missing proof stops
-  --json                       with `prove`, print the same content as JSON";
+  --json                       with `prove`, print the same content as JSON
+  --branch NAME                in a folder, work on this branch instead of `main`
+  --note TEXT                  with `new` and `rules`, say why
+  --time TIME                  when it happens, instead of now: 2026-03-01T09:30, in UTC
+  --rules-at TIME, --data-at TIME
+                               with `query`, use the rules or the data of this time"#;
 
 /// Answers printed for one query.
 const LIMIT: usize = 10;
@@ -28,7 +49,42 @@ fn main() -> ExitCode {
         args.len() < before
     };
     let (strict, explain, json) = (flag("--strict"), flag("--explain"), flag("--json"));
+    let mut value = |name: &str| {
+        let i = args.iter().position(|a| *a == name)?;
+        // Without a value, the name stays and the command is not understood.
+        (i + 1 < args.len()).then(|| args.drain(i..i + 2).nth(1))?
+    };
+    let options = Options {
+        branch: value("--branch"),
+        note: value("--note"),
+        time: value("--time"),
+        rules_at: value("--rules-at"),
+        data_at: value("--data-at"),
+    };
+    let used = options.used();
+    let allowed = |command: &str, folder: bool| match command {
+        "new" => &["--note", "--time"][..],
+        "rules" => &["--branch", "--note", "--time"],
+        "apply" | "merge" => &["--branch", "--time"],
+        "log" | "branch" => &["--branch"],
+        "query" if folder => &["--branch", "--rules-at", "--data-at"],
+        _ => &[],
+    };
+    if let [command, path, ..] = args.as_slice()
+        && let Some(option) =
+            used.iter().find(|o| !allowed(command, Path::new(path).is_dir()).contains(o))
+    {
+        eprintln!("error: {option} has no meaning here\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
     let (command, path, text) = match args.as_slice() {
+        ["log", path] => return folder::run("log", path, "", &options, strict),
+        [command @ ("new" | "rules" | "apply" | "branch" | "merge"), path, text] => {
+            return folder::run(command, path, text, &options, strict);
+        }
+        ["query", path, text] if Path::new(path).is_dir() => {
+            return folder::run("query", path, text, &options, strict);
+        }
         [command @ ("check" | "emit"), path] => (*command, *path, ""),
         [command @ ("query" | "prove"), path, text] => (*command, *path, *text),
         _ => {

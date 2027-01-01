@@ -23,7 +23,7 @@
 )
 
 // A program of `examples/`, or only the declarations that are named. They are
-// separated by blank lines in the file. `tests/book.rs` checks every example.
+// separated by blank lines in the file. `base/tests/book.rs` checks every example.
 #let code(file, ..names) = {
   let whole = read("examples/" + file + ".herbrand").trim()
   let parts = whole.split("\n\n")
@@ -41,7 +41,7 @@
   })
 }
 
-// Commands and what they print, from `sessions/`: `tests/book.rs` runs them again.
+// Commands and what they print, from `sessions/`: `base/tests/book.rs` runs them again.
 #let session(name) = {
   show regex("(?m)^\\$ .*$"): set text(weight: "bold", fill: ink)
   show regex("(?m)^(error|FALSE)"): set text(weight: "bold", fill: rgb("#B3261E"))

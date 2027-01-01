@@ -40,6 +40,16 @@ impl<'a> Evaluator<'a> {
         self.tuples(world, pred, args, &Fuel::new(20_000))
     }
 
+    /// The same, without a limit: for data that is there, and not for a search.
+    pub fn call_all(
+        &self,
+        world: &World,
+        pred: &str,
+        args: &[Option<Term>],
+    ) -> Res<Vec<Vec<Term>>> {
+        self.tuples(world, pred, args, &Fuel::new(usize::MAX))
+    }
+
     fn tuples(
         &self,
         world: &World,
@@ -50,6 +60,7 @@ impl<'a> Evaluator<'a> {
         fuel.set(fuel.get().checked_sub(1).ok_or(GaveUp)?);
         let p = &self.program.preds[pred];
         let mut out: Vec<Vec<Term>> = Vec::new();
+        let mut seen = BTreeSet::new();
         if p.kind == Kind::Input {
             let table = world.get(pred).into_iter();
             return Ok(table.flat_map(|t| t.agreeing(args)).cloned().collect());
@@ -64,7 +75,7 @@ impl<'a> Evaluator<'a> {
             for v in self.solve(world, &c.conditions(), values, fuel)? {
                 let tuple: Option<Vec<Term>> = c.head.iter().map(|h| value(h, &v)).collect();
                 let tuple = tuple.expect("the static checks give a value to each argument");
-                if agrees(args, &tuple) && !out.contains(&tuple) {
+                if agrees(args, &tuple) && seen.insert(tuple.clone()) {
                     out.push(tuple);
                 }
             }

@@ -22,6 +22,7 @@ pub enum Decl {
     Rule { header: Header, cases: Vec<Case> },
     Given { name: Name, vars: Vec<Name>, clause: Clause },
     Law { name: Name, vars: Vec<Name>, clause: Clause, proof: LawProof },
+    Action { name: Name, params: Vec<Param>, cases: Vec<ActionCase> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +62,43 @@ pub struct ResultType {
 pub struct Case {
     pub name: Name,
     pub clause: Clause,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionCase {
+    pub name: Name,
+    pub premises: Vec<Literal>,
+    pub effects: Vec<Effect>,
+}
+
+/// `+ client(c, Vip)` or `- client(c, Vip)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effect {
+    pub add: bool,
+    pub atom: Atom,
+}
+
+/// A named group of effects, applied together. It is not a part of a program.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub name: String,
+    pub span: Span,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    Effect(Effect),
+    /// Runs an action.
+    Call(Atom),
+}
+
+impl Item {
+    pub fn atom(&self) -> &Atom {
+        match self {
+            Item::Effect(Effect { atom, .. }) | Item::Call(atom) => atom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

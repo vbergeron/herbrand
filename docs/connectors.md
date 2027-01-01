@@ -14,7 +14,8 @@ Status: **proposed**, except this, **decided** by the owner:
   version is in `src/data.rs`.
 
 A connector gives the rows of the `input` relations: customers, orders, prices. From Rust,
-`query` runs on them. The command `herbrand query` cannot load any yet.
+`query` runs on them. The command keeps them in a folder, and changes them
+as described in [actions.md](actions.md).
 
 ## What the language requires
 
@@ -281,9 +282,6 @@ before, and `limit` would then show different ones.
 
 Proposed for later: a SWI-Prolog that stays open, for a service with many questions.
 
-To do: the command `herbrand query` on a folder, with a time for the data and one for the rules.
-It first needs a way to load rows: see [below](#where-a-connection-is-described).
-
 Rejected:
 
 | Option | Why |
@@ -300,6 +298,10 @@ judge of each proof, it would replace the comparison by hand between the two ker
 **Open.**
 
 ## Where a connection is described
+
+**Not followed for now.** The owner preferred to write data in the language itself: see
+[actions.md](actions.md). What follows, until "Names in a query", stays as an idea for sources that
+cannot write changes, such as a large database.
 
 **Proposed: outside the program.** The program says `input client(id: Person, segment:
 Segment)`, and nothing about files or addresses. The same rules then run on test data and on
@@ -430,9 +432,9 @@ error: this question needs the rows of `client`
 | 0b | Commits, branches, merges and time, in memory, in `history/` | Done: random histories in `history/tests` |
 | 1 | The error above | Done: `tests/world.rs` |
 | 2 | Symbols in queries and answers | Done: an answer can be pasted into the next question |
-| 3 | A folder, with the types checked | Each wrong kind of value is a test, with its file and line |
+| 3 | Rows written in the language, with the types checked | Done: [actions.md](actions.md), `base/tests/command.rs` |
 | 4 | Each `given` checked, in Rust | Done, with a lookup by column, and only what changes |
-| 4b | "As of" in `query` | Done from Rust. The command needs a history on disk |
+| 4b | "As of" in `query` | Done: `--data-at` and `--rules-at` |
 | 5 | Another program | Tests with connectors that stop early, lie about `end`, or answer nonsense |
 | 6 | An example connector for a real source, and a chapter of the book | It runs on the owner's data |
 
@@ -441,14 +443,13 @@ building anything for speed.
 
 ## Not planned
 
-- Writing data. Rules derive, and do not modify: see `action` in [roadmap.md](roadmap.md).
 - Being told when the data changes. A load is a picture; load again, and commit.
 - Dates, decimals and text. A connector must turn a price into cents, and a date into an
   integer, until these types exist.
 
 ## To decide
 
-1. Is the connection described outside the program?
-2. Does one wrong row refuse the whole load?
-3. Which source comes first: PostgreSQL, files, or the facts of an existing Prolog
-   program? It decides step 6, and whether `lookup` is urgent.
+Which source comes after files of changes: PostgreSQL, or the facts of an existing Prolog
+program? It decides step 6, and whether `lookup` is urgent.
+
+Decided since: a wrong value in a file of changes refuses the whole file.

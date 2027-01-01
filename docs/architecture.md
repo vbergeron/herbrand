@@ -21,6 +21,7 @@ Checking needs no Prolog installation. Running does.
 | `search`, `linear` | Finds proofs and arithmetic certificates | no |
 | `verify` | States the promises and runs the proofs | yes |
 | `data` | Values from outside, checked against the types | yes |
+| `action` | Actions and changes: what they do to the rows | yes |
 | `rules` | A program with its data, and the questions about them | yes |
 | `eval` | Reference evaluator and counterexamples | to check data only |
 | `prolog` | Emitter, and the printer of answers | to execute only |
@@ -44,7 +45,7 @@ to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs
 
 The crate `history/` keeps versions of data. It knows nothing about the language: see
 [connectors.md](connectors.md#history). The crate `base/` is the only one that uses both: it keeps the
-rules and the data in a folder, and asks SWI-Prolog.
+rules and the data in a folder, and asks SWI-Prolog. The command `herbrand` is there too.
 
 ## Emitted Prolog
 

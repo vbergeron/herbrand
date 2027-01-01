@@ -72,7 +72,9 @@ program, to load in your own.
 | [formal/](formal/README.md) | The rules of the kernel, proved correct in Rocq |
 | [docs/proofs.md](docs/proofs.md) | Proofs written with tactics, by a person or an agent |
 | [book/](book/README.md) | *The Herbrand Book*: start here if you do not know logic |
-| [docs/connectors.md](docs/connectors.md) | Proposed: how data is loaded |
+| [docs/actions.md](docs/actions.md) | How data is written and changed: actions and changes |
+| [docs/connectors.md](docs/connectors.md) | How data is checked, kept with its history, and read |
+| [docs/versions.md](docs/versions.md) | Versions of the rules, next to those of the data |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones and exit criteria |
 | [docs/decisions.md](docs/decisions.md) | Choices made, reasons, open questions |
 

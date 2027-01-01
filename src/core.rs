@@ -55,6 +55,14 @@ pub fn naturals(vars: &[Var]) -> impl Iterator<Item = Lit> {
 pub const NIL: &str = "nil";
 pub const CONS: &str = "cons";
 
+/// Names one case in a message. The cases of an action are relations of their own.
+pub fn place(pred: &str, case: &str) -> String {
+    match pred.split_once('.') {
+        Some((action, _)) => format!("action {action}, case {case}"),
+        None => format!("rule {pred}, case {case}"),
+    }
+}
+
 /// A symbol always has its quotes in a term, so it is never a constructor. They are shown
 /// only when a query needs them.
 pub fn show_symbol(name: &str) -> &str {
@@ -146,6 +154,10 @@ pub enum Kind {
     Input,
     Fact,
     Rule,
+    /// One case of an `action`, with what it is given, then the values in its effects.
+    Action {
+        inputs: usize,
+    },
     /// List concatenation, one relation for each type of element.
     Append,
 }
@@ -173,6 +185,9 @@ pub struct Pred {
 impl Pred {
     /// Number of arguments, without the result.
     pub fn inputs(&self) -> usize {
+        if let Kind::Action { inputs } = self.kind {
+            return inputs;
+        }
         self.params.len() - usize::from(self.promise != Promise::None)
     }
 }

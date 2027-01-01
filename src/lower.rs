@@ -51,7 +51,7 @@ pub fn lower(source: &ast::Program, types: &Types) -> Program {
                 let pred = Pred { kind, span: header.name.span, params, promise, clauses: vec![] };
                 program.preds.insert(header.name.text.clone(), pred);
             }
-            Decl::Given { .. } | Decl::Law { .. } => {}
+            Decl::Given { .. } | Decl::Law { .. } | Decl::Action { .. } => {}
         }
     }
     for decl in &source.decls {

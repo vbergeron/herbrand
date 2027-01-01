@@ -1,5 +1,6 @@
 //! Herbrand: a small typed logic language for business rules.
 
+pub mod action;
 pub mod ast;
 pub mod core;
 pub mod data;

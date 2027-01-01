@@ -21,9 +21,9 @@ Done when:
 
 All three are tests: `tests/cases` and `tests/fuzz.rs`.
 
-## Now: loading data, then promises and types
+## Now: the book, then promises and types
 
-First, M3 below, moved forward by the owner. Then the proofs of promises, the last step of
+M3 below was moved forward by the owner, and is done. Next come the second edition of the book, the proofs of promises, the last step of
 [proofs.md](proofs.md), and the type system, specified in [types.md](types.md), planned in [implementation.md](implementation.md).
 Laws can be proved this way already; the promises of the rules cannot yet. Real rules can
 be tried now, and will order the rest.
@@ -34,13 +34,11 @@ Port 5 to 10 representative predicates from an existing cut-free Prolog rule
 base, and prove one theorem that matters there. Record everything the language
 rejects without good reason. This is the real test of the design.
 
-## M3. Loading data
+## M3. Loading data (done)
 
-The plan is proposed in [connectors.md](connectors.md).
-
-Check input types and `given` hypotheses on load, and report the offending
-tuples. Until then, `query` runs without data: only `emit` can be combined with
-facts, loaded by hand in Prolog.
+Done: [actions.md](actions.md) describes how data is written and changed, and
+[connectors.md](connectors.md) how it is checked, kept and read. Other sources, such as a
+database, are left for later.
 
 ## M4. Hierarchies and graphs
 
@@ -55,7 +53,7 @@ version of that search exists: it explains the laws that fail.
 
 ## Later
 
-- `action`: state changes limited to a declared `scope`
+- The proof that an `action` keeps each `given`: see [actions.md](actions.md)
 - Dates, decimals, text and aggregates over relations
 - Modules
 - Comparing the meaning of two versions of a program

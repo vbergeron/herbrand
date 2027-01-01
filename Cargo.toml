@@ -1,5 +1,7 @@
 [workspace]
 members = ["base", "history"]
+# The command is in `base/`: `cargo run` finds it there.
+default-members = [".", "base", "history"]
 
 [package]
 name = "herbrand"

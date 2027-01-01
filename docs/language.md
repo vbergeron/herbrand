@@ -106,6 +106,18 @@ The result type states a promise, and the compiler derives the obligations:
 
 The functional notation is still a relation: `f(x) = y` can be queried for `x`.
 
+## Actions
+
+```
+action promote(c: Person)
+| enough: client(c, Standard), points(c, n), n >= 100
+       -> - client(c, Standard), + client(c, Vip)
+```
+
+A rule with effects: `+ row` adds a row to an `input`, `- row` removes one. An action runs in a
+`change`, which is written in another file and applied with `herbrand apply`. Both are described
+in [actions.md](actions.md).
+
 ## Hypotheses and laws
 
 ```
@@ -183,9 +195,11 @@ decl     = "symbol" Upper
          | "fact"  header { "|" conclusion }
          | "input" lower "(" params ")"
          | "rule"  header { "|" lower ":" clause }
+         | "action" lower "(" params ")" { "|" lower ":" [ literals "->" ] effects }
          | "given" lower "(" vars ")" ":" clause
          | "law" lower "(" vars ")" ":" clause [ "proof" script ]
          | "admit" "law" lower "(" vars ")" ":" clause ;
+effects  = effect { "," effect } ;   effect = ( "+" | "-" ) atom ;
 header   = lower "(" params ")" [ ":" type [ "?" ] ] ;
 params   = param { "," param } ;     param = lower ":" type ;
 type     = Upper | "[" type "]" ;
@@ -200,6 +214,9 @@ branch   = lower [ "with" lower "=" lower { "," lower "=" lower } ] | expr ;
 tactic   = "induction" expr | "cases" expr | "split" literal | "have" literal
          | "use" lower [ "." lower ] "(" exprs ")" | "compute" | "auto" | "?" ;
 ```
+
+A file of changes is `{ "change" text { effect | atom } }`, with one effect or action on each
+line. Its values are written as in a query.
 
 A query is `literals`, where a variable is `lower "?"` and a symbol is `lower` or a text between
 double quotes.
