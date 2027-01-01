@@ -123,11 +123,12 @@ The proof says how to look at the question. `compute` replaces `to_pay` by its d
 the amount, plus the shipping. Then `cases shipping(a)` looks at the three ways in which `a`
 can get its shipping cost.
 
-- If `a` has free shipping, it is at least 50, and `b` is even larger. Nothing remains to be
-  said: this case closes by itself, so it is not written.
+- If `a` has free shipping, it is at least 50, and `b` is even larger. Only numbers remain:
+  `arith` is enough.
 - In the two other cases, one must also look at the shipping of `b`.
 
-Everything else is arithmetic, and the computer does it alone.
+Each branch ends with a word that says why it is finished: `exact` when the goal is already
+among the facts, `arith` when it follows from the numbers.
 
 #session("shop-check")
 

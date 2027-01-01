@@ -252,8 +252,21 @@ impl Writer {
                 _ => "compute\n ".into(),
             };
         }
-        out + self.pick(&["auto", "compute"])
+        let last = self.pick(&["auto", "exact", "absurd", "arith"]);
+        // Nothing closes by itself: a case analysis needs its two or more branches.
+        if out.contains("split") && self.0.below(2) == 0 {
+            let close = self.pick(&["auto", "exact", "absurd", "arith"]);
+            return format!("{}| yes: {last}\n | no: {close}", split_last(&out));
+        }
+        out + last
     }
+}
+
+/// The tactics up to the last `split`.
+fn split_last(script: &str) -> String {
+    let at = script.rfind("split").expect("checked by the caller");
+    let end = script[at..].find('\n').map_or(script.len(), |i| at + i);
+    format!("{}\n ", &script[..end])
 }
 
 fn fuzz(seed: u64, count: usize, on_derivations: bool) {

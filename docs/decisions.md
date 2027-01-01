@@ -43,6 +43,7 @@ guiding reference, especially on removing control from the logic.
 | Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
 | A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
 | A `[Nat]` is accepted as an `[Int]`; not implemented yet | Nothing is lost: a value has one shape, and a condition is a relation on it. See `docs/types.md` |
+| No branch of a proof closes by itself: it ends with `exact`, `absurd`, `arith` or `auto` | Tactics must be explicit. Calling the solver everywhere cost more than the proofs |
 | An agent writes proofs with tactics, instead of a more and more complex search; see `docs/proofs.md` | It chooses ideas and lemmas better than heuristics, and the kernel checks everything |
 | A law without a proof is a warning, or an error in strict mode; the search runs on it only with `proof auto` | What is proved, and how, can be read in the file; nothing depends on a hidden heuristic |
 | Facts are named in a proof by what they say, not by a number | A proof stays readable, and valid when a premise is added |

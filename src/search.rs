@@ -191,6 +191,8 @@ pub(crate) enum Task {
 pub(crate) type Holes = HashMap<usize, Term>;
 
 pub(crate) struct Search<'a> {
+    /// Without it, a comparison must be among the facts.
+    pub(crate) arithmetic: bool,
     kernel: &'a Kernel,
     /// The theorems that may be used.
     theorems: Vec<TheoremId>,
@@ -229,6 +231,7 @@ impl<'a> Search<'a> {
             .collect();
         Search {
             kernel,
+            arithmetic: true,
             theorems,
             totality: total,
             recursive,
@@ -631,7 +634,8 @@ impl<'a> Search<'a> {
         let witness: Vec<Term> =
             s.existentials().iter().map(|(e, _)| resolve(&Term::Var(*e), &holes)).collect();
         let f = |v: usize| resolve(&Term::Var(v), &holes);
-        let evidence = s.goals().iter().map(|g| evidence(s, &g.map(&f))).collect::<Option<_>>()?;
+        let evidence =
+            s.goals().iter().map(|g| self.evidence(s, &g.map(&f))).collect::<Option<_>>()?;
         let step = Step::Exact { witness, evidence };
         let mut line = line;
         for note in self.notes(&line.sequent, &step).ok()? {
@@ -676,7 +680,7 @@ impl<'a> Search<'a> {
                 let instance = instance.iter().map(|t| t.map(&f)).collect();
                 let evidence = body
                     .iter()
-                    .map(|l| evidence(&line.sequent, &l.map(&f)))
+                    .map(|l| self.evidence(&line.sequent, &l.map(&f)))
                     .collect::<Option<_>>()?;
                 let source = Source::Clause(pred, case);
                 self.extend(&mut line, Step::Use { source, instance, evidence })?;
@@ -815,7 +819,7 @@ impl<'a> Search<'a> {
             }
             _ if !open.is_empty() => None,
             _ => {
-                if evidence(&line.sequent, &lit).is_some() {
+                if self.evidence(&line.sequent, &lit).is_some() {
                     return self.achieve(line, holes, tasks);
                 }
                 // The opposite of a goal is already assumed when it is checked.
@@ -887,7 +891,22 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// Why a literal without holes holds.
+    pub(crate) fn evidence(&self, s: &Sequent, l: &Lit) -> Option<Evidence> {
+        match l {
+            Lit::Cmp(..) if !self.arithmetic && !s.hyps().contains(l) => {
+                let names = Definitions::new(s.hyps());
+                let expand = |p| names.as_ref().map_or(Some(Poly::clone(&p)), |d| d.expand(p));
+                linear::stated(s.hyps(), l, &expand)
+            }
+            _ => evidence(s, l),
+        }
+    }
+
     fn idea(&mut self, line: &Line, step: Step) {
+        if !self.arithmetic {
+            return;
+        }
         let s = &line.sequent;
         if let Step::Split(l) = &step {
             let decided = evidence(s, l).is_some() || evidence(s, &l.negated()).is_some();
@@ -983,6 +1002,11 @@ impl<'a> Search<'a> {
     }
 }
 
+/// An equality between integers, to apply.
+pub(crate) fn equality(hyps: &[Lit]) -> Option<Step> {
+    hyps.iter().enumerate().find_map(|(i, h)| replacement(i, h)).or_else(|| same_integer(hyps))
+}
+
 /// A contradiction, or an equality to apply.
 pub(crate) fn immediate(s: &Sequent) -> Option<Step> {
     let hyps = s.hyps();
@@ -999,13 +1023,7 @@ pub(crate) fn immediate(s: &Sequent) -> Option<Step> {
             _ => {}
         }
     }
-    if let Some(step) = hyps.iter().enumerate().find_map(|(i, h)| replacement(i, h)) {
-        return Some(step);
-    }
-    if let Some(step) = same_integer(hyps) {
-        return Some(step);
-    }
-    linear::absurd(hyps).map(Step::Absurd)
+    equality(hyps).or_else(|| linear::absurd(hyps).map(Step::Absurd))
 }
 
 /// The name of the theorem that says that a function has at most one result.
@@ -1087,7 +1105,9 @@ impl Definitions {
             let Lit::Cmp(Cmp::Eq, a, b) = h else { continue };
             h.vars(&mut out.met);
             let p = out.expand(Poly::of(a)?.add_scaled(&Poly::of(b)?, -1)?)?;
-            let alone = p.terms().filter(|(m, k)| m.len() == 1 && k.abs() == 1);
+            // A definition does not contain what it defines: not `x + x * y = 3`.
+            let once = |x: usize| p.terms().filter(|(m, _)| m.contains(&x)).count() == 1;
+            let alone = p.terms().filter(|(m, k)| m.len() == 1 && k.abs() == 1 && once(m[0]));
             let Some((x, k)) = alone.map(|(m, k)| (m[0], k)).last() else { continue };
             // `k * x + rest = 0`, where k is 1 or -1.
             let value = Poly::default().add_scaled(&p.add_scaled(&variable(x), -k)?, -k)?;
@@ -1100,7 +1120,7 @@ impl Definitions {
     }
 
     /// Without the variables that have a definition.
-    fn expand(&self, p: Poly) -> Option<Poly> {
+    pub(crate) fn expand(&self, p: Poly) -> Option<Poly> {
         self.values.iter().try_fold(p, |p, (x, value)| replace(p, *x, value))
     }
 
@@ -1115,11 +1135,34 @@ fn variable(v: usize) -> Poly {
     Poly::of(&Expr::var(v)).expect("a variable is a polynomial")
 }
 
+/// Also inside the products, unless they become too large.
 fn replace(p: Poly, x: usize, value: &Poly) -> Option<Poly> {
+    if let Some(all) = replace_all(p.clone(), x, value) {
+        return Some(all);
+    }
     let k = p.terms().find(|(m, _)| **m == [x]).map(|(_, k)| k);
     match k {
         Some(k) => p.add_scaled(&variable(x), -k)?.add_scaled(value, k),
         None => Some(p),
+    }
+}
+
+/// The longest sum, and the longest product, that are still worth comparing.
+const MAX_TERMS: usize = 60;
+const MAX_DEGREE: usize = 6;
+
+fn replace_all(mut p: Poly, x: usize, value: &Poly) -> Option<Poly> {
+    // `value` does not contain `x`: each round removes one of them.
+    loop {
+        if p.terms().count() > MAX_TERMS || p.terms().any(|(m, _)| m.len() > MAX_DEGREE) {
+            return None;
+        }
+        let found = p.terms().find(|(m, _)| m.contains(&x)).map(|(m, k)| (m.clone(), k));
+        let Some((m, k)) = found else { return Some(p) };
+        let mut rest = m.clone();
+        rest.remove(m.iter().position(|v| *v == x)?);
+        let new = value.times(&Poly::monomial(&rest))?;
+        p = p.add_scaled(&Poly::monomial(&m), -k)?.add_scaled(&new, k)?;
     }
 }
 
@@ -1138,7 +1181,7 @@ fn same_integer(hyps: &[Lit]) -> Option<Step> {
             }
         };
         let equal = Lit::equal(&Ty::Int, Term::Var(v), value.clone());
-        if let Some(evidence) = linear::entails(hyps, &equal) {
+        if let Some(evidence) = linear::equal(hyps, &equal) {
             return Some(Step::Replace { var: v, value, evidence });
         }
     }

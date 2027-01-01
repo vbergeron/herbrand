@@ -25,6 +25,7 @@ law vip_gets_ten(c):
   client(c, Vip) -> discount(c) = 10
 proof
   use discount.vip(c)
+  exact
 ```
 
 ## Why

@@ -7,6 +7,7 @@ use super::{Node, Runner};
 use crate::core::*;
 use crate::kernel::Measure;
 use crate::kernel::arith::Poly;
+use crate::linear;
 use crate::search::isolate;
 
 pub(super) struct View<'a> {
@@ -193,8 +194,8 @@ impl<'a> Runner<'a> {
         let trivial = |l: &Lit| match l {
             Lit::Eq(a, b) => a == b,
             Lit::Cmp(_, a, b) => {
-                a == b
-                    || l.var_set().is_empty()
+                // A false one is the reason why the branch is impossible.
+                l.var_set().is_empty() && linear::stated(&[], l, &Some).is_some()
                     || Poly::of(a).is_some() && Poly::of(a) == Poly::of(b)
             }
             _ => false,

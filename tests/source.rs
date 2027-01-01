@@ -75,13 +75,17 @@ proof auto
 law a(l): len(l) + 1 >= 1
 proof
   use z(l)
+  arith
 law m(a, b): len(a ++ b) = len(a) + len(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [_, ..r]:
     use m(r, b)
-    compute";
+    compute
+    arith";
     let set = split(source).unwrap();
     let joined = join(&set);
     let names: Vec<&str> =

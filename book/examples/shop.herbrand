@@ -36,24 +36,40 @@ law fair(a, b):
 proof
   compute
   cases shipping(a)
-  | close: cases shipping(b)
-  | full: cases shipping(b)
+  | free: arith
+  | close:
+    cases shipping(b)
+    | free: exact
+    | close: exact
+    | full: arith
+  | full:
+    cases shipping(b)
+    | free: arith
+    | close: arith
+    | full: exact
 
 law shipping_bounded(t):
   shipping(t) <= 5
 proof
   cases shipping(t)
+  | free: exact
+  | close: exact
+  | full: exact
 
 law vip_gets_ten(c):
   client(c, Vip) -> discount(c) = 10
 proof
   use discount.vip(c)
+  exact
 
 law total_concat(a, b):
   total(a ++ b) = total(a) + total(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [x, ..r]:
     use total_concat(r, b)
     compute
+    exact

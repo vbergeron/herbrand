@@ -54,6 +54,7 @@ proof
   use jump(20)
   use jump(40)
   use g(60)
+  arith
 
 # Some data satisfies this one, but nothing shows it: without data, `i(Red)` is missing.
 === unproved: the hypothesis g does not hold without data

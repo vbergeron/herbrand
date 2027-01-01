@@ -338,24 +338,37 @@ law compensation_capped(k, n):
   compensation(k) = n -> n <= 600
 proof
   cases compensation(k)
-  | delayed: use delay_range(band_of(k), l, n)
-  | cancelled: use full_or_half_most(k, n)
-  | denied: use full_or_half_most(k, n)
+  | delayed:
+    use delay_range(band_of(k), l, n)
+    exact
+  | cancelled:
+    use full_or_half_most(k, n)
+    exact
+  | denied:
+    use full_or_half_most(k, n)
+    exact
+  | nothing: exact
 
 law only_protected(k, n):
   incident(k, _), compensation(k) = n, n > 0 -> protected(k)
 proof
   split protected(k)
-  cases compensation(k)
-  | delayed:
-    use refusal.scope(k, NotProtected)
-    use refused.only(k)
-  | cancelled:
-    use refusal.scope(k, NotProtected)
-    use refused.only(k)
-  | denied:
-    use refusal.scope(k, NotProtected)
-    use refused.only(k)
+  | yes: exact
+  | no:
+    cases compensation(k)
+    | delayed:
+      use refusal.scope(k, NotProtected)
+      use refused.only(k)
+      absurd
+    | cancelled:
+      use refusal.scope(k, NotProtected)
+      use refused.only(k)
+      absurd
+    | denied:
+      use refusal.scope(k, NotProtected)
+      use refused.only(k)
+      absurd
+    | nothing: arith
 
 law excuse_for_cancellation(k):
   incident(k, Cancelled), excused(k) -> compensation(k) = 0
@@ -373,15 +386,34 @@ proof
   | nothing:
     cases refused(k)
     cases refusal(k, x1)
-    | on_time: use one_event(k, Denied, Delayed)
-    | delay: use one_event(k, Denied, Delayed)
-    | cancelled: use one_event(k, Denied, Cancelled)
-    | warned: use one_event(k, Denied, Cancelled)
-    | volunteer: use one_boarding(k, Refused, Volunteer)
-    | justified: use one_boarding(k, Refused, Justified)
-  | delayed: use one_event(k, Denied, Delayed)
-  | cancelled: use full_or_half_least(k, n)
-  | denied: use full_or_half_least(k, n)
+    | on_time:
+      use one_event(k, Denied, Delayed)
+      absurd
+    | delay:
+      use one_event(k, Denied, Delayed)
+      absurd
+    | cancelled:
+      use one_event(k, Denied, Cancelled)
+      absurd
+    | warned:
+      use one_event(k, Denied, Cancelled)
+      absurd
+    | volunteer:
+      use one_boarding(k, Refused, Volunteer)
+      absurd
+    | justified:
+      use one_boarding(k, Refused, Justified)
+      absurd
+    | scope: absurd
+  | delayed:
+    use one_event(k, Denied, Delayed)
+    absurd
+  | cancelled:
+    use full_or_half_least(k, n)
+    exact
+  | denied:
+    use full_or_half_least(k, n)
+    exact
 
 -- McDonagh, C-12/11: whatever the cause, and even when nothing else is owed.
 law care_has_no_excuse(k):

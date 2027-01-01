@@ -224,10 +224,12 @@ law more_income(y, r, s, p):
   r <= s -> scale_200(y, r, p) <= scale_200(y, s, p)
 proof
   compute
+  have 2 * r <= 2 * s
   use above_grows(2 * r, 2 * s, p * first(y))
   use above_grows(2 * r, 2 * s, p * second(y))
   use above_grows(2 * r, 2 * s, p * third(y))
   use above_grows(2 * r, 2 * s, p * fourth(y))
+  arith
 
 law more_parts(y, r, p, q):
   p <= q -> scale_200(y, r, q) <= scale_200(y, r, p)
@@ -235,16 +237,26 @@ proof
   cases y
   | Income2024:
     compute
+    have 11497 * p <= 11497 * q
     use above_falls(2 * r, p * 11497, q * 11497)
+    have 29315 * p <= 29315 * q
     use above_falls(2 * r, p * 29315, q * 29315)
+    have 83823 * p <= 83823 * q
     use above_falls(2 * r, p * 83823, q * 83823)
+    have 180294 * p <= 180294 * q
     use above_falls(2 * r, p * 180294, q * 180294)
+    arith
   | Income2025:
     compute
+    have 11600 * p <= 11600 * q
     use above_falls(2 * r, p * 11600, q * 11600)
+    have 29579 * p <= 29579 * q
     use above_falls(2 * r, p * 29579, q * 29579)
+    have 84577 * p <= 84577 * q
     use above_falls(2 * r, p * 84577, q * 84577)
+    have 181917 * p <= 181917 * q
     use above_falls(2 * r, p * 181917, q * 181917)
+    arith
 
 -- Two people never pay more together than apart, before the rebate. After it, they can.
 law together(y, r, s, p, q):
@@ -255,6 +267,7 @@ proof
   use above_together(2 * r, p * second(y), 2 * s, q * second(y))
   use above_together(2 * r, p * third(y), 2 * s, q * third(y))
   use above_together(2 * r, p * fourth(y), 2 * s, q * fourth(y))
+  arith
 
 law same_twice(y, r, p):
   scale_200(y, 2 * r, 2 * p) = 2 * scale_200(y, r, p)
@@ -264,6 +277,7 @@ proof
   use above_twice(2 * r, p * second(y))
   use above_twice(2 * r, p * third(y))
   use above_twice(2 * r, p * fourth(y))
+  exact
 
 law at_most_45(y, r, p):
   scale_200(y, r, p) <= 90 * r
@@ -273,6 +287,7 @@ proof
   use above_at_most(2 * r, p * second(y))
   use above_at_most(2 * r, p * third(y))
   use above_at_most(2 * r, p * fourth(y))
+  arith
 
 law children_help(y, s, n, r):
   family_200(y, s, n, r) <= scale_200(y, r, adults(s))
@@ -281,6 +296,7 @@ proof
   use more_parts(y, r, adults(s), adults(s) + more(s, n))
   use above_at_most(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n)))
   use larger_least(scale_200(y, r, adults(s) + more(s, n)), above(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n))), scale_200(y, r, adults(s)))
+  exact
 
 law help_is_limited(y, s, n, r):
   scale_200(y, r, adults(s)) <= family_200(y, s, n, r) + 200 * most(y, s, more(s, n))
@@ -288,6 +304,7 @@ proof
   compute
   use above_gives_back(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n)))
   use larger_second(scale_200(y, r, adults(s) + more(s, n)), above(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n))))
+  arith
 
 law never_small(t):
   collected(t) > 0 -> collected(t) >= 61

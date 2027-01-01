@@ -26,19 +26,27 @@ law shipping_bounded(t):
   shipping(t) <= 5
 proof
   split t >= 50
-  | yes: compute
-  | no: compute
+  | yes:
+    compute
+    exact
+  | no:
+    compute
+    exact
 
 law vip_gets_ten(c):
   client(c, Vip) -> discount(c) = 10
 proof
   use discount.vip(c)
+  exact
 
 law total_concat(a, b):
   total(a ++ b) = total(a) + total(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [x, ..r]:
     use total_concat(r, b)
     compute
+    exact

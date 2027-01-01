@@ -47,7 +47,10 @@ proof
   induction even(n)
   | zero:
     split even(1)
-    cases even(1)
+    | yes:
+      cases even(1)
+      arith
+    | no: exact
   | next with n = m: ?
 
 admit law small(t): shipping(t) <= 5

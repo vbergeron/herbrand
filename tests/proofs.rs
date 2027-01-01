@@ -56,6 +56,7 @@ law one(n): n * n >= 0 -> n * n > -1 proof auto
 law two(n): n * n > -5, shipping(n) = 5 -> n * n + 5 >= shipping(n)
 proof
   split n >= 50
+  | yes: auto
   | no: auto
 law three(n): shipping(n) >= 0 proof auto",
     );

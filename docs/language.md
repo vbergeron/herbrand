@@ -128,10 +128,13 @@ law total_concat(a, b):
   total(a ++ b) = total(a) + total(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [x, ..r]:
     use total_concat(r, b)
     compute
+    arith
 
 admit law discount_bounded(c, d):
   discount(c) = d -> d <= 10

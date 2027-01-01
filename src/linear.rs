@@ -103,12 +103,13 @@ struct Known {
     part: Part,
 }
 
+fn known((used, l): (Used, &Lit)) -> Option<Known> {
+    Some(Known { constraint: constraint(l)?, part: times(used, 1) })
+}
+
 /// A combination of the literals that has no solution.
 fn refute(lits: &[(Used, &Lit)]) -> Option<Certificate> {
-    let mut known: Vec<Known> = lits
-        .iter()
-        .filter_map(|(used, l)| Some(Known { constraint: constraint(l)?, part: times(*used, 1) }))
-        .collect();
+    let mut known: Vec<Known> = lits.iter().copied().filter_map(known).collect();
     eliminate(&known).or_else(|| {
         // Products cost more: only when there are some, and nothing else works.
         let before = known.len();
@@ -271,6 +272,47 @@ fn numbered(hyps: &[Lit]) -> impl Iterator<Item = (Used, &Lit)> {
     hyps.iter().enumerate().map(|(i, h)| (Used::Hyp(i), h))
 }
 
+/// The same as [`absurd`], without products: cheap enough to ask about each case of a rule.
+pub fn impossible(hyps: &[Lit]) -> Option<Certificate> {
+    eliminate(&numbered(hyps).filter_map(known).collect::<Vec<_>>())
+}
+
+/// Shows a comparison from the equalities of the hypotheses only.
+pub fn equal(hyps: &[Lit], goal: &Lit) -> Option<Evidence> {
+    let equalities = numbered(hyps).filter(|(_, l)| matches!(l, Lit::Cmp(Cmp::Eq, ..)));
+    show(&equalities.collect::<Vec<_>>(), goal)
+}
+
+/// Shows a comparison without reasoning: a hypothesis says the same thing, perhaps in another
+/// order, or it is about known numbers. `expand` replaces the names by their values.
+pub fn stated(hyps: &[Lit], goal: &Lit, expand: &dyn Fn(Poly) -> Option<Poly>) -> Option<Evidence> {
+    let mut used: Vec<(Used, &Lit)> =
+        numbered(hyps).filter(|(_, l)| matches!(l, Lit::Cmp(Cmp::Eq, ..))).collect();
+    if let Some(wanted) = constraint(goal) {
+        let value = expand(wanted.poly)?;
+        if let Some(n) = value.as_constant() {
+            // Facts that contradict each other do not count.
+            if n > 0 || wanted.equality && n != 0 {
+                return None;
+            }
+        } else {
+            let opposite = Poly::default().add_scaled(&value, -1)?;
+            let same = |l: &Lit| {
+                constraint(l).filter(|c| c.equality == wanted.equality).is_some_and(|c| {
+                    let found = expand(c.poly);
+                    found.as_ref() == Some(&value)
+                        || wanted.equality && found.as_ref() == Some(&opposite)
+                })
+            };
+            let hyp = numbered(hyps).find(|(_, l)| same(l))?;
+            if !wanted.equality {
+                used.push(hyp);
+            }
+        }
+    }
+    show(&used, goal)
+}
+
 /// Shows that the hypotheses cannot hold together.
 pub fn absurd(hyps: &[Lit]) -> Option<Certificate> {
     refute(&numbered(hyps).collect::<Vec<_>>())
@@ -278,11 +320,15 @@ pub fn absurd(hyps: &[Lit]) -> Option<Certificate> {
 
 /// Shows that a comparison follows from the hypotheses.
 pub fn entails(hyps: &[Lit], goal: &Lit) -> Option<Evidence> {
+    show(&numbered(hyps).collect::<Vec<_>>(), goal)
+}
+
+fn show(hyps: &[(Used, &Lit)], goal: &Lit) -> Option<Evidence> {
     let Lit::Cmp(op, a, b) = goal else { return None };
     let opposite = if *op == Cmp::Eq { vec![Cmp::Lt, Cmp::Gt] } else { vec![op.negated()] };
     let certificates = opposite.into_iter().map(|op| {
         let assumed = Lit::Cmp(op, a.clone(), b.clone());
-        refute(&numbered(hyps).chain([(Used::Assumed, &assumed)]).collect::<Vec<_>>())
+        refute(&hyps.iter().copied().chain([(Used::Assumed, &assumed)]).collect::<Vec<_>>())
     });
     certificates.collect::<Option<_>>().map(Evidence::Arithmetic)
 }
