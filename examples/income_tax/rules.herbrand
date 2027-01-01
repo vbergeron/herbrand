@@ -1,0 +1,294 @@
+-- The French income tax on salaries, for the incomes of 2024 and 2025.
+-- What is modelled, and what is not, is in README.md. Amounts are in euros, unless a name says
+-- otherwise: `_200` is in 1/200 of a euro. Parts are counted in halves.
+
+symbol Household
+type Year = Income2024 | Income2025
+type Status = Single | LoneParent | Couple
+-- `costs` are the real expenses. With 0, the usual deduction applies.
+type Earner = { salary: Nat, costs: Nat }
+
+type Family = { status: Status, earners: [Earner], children: Nat }
+
+input household(id: Household, family: Family)
+
+given one_family(h, x, y): household(h, x), household(h, y) -> x = y
+given a_parent_has_children(h, f): household(h, f), f.status = LoneParent -> f.children >= 1
+
+-- ## Arithmetic: division and rounding
+
+-- What `a` has above `b`, or 0.
+rule above(a: Nat, b: Nat): Nat
+| yes: a >= b -> above(a, b) = a - b
+| no:  a < b  -> above(a, b) = 0
+
+rule larger(a: Nat, b: Nat): Nat
+| first:  a >= b -> larger(a, b) = a
+| second: a < b  -> larger(a, b) = b
+
+rule smaller(a: Nat, b: Nat): Nat
+| first:  a <= b -> smaller(a, b) = a
+| second: a > b  -> smaller(a, b) = b
+
+rule power(k: Nat): Nat
+| zero: power(0) = 1
+| next: k > 0 -> power(k) = 2 * power(k - 1)
+
+-- The quotient, written with `k` binary digits.
+rule digits(k: Nat, n: Nat, d: Nat): Nat
+| none: digits(0, _, _) = 0
+| zero: k > 0, n < d * power(k - 1)  -> digits(k, n, d) = digits(k - 1, n, d)
+| one:  k > 0, n >= d * power(k - 1) -> digits(k, n, d)
+        = power(k - 1) + digits(k - 1, n - d * power(k - 1), d)
+
+-- Nothing when the quotient does not fit in 24 digits: no result is better than a wrong one.
+rule divide(n: Nat, d: Nat): Nat?
+| only: n < d * power(24) -> divide(n, d) = digits(24, n, d)
+
+-- To the nearest euro. Half a euro counts as one.
+rule nearest(n: Nat, d: Nat): Nat?
+| only: nearest(n, d) = divide(2 * n + d, 2 * d)
+
+-- ## Net income
+
+fact least_deduction(y: Year): Nat
+| least_deduction(Income2024) = 504
+| least_deduction(Income2025) = 509
+
+fact most_deduction(y: Year): Nat
+| most_deduction(Income2024) = 14426
+| most_deduction(Income2025) = 14555
+
+rule deduction(y: Year, salary: Nat): Nat?
+| only: deduction(y, s)
+        = smaller(larger(nearest(s, 10), least_deduction(y)), most_deduction(y))
+
+rule net(y: Year, e: Earner): Nat?
+| only: net(y, e) = above(e.salary, larger(e.costs, deduction(y, e.salary)))
+
+rule income(y: Year, es: [Earner]): Nat?
+| none: income(_, []) = 0
+| some: income(y, [e, ..es]) = net(y, e) + income(y, es)
+
+-- ## The scale
+
+fact first(y: Year): Nat
+| first(Income2024) = 11497
+| first(Income2025) = 11600
+
+fact second(y: Year): Nat
+| second(Income2024) = 29315
+| second(Income2025) = 29579
+
+fact third(y: Year): Nat
+| third(Income2024) = 83823
+| third(Income2025) = 84577
+
+fact fourth(y: Year): Nat
+| fourth(Income2024) = 180294
+| fourth(Income2025) = 181917
+
+-- The rates are 11, 30, 41 and 45 %: each step adds 11, 19, 11 and 4. The law divides the income
+-- by the parts, then multiplies the tax. With the parts on the other side, nothing is divided.
+rule scale_200(y: Year, r: Nat, halves: Nat): Nat
+| only: scale_200(y, r, p) = 11 * above(2 * r, p * first(y)) + 19 * above(2 * r, p * second(y))
+                           + 11 * above(2 * r, p * third(y)) + 4 * above(2 * r, p * fourth(y))
+
+-- ## The family
+
+fact adults(s: Status): Nat
+| adults(Single) = 2
+| adults(LoneParent) = 2
+| adults(Couple) = 4
+
+-- Half a part for each of the first two children, then a whole one.
+rule for_children(n: Nat): Nat
+| few:  n <= 2 -> for_children(n) = n
+| many: n > 2  -> for_children(n) = 2 * n - 2
+
+rule more(s: Status, n: Nat): Nat
+| alone: n > 0 -> more(LoneParent, n) = for_children(n) + 1
+| zero:  more(LoneParent, 0) = 0
+| other: s != LoneParent -> more(s, n) = for_children(n)
+
+-- The advantage of each half is limited.
+fact most_by_half(y: Year): Nat
+| most_by_half(Income2024) = 1791
+| most_by_half(Income2025) = 1807
+
+fact most_alone(y: Year): Nat
+| most_alone(Income2024) = 4224
+| most_alone(Income2025) = 4262
+
+-- A lone parent has one amount for the first two halves.
+rule most(y: Year, s: Status, halves: Nat): Nat
+| alone: m >= 2 -> most(y, LoneParent, m) = most_alone(y) + (m - 2) * most_by_half(y)
+| one:   m < 2 -> most(y, LoneParent, m) = m * most_by_half(y)
+| other: s != LoneParent -> most(y, s, m) = m * most_by_half(y)
+
+rule family_200(y: Year, s: Status, n: Nat, r: Nat): Nat
+| only: m = more(s, n)
+        -> family_200(y, s, n, r) = larger(scale_200(y, r, adults(s) + m),
+                                           above(scale_200(y, r, adults(s)), 200 * most(y, s, m)))
+
+-- ## The rebate for small taxes, and the result
+
+fact rebate_start(y: Year, s: Status): Nat
+| rebate_start(Income2024, Single) = 889
+| rebate_start(Income2024, LoneParent) = 889
+| rebate_start(Income2024, Couple) = 1470
+| rebate_start(Income2025, Single) = 897
+| rebate_start(Income2025, LoneParent) = 897
+| rebate_start(Income2025, Couple) = 1483
+
+rule rebate(y: Year, s: Status, t: Nat): Nat?
+| only: rebate(y, s, t) = nearest(above(10000 * rebate_start(y, s), 4525 * t), 10000)
+
+-- Less than 61 euros is not collected.
+rule collected(t: Nat): Nat
+| small: t < 61  -> collected(t) = 0
+| large: t >= 61 -> collected(t) = t
+
+rule after_rebate(y: Year, s: Status, t: Nat): Nat?
+| only: after_rebate(y, s, t) = above(t, rebate(y, s, t))
+
+rule before_rebate(y: Year, s: Status, n: Nat, r: Nat): Nat?
+| only: before_rebate(y, s, n, r) = nearest(family_200(y, s, n, r), 200)
+
+rule tax_on(y: Year, s: Status, n: Nat, r: Nat): Nat?
+| only: tax_on(y, s, n, r) = collected(after_rebate(y, s, before_rebate(y, s, n, r)))
+
+rule tax_of(y: Year, f: Family): Nat?
+| only: tax_of(y, f) = tax_on(y, f.status, f.children, income(y, f.earners))
+
+rule tax(y: Year, h: Household): Nat?
+| only: household(h, f) -> tax(y, h) = tax_of(y, f)
+
+-- ## Comparison with OpenFisca
+
+input expected(of: Household, year: Year, tax: Nat)
+
+rule agreed(h: Household, y: Year)
+| only: expected(h, y, t), tax(y, h) = t -> agreed(h, y)
+
+rule disputed(h: Household, y: Year, theirs: Nat)
+| only: expected(h, y, t), not agreed(h, y) -> disputed(h, y, t)
+
+-- ## What is always true
+
+law digits_below(k, n, d):
+  d * digits(k, n, d) <= n
+proof auto
+
+law digits_close(k, n, d):
+  n < d * power(k) -> n < d * digits(k, n, d) + d
+proof auto
+
+law above_grows(a, b, c):
+  a <= b -> above(a, c) <= above(b, c)
+proof auto
+
+law above_falls(a, b, c):
+  b <= c -> above(a, c) <= above(a, b)
+proof auto
+
+law above_twice(a, b):
+  above(2 * a, 2 * b) = 2 * above(a, b)
+proof auto
+
+law above_together(a, b, c, d):
+  above(a + c, b + d) <= above(a, b) + above(c, d)
+proof auto
+
+law above_at_most(a, b):
+  above(a, b) <= a
+proof auto
+
+law larger_first(a, b):
+  a <= larger(a, b)
+proof auto
+
+law larger_second(a, b):
+  b <= larger(a, b)
+proof auto
+
+law larger_least(a, b, c):
+  a <= c, b <= c -> larger(a, b) <= c
+proof auto
+
+law above_gives_back(a, b):
+  a <= above(a, b) + b
+proof auto
+
+law more_income(y, r, s, p):
+  r <= s -> scale_200(y, r, p) <= scale_200(y, s, p)
+proof
+  compute
+  use above_grows(2 * r, 2 * s, p * first(y))
+  use above_grows(2 * r, 2 * s, p * second(y))
+  use above_grows(2 * r, 2 * s, p * third(y))
+  use above_grows(2 * r, 2 * s, p * fourth(y))
+
+law more_parts(y, r, p, q):
+  p <= q -> scale_200(y, r, q) <= scale_200(y, r, p)
+proof
+  cases y
+  | Income2024:
+    compute
+    use above_falls(2 * r, p * 11497, q * 11497)
+    use above_falls(2 * r, p * 29315, q * 29315)
+    use above_falls(2 * r, p * 83823, q * 83823)
+    use above_falls(2 * r, p * 180294, q * 180294)
+  | Income2025:
+    compute
+    use above_falls(2 * r, p * 11600, q * 11600)
+    use above_falls(2 * r, p * 29579, q * 29579)
+    use above_falls(2 * r, p * 84577, q * 84577)
+    use above_falls(2 * r, p * 181917, q * 181917)
+
+-- Two people never pay more together than apart, before the rebate. After it, they can.
+law together(y, r, s, p, q):
+  scale_200(y, r + s, p + q) <= scale_200(y, r, p) + scale_200(y, s, q)
+proof
+  compute
+  use above_together(2 * r, p * first(y), 2 * s, q * first(y))
+  use above_together(2 * r, p * second(y), 2 * s, q * second(y))
+  use above_together(2 * r, p * third(y), 2 * s, q * third(y))
+  use above_together(2 * r, p * fourth(y), 2 * s, q * fourth(y))
+
+law same_twice(y, r, p):
+  scale_200(y, 2 * r, 2 * p) = 2 * scale_200(y, r, p)
+proof
+  compute
+  use above_twice(2 * r, p * first(y))
+  use above_twice(2 * r, p * second(y))
+  use above_twice(2 * r, p * third(y))
+  use above_twice(2 * r, p * fourth(y))
+
+law at_most_45(y, r, p):
+  scale_200(y, r, p) <= 90 * r
+proof
+  compute
+  use above_at_most(2 * r, p * first(y))
+  use above_at_most(2 * r, p * second(y))
+  use above_at_most(2 * r, p * third(y))
+  use above_at_most(2 * r, p * fourth(y))
+
+law children_help(y, s, n, r):
+  family_200(y, s, n, r) <= scale_200(y, r, adults(s))
+proof
+  compute
+  use more_parts(y, r, adults(s), adults(s) + more(s, n))
+  use above_at_most(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n)))
+  use larger_least(scale_200(y, r, adults(s) + more(s, n)), above(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n))), scale_200(y, r, adults(s)))
+
+law help_is_limited(y, s, n, r):
+  scale_200(y, r, adults(s)) <= family_200(y, s, n, r) + 200 * most(y, s, more(s, n))
+proof
+  compute
+  use above_gives_back(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n)))
+  use larger_second(scale_200(y, r, adults(s) + more(s, n)), above(scale_200(y, r, adults(s)), 200 * most(y, s, more(s, n))))
+
+law never_small(t):
+  collected(t) > 0 -> collected(t) >= 61
+proof auto
