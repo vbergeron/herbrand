@@ -1,9 +1,9 @@
 #!/bin/sh
-# Runs every check, and prints only what fails. Usage: ./check.sh [rust|book|formal]
-# Without an argument, the three parts run. The CI runs each one with this script.
+# Runs every check, and prints only what fails. Usage: ./check.sh [rust|book|formal|docs]
+# Without an argument, all the parts run. The CI runs each one with this script.
 cd "$(dirname "$0")" || exit 2
 part=${1:-all}
-case $part in all | rust | book | formal) ;; *) sed -n 2,3p "$0" && exit 2 ;; esac
+case $part in all | rust | book | formal | docs) ;; *) sed -n 2,3p "$0" && exit 2 ;; esac
 log=$(mktemp) && trap 'rm -f "$log"' EXIT
 status=0
 
@@ -47,6 +47,9 @@ fi
 if wanted book && has typst "the book is not compiled"; then
     step book typst compile --ignore-system-fonts book/herbrand.typ /dev/null --format pdf
     step specimen typst compile --ignore-system-fonts book/specimen.typ /dev/null --format pdf
+fi
+if wanted docs; then
+    step docs docs/check.sh
 fi
 if [ -n "${formal:-}" ]; then
     wait "$formal" || status=1

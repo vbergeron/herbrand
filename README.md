@@ -59,6 +59,8 @@ t? >= 50
 `check` needs only Rust. `query` also needs SWI-Prolog. `emit` prints the Prolog
 program, to load in your own.
 
+Agents start with [AGENTS.md](AGENTS.md). `./setup.sh` says which tools are missing.
+
 ## Documentation
 
 | Document | Content |

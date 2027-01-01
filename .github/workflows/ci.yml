@@ -35,6 +35,9 @@ jobs:
             ignore: ":!formal :!docs :!*.md :!src :!tests :!examples :!history :!base :!Cargo.*"
           - part: formal
             ignore: ":!book :!docs :!*.md :!src :!tests :!examples :!history :!base :!Cargo.*"
+          # Reads only the documents and the names of the files, in one second.
+          - part: docs
+            ignore: ""
     env:
       RUSTUP_TOOLCHAIN: "1.100.1"
       TYPST: "0.15.1"
