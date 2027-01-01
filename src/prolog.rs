@@ -189,6 +189,8 @@ fn emit_question(out: &mut String, program: &Program, vars: &[Var], query: &[Lit
     out.push_str(":- set_stream(user_output, encoding(utf8)).\n");
     let mut printer: Vec<String> = PRINTER.split_terminator(".\n").map(String::from).collect();
     printer.push("(:- dynamic '$printed'/1, '$name'/2, '$choice'/1, '$record'/2)".into());
+    // The types are written one after the other, so these clauses are mixed.
+    printer.push("(:- discontiguous '$name'/2, '$choice'/1, '$record'/2)".into());
     printer.extend(KEYWORDS.iter().map(|k| format!("'$keyword'('{k}')")));
     for (name, def) in &program.types {
         match def {

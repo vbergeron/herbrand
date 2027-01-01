@@ -1,0 +1,50 @@
+-- Journeys judged by the Court of Justice. What it decided is in base/tests/air.rs, and where
+-- each fact comes from in README.md.
+
+change "the carriers"
+  + carrier(brussels_airlines, Community)
+  + carrier(air_france, Community)
+  + carrier(germanwings, Community)
+  + carrier(ryanair, Community)
+  + carrier(emirates, Foreign)
+  + carrier(finnair, Community)
+
+change "Bossen, C-559/16: Rome to Hamburg through Brussels, 3 h 50 late"
+  + booking(bossen, brussels_airlines, fco, ham, Public)
+  + presented(bossen, 90)
+  + incident(bossen, Delayed)
+  + times(bossen, 0, 230)
+
+change "Folkerts, C-11/11: a small delay in Bremen, and 11 hours in Asunción"
+  + booking(folkerts, air_france, bre, asu, Public)
+  + presented(folkerts, 90)
+  + incident(folkerts, Delayed)
+  + times(folkerts, 150, 660)
+
+change "Henning, C-452/13: the wheels touch the ground after 2 h 58, the doors open after 3 h 03"
+  + booking(henning, germanwings, szg, cgn, Public)
+  + presented(henning, 90)
+  + incident(henning, Delayed)
+  + times(henning, 190, 183)
+
+change "McDonagh, C-12/11: a volcano closes the sky for days"
+  + booking(mcdonagh, ryanair, fao, dub, Public)
+  + incident(mcdonagh, Cancelled)
+  + notice(mcdonagh, 0)
+  + cause(mcdonagh, Airspace)
+  + measures(mcdonagh)
+  + overnight(mcdonagh)
+
+change "Schenkel, C-173/07: the return from Manila, with a carrier from outside the Union"
+  + booking(schenkel, emirates, mnl, dus, Public)
+  + incident(schenkel, Cancelled)
+  + notice(schenkel, 0)
+  + cause(schenkel, Technical)
+
+change "Lassooy, C-22/11: his seat is given to the victims of an earlier strike"
+  + booking(lassooy, finnair, bcn, hel, Public)
+  + presented(lassooy, 90)
+  + incident(lassooy, Denied)
+  + boarding(lassooy, Refused)
+  + cause(lassooy, OutsideStrike)
+  + measures(lassooy)

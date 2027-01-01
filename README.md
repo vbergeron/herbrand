@@ -59,6 +59,9 @@ t? >= 50
 `check` needs only Rust. `query` also needs SWI-Prolog. `emit` prints the Prolog
 program, to load in your own.
 
+[examples/air](examples/air/README.md) is larger: the rights of air passengers in Europe, with its
+laws, its data, and what the Court of Justice decided.
+
 ## Documentation
 
 | Document | Content |

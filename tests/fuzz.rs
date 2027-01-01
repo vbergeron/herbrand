@@ -446,6 +446,28 @@ fn queries_run_in_both_directions() {
     }
 }
 
+/// The clauses for several types are mixed, which is a warning of SWI-Prolog by default.
+#[test]
+fn a_query_works_with_several_types() {
+    if !swipl::available() {
+        return;
+    }
+    let source = "type A = X | Y
+type B = Z | W
+type P = { a: A, b: B }
+type Q = { p: P }
+rule f(a: A): B
+| x: f(X) = Z
+| y: f(Y) = W";
+    for (query, answer) in [
+        ("f(a?) = b?", "a? = X, b? = Z\na? = Y, b? = W\n"),
+        ("q? = { p: { a: X, b: f(X) } }", "q? = { p: { a: X, b: Z } }\n"),
+    ] {
+        let program = herbrand::query(source, query, 10).unwrap();
+        assert_eq!(swipl::run(&program), answer, "{query}");
+    }
+}
+
 const NOTE: &str = "   (no example found)";
 
 /// Prolog alone would print conditions that contradict each other as an answer.

@@ -26,6 +26,8 @@ came from a sentence like that, not from a long answer.
   are tested.
 - The CI runs `check.sh` in three parts, and skips what already passed with the same
   content.
+- `examples/air` is the largest program: the rights of air passengers, with data. It does not
+  replace the rules of the owner.
 - Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
   the design, and will order the last steps of the plan.
 
