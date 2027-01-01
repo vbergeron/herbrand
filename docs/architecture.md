@@ -10,21 +10,61 @@ source
 
 Checking needs no Prolog installation. Running does.
 
-| File in `src/` | Role | Trusted |
+Every source file is below, in the order of the work. The first lines of each one say more.
+*Trusted* means that a mistake there can make a false statement look proved, or give a wrong
+answer.
+
+**The language**, `src/`:
+
+| File | Role | Trusted |
 | --- | --- | --- |
-| `lexer`, `parser`, `types` | Source to a typed syntax tree | yes |
-| `lower`, `core` | Core language: relations and clauses only | yes |
-| `statics` | Modes, negation, termination | yes |
-| `source` | A program as a set of declarations, to compare and merge | no |
-| `kernel` | Checks proofs, builds theorems | yes |
-| `script` | Turns tactics into steps of the kernel | no |
-| `search`, `linear` | Finds proofs and arithmetic certificates | no |
-| `verify` | States the promises and runs the proofs | yes |
-| `data` | Values from outside, checked against the types | yes |
-| `action` | Actions and changes: what they do to the rows | yes |
-| `rules` | A program with its data, and the questions about them | yes |
-| `eval` | Reference evaluator and counterexamples | to check data only |
-| `prolog` | Emitter, and the printer of answers | to execute only |
+| `src/lib.rs` | The steps below, one after the other: `check` and `analyse` | yes |
+| `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | Source to a syntax tree. The list of keywords, and that of tactics | yes |
+| `src/diag.rs` | Errors, with a position and a hint | no |
+| `src/types.rs` | Names and types | yes |
+| `src/types/naturals.rs` | Which integers are `Nat` | yes |
+| `src/core.rs`, `src/lower.rs` | The core language, with relations and clauses only, and the translation to it | yes |
+| `src/statics.rs` | Modes, negation, termination | yes |
+| `src/source.rs` | A program as a set of declarations, to compare and merge | no |
+
+**The proofs**, `src/`:
+
+| File | Role | Trusted |
+| --- | --- | --- |
+| `src/kernel/mod.rs`, `src/kernel/arith.rs` | Checks proofs and arithmetic certificates, builds theorems | yes |
+| `src/verify.rs` | States the promises, and runs the proofs | yes |
+| `src/script.rs`, `src/script/terms.rs` | Turns tactics into steps of the kernel | no |
+| `src/script/view.rs` | Shows what is left to prove | no |
+| `src/search.rs`, `src/linear.rs` | Finds proofs and arithmetic certificates | no |
+
+**The data and the questions**, `src/`:
+
+| File | Role | Trusted |
+| --- | --- | --- |
+| `src/data.rs`, `src/relation.rs` | Values from outside, checked against the types; rows, and how to look them up | yes |
+| `src/action.rs` | Actions and changes: what they do to the rows | yes |
+| `src/rules.rs` | A program with its data, and the questions about them | yes |
+| `src/eval.rs` | Reference evaluator and counterexamples | to check data only |
+| `src/prolog.rs` | Emitter, and the printer of answers | to execute only |
+
+**The versions**, `history/`, which knows nothing about the language: see
+[connectors.md](connectors.md#history).
+
+| File | Role |
+| --- | --- |
+| `history/src/lib.rs` | Versions, branches, merges, time, pruning |
+| `history/src/tree.rs` | A table cut into blocks, shared by the versions that have them |
+| `history/src/object.rs`, `history/src/bytes.rs`, `history/src/digest.rs` | How each thing is written, and named by its digest |
+| `history/src/store.rs` | Where this is kept: in memory, or in a folder |
+
+**The command**, `base/`, the only crate that uses both:
+
+| File | Role |
+| --- | --- |
+| `base/src/lib.rs` | Rules and data in one folder, each with its versions |
+| `base/src/contents.rs` | How rules and rows are written in a history, and checked when a version is made |
+| `base/src/prolog.rs` | Runs SWI-Prolog, and keeps what it compiled |
+| `base/src/main.rs`, `base/src/folder.rs`, `base/src/clock.rs` | The command `herbrand`: on a program, on a folder, and its dates |
 
 Three outcomes are possible for a law, and for the result promised by a rule:
 
@@ -42,10 +82,6 @@ change what the rules compute. A rule that breaks its promise is always refused.
 
 `--explain` shows where a missing proof stops: what is known, and what is still
 to prove. `herbrand prove FILE LAW` shows it for one law: see [proofs.md](proofs.md).
-
-The crate `history/` keeps versions of data. It knows nothing about the language: see
-[connectors.md](connectors.md#history). The crate `base/` is the only one that uses both: it keeps the
-rules and the data in a folder, and asks SWI-Prolog. The command `herbrand` is there too.
 
 ## Emitted Prolog
 
