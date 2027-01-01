@@ -169,7 +169,7 @@ fn verdict(conflict: Option<&str>) -> ExitCode {
 fn log(base: &Base, branch: &str) -> Result<(), Error> {
     let mut entries: BTreeMap<(Time, u8, usize), String> = BTreeMap::new();
     let comment = |text: &str| -> String {
-        text.lines().map(|l| format!("-- {l}\n")).collect::<Vec<_>>().concat()
+        text.lines().map(|l| format!("# {l}\n")).collect::<Vec<_>>().concat()
     };
     let conflict = |why: &Option<String>| {
         why.as_ref().map_or(String::new(), |w| comment(&format!("in conflict: {w}")))

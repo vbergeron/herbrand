@@ -52,16 +52,39 @@ fn a_program_is_the_set_of_its_declarations() {
 
 #[test]
 fn comments_follow_their_declaration() {
-    let set = split("-- the people\n-- we know\nsymbol P -- short\n\n-- them\ninput a(p: P) input b(p: P)\n-- end\n").unwrap();
+    let set = split(
+        "# the people\n# we know\nsymbol P # short\n\n# them\ninput a(p: P) input b(p: P)\n# end\n",
+    )
+    .unwrap();
     let texts: Vec<&str> = set.iter().map(Declaration::text).collect();
     assert_eq!(
         texts,
         [
-            "-- the people\n-- we know\nsymbol P -- short",
-            "-- them\ninput a(p: P)",
-            "input b(p: P)\n-- end"
+            "# the people\n# we know\nsymbol P # short",
+            "# them\ninput a(p: P)",
+            "input b(p: P)\n# end"
         ]
     );
+}
+
+/// Each text must be a program of its own, so a comment is never cut in two.
+#[test]
+fn a_block_comment_is_never_cut() {
+    let source = "###\ntype X = Y\n\n###\nsymbol P ### one\ntwo ###\n### three\n# four\n### input a(p: P) ### five\nsix ### input b(p: P)\n";
+    let set = split(source).unwrap();
+    let texts: Vec<&str> = set.iter().map(Declaration::text).collect();
+    assert_eq!(
+        texts,
+        [
+            "###\ntype X = Y\n\n###\nsymbol P ### one\ntwo ###",
+            "### three\n# four\n### input a(p: P) ### five\nsix ###",
+            "input b(p: P)"
+        ]
+    );
+    for d in &set {
+        assert_eq!(split(d.text()).unwrap(), [d.clone()].into());
+    }
+    assert_eq!(split(&join(&set)).unwrap(), set);
 }
 
 /// `z` must be proved before `a`, and `m` uses itself, by induction.

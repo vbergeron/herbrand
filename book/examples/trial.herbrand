@@ -1,4 +1,4 @@
--- A small shop: orders, shipping and discounts.
+# A small shop: orders, shipping and discounts.
 symbol Person
 symbol OrderId
 type Segment = Vip | Standard

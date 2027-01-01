@@ -12,7 +12,7 @@
 == A program
 
 ```herbrand
--- Prices, from the first example.
+# Prices, from the first example.
 symbol Person
 type Segment = Vip | Standard
 type Line = { qty: Int, price: Int }

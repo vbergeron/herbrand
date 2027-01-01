@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::ast::Decl;
 use crate::diag::Diag;
-use crate::lexer::{Tok, Token, lex};
+use crate::lexer::{Tok, Token, lex, scan};
 use crate::parser::{self, DECL_START};
 
 /// In the order in which [`join`] writes them.
@@ -51,10 +51,11 @@ impl Declaration {
 /// Cuts a program into its declarations. Only the syntax is checked.
 pub fn split(source: &str) -> Result<BTreeSet<Declaration>, Vec<Diag>> {
     let program = parser::parse(source)?;
-    let tokens = lex(source)?;
+    let (tokens, inside) = scan(source)?;
     let lines: Vec<Vec<char>> = source.lines().map(|l| l.chars().collect()).collect();
     // Where each declaration begins, with the comments above it: just after the line where
-    // the previous one ends, or at its first word when they share a line.
+    // the previous one ends, or at its first word when they share a line. A `###` comment is
+    // never cut: one that begins on the last line of a declaration belongs to it.
     let mut starts = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
         let previous = i.checked_sub(1).map(|i| &tokens[i]);
@@ -63,8 +64,9 @@ pub fn split(source: &str) -> Result<BTreeSet<Declaration>, Vec<Diag>> {
         if first {
             starts.push(match previous {
                 None => (0, 0),
-                Some(p) if p.span.line < t.span.line => (p.span.line, 0),
-                Some(_) => (t.span.line - 1, t.span.col - 1),
+                Some(p) => (p.span.line..t.span.line)
+                    .find(|line| !inside.contains(line))
+                    .map_or((t.span.line - 1, t.span.col - 1), |line| (line, 0)),
             });
         }
     }

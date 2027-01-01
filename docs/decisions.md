@@ -48,6 +48,7 @@ guiding reference, especially on removing control from the logic.
 | A law without a proof is a warning, or an error in strict mode; the search runs on it only with `proof auto` | What is proved, and how, can be read in the file; nothing depends on a hidden heuristic |
 | Facts are named in a proof by what they say, not by a number | A proof stays readable, and valid when a premise is added |
 | `proof` replaces `by` | One way to write a proof |
+| A comment is `# text`, or `### text ###` on several lines | Chosen by the owner, to replace `--`. Four `#` in a row are refused: they could open a comment, or only be a line of decoration |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1

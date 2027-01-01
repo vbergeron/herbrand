@@ -194,13 +194,13 @@ fn actions_choose_rows_and_changes_follow_each_other() {
 
     // The history is itself a file of changes. Applied to a new folder, it gives the same.
     let log = place.ok(&["log", "shop"]);
-    assert!(log.contains(&format!("-- {why}")), "{log}");
+    assert!(log.contains(&format!("# {why}")), "{log}");
     place.write("log", &log);
     place.ok(&["new", "again", "shop.herbrand"]);
     place.ok(&["apply", "again", "log"]);
     let changes = |log: String| {
         let kept: Vec<String> =
-            log.lines().filter(|l| !l.starts_with("--")).map(String::from).collect();
+            log.lines().filter(|l| !l.starts_with('#')).map(String::from).collect();
         kept.join("\n")
     };
     assert_eq!(changes(place.ok(&["log", "again"])), changes(log));
@@ -256,7 +256,7 @@ fn a_branch_tries_other_rules() {
         assert_eq!(ask(&["--data-at", "2025-12-31"]), early);
     }
     let log = place.ok(&["log", "shop"]);
-    assert!(log.contains("-- 2026-02-03T23:59:59  rules  merge trial  (blocked, rebate)\n"));
+    assert!(log.contains("# 2026-02-03T23:59:59  rules  merge trial  (blocked, rebate)\n"));
 
     // The input still has a row: taking it away would lose it.
     let (ok, text) = place.run(&["rules", "shop", "shop.herbrand", "--time", "2026-02-04"]);
