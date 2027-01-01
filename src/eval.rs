@@ -175,7 +175,12 @@ impl<'a> Evaluator<'a> {
         // The product of two negative numbers is often forgotten.
         numbers.extend(near.iter().map(|n| -n).filter(|n| !near.contains(n)));
         let inputs = self.relevant_inputs(s);
+        // Rules that compute a lot would otherwise take minutes.
+        let mut left: usize = 1_000_000;
         for round in 0..6_000 {
+            if left == 0 {
+                break;
+            }
             // Small worlds first: they make better explanations.
             let mut sample = Gen {
                 program: self.program,
@@ -184,10 +189,13 @@ impl<'a> Evaluator<'a> {
                 size: 1 + (round / 1_000).min(2),
             };
             let world = sample.world(&inputs, round / 600);
-            if let Ok(true) = self.is_world(&world)
-                && let Ok(Some(values)) = self.violation(&world, s, &mut sample)
-            {
-                return Some(Counterexample { values, world });
+            if let Ok(true) = self.is_world(&world) {
+                let calls = left.min(20_000);
+                let fuel = Fuel::new(calls);
+                if let Ok(Some(values)) = self.violation(&world, s, &mut sample, &fuel) {
+                    return Some(Counterexample { values, world });
+                }
+                left -= calls - fuel.get();
             }
         }
         None
@@ -331,8 +339,13 @@ impl<'a> Evaluator<'a> {
         Ok(None)
     }
 
-    fn violation(&self, world: &World, s: &Statement, sample: &mut Gen) -> Res<Option<Values>> {
-        let fuel = Fuel::new(20_000);
+    fn violation(
+        &self,
+        world: &World,
+        s: &Statement,
+        sample: &mut Gen,
+        fuel: &Fuel,
+    ) -> Res<Option<Values>> {
         let mut left = s.all_hyps();
         let mut solutions = vec![Values::new()];
         loop {
@@ -342,7 +355,7 @@ impl<'a> Evaluator<'a> {
                 let l = left.remove(i);
                 let mut next = Vec::new();
                 for v in solutions {
-                    next.extend(self.literal(world, &l, v, &fuel)?);
+                    next.extend(self.literal(world, &l, v, fuel)?);
                 }
                 next.truncate(50);
                 solutions = next;
@@ -357,7 +370,7 @@ impl<'a> Evaluator<'a> {
         }
         let goals = s.all_goals();
         for v in solutions {
-            if self.solve(world, &goals, v.clone(), &fuel)?.is_empty() {
+            if self.solve(world, &goals, v.clone(), fuel)?.is_empty() {
                 return Ok(Some(v));
             }
         }

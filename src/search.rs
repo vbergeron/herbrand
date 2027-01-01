@@ -41,6 +41,35 @@ pub fn prove(kernel: &Kernel, statement: &Statement) -> Result<Proof, Box<Stuck>
     without_admitted_first(kernel, |admitted| prove_with(kernel, statement, admitted))
 }
 
+/// Proves that a function has at most one result when this follows from the same promise of the
+/// functions that it calls: only its own cases are opened. Otherwise [`prove`] opens the calls of
+/// the calls first, and a long chain of simple rules takes minutes.
+pub fn compose(
+    kernel: &Kernel,
+    function: &str,
+    statement: &Statement,
+) -> Result<Proof, Box<Stuck>> {
+    let start = kernel.start(statement);
+    let run = |induction: Option<usize>| {
+        attempt(kernel, false, &start, |search| {
+            search.opened = Some(function.into());
+            match induction {
+                Some(v) => search.induction(&start, statement, on_value(statement, v)),
+                None => search.solve(start.clone(), State::default()),
+            }
+        })
+    };
+    let mut result = run(None);
+    if recursive(kernel.program()).contains(function) {
+        for (v, var) in statement.vars.iter().enumerate() {
+            if result.is_err() && kernel.program().is_inductive(&var.ty) {
+                result = run(Some(v));
+            }
+        }
+    }
+    result
+}
+
 /// The same from a point inside a proof, without a new induction.
 pub fn finish(kernel: &Kernel, sequent: &Sequent) -> Result<Proof, Box<Stuck>> {
     without_admitted_first(kernel, |admitted| {
@@ -174,6 +203,8 @@ pub(crate) struct Search<'a> {
     pub next_hole: usize,
     ideas: Vec<Idea>,
     stuck: Option<Sequent>,
+    /// The only relation whose cases are opened, or any of them.
+    opened: Option<String>,
 }
 
 impl<'a> Search<'a> {
@@ -206,6 +237,7 @@ impl<'a> Search<'a> {
             next_hole: HOLE,
             ideas: vec![],
             stuck: None,
+            opened: None,
         }
     }
 
@@ -378,11 +410,15 @@ impl<'a> Search<'a> {
         Some(step)
     }
 
+    fn opens(&self, p: &str) -> bool {
+        self.opened.as_deref().is_none_or(|only| only == p)
+    }
+
     /// Is there at most one possible case, found without guessing the shape of
     /// a recursive argument?
     fn forced(&self, s: &Sequent, p: &str, args: &[Term]) -> bool {
         let pred = &self.kernel.program().preds[p];
-        if pred.kind == Kind::Input {
+        if pred.kind == Kind::Input || !self.opens(p) {
             return false;
         }
         let is_guess = |holes: &Holes| {
@@ -875,6 +911,7 @@ impl<'a> Search<'a> {
             line.sequent.hyps().iter().enumerate().find_map(|(i, h)| match h {
                 Lit::Atom(p, _)
                     if search.kernel.program().preds[p].kind != Kind::Input
+                        && search.opens(p)
                         && search.recursive.contains(p) == recursive
                         && !state.done.contains(&i) =>
                 {
@@ -887,6 +924,7 @@ impl<'a> Search<'a> {
         let on_number = line.sequent.hyps().iter().enumerate().position(|(i, h)| match h {
             Lit::Atom(p, args) => {
                 !state.done.contains(&i)
+                    && self.opens(p)
                     && self.counters.get(p).is_some_and(|c| is_number(&args[*c]))
             }
             _ => false,

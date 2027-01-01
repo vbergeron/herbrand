@@ -86,7 +86,13 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
             for (name, pred, total, statement) in promises {
                 let title =
                     if total { format!("{name}, a result") } else { search::one_result(&name) };
-                if let Err(stuck) = establish(&mut kernel, &title, &statement) {
+                let simple = match total {
+                    true => None,
+                    false => search::compose(&kernel, &name, &statement).ok(),
+                };
+                if let Some(proof) = simple {
+                    kernel.prove(&title, statement, &proof).expect(REFUSED);
+                } else if let Err(stuck) = establish(&mut kernel, &title, &statement) {
                     left.push(((name, pred, total, statement), stuck));
                 }
             }
