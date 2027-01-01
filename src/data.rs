@@ -24,6 +24,7 @@
 use std::fmt;
 
 use crate::core::{CONS, Kind, NIL, Program, Term, Ty, TypeDef, Var, show_symbol};
+use crate::lexer::unquote;
 
 /// What a source gives, before anyone looks at the program.
 ///
@@ -357,6 +358,40 @@ impl<'a> Schema<'a> {
         }
     }
 
+    /// The opposite of [`Value::term`]. A term alone does not tell its type.
+    fn value_of(self, term: &Term, ty: &Ty) -> Option<Value> {
+        match (ty, term) {
+            (Ty::Int, Term::Int(n)) => Some(Value::Int(*n)),
+            (Ty::Nat, Term::Int(n)) => (*n >= 0).then_some(Value::Int(*n)),
+            (Ty::List(item), _) => {
+                let (mut items, mut rest) = (Vec::new(), term);
+                while let Term::Con(name, args) = rest {
+                    match args.as_slice() {
+                        [] if name == NIL => return Some(Value::List(items)),
+                        [first, next] if name == CONS => {
+                            items.push(self.value_of(first, item)?);
+                            rest = next;
+                        }
+                        _ => return None,
+                    }
+                }
+                None
+            }
+            (Ty::Named(ty), Term::Con(name, args)) => match &self.program.types[ty] {
+                TypeDef::Symbol => unquote(name).map(Value::Symbol),
+                TypeDef::Enum(cs) => cs.contains(name).then(|| Value::Choice(name.clone())),
+                TypeDef::Record(fields) if name == ty && args.len() == fields.len() => {
+                    let values = fields.iter().zip(args);
+                    let values =
+                        values.map(|((f, ty), t)| Some((f.clone(), self.value_of(t, ty)?)));
+                    Some(Value::Record(name.clone(), values.collect::<Option<_>>()?))
+                }
+                TypeDef::Record(_) => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Each field exactly once, in the order of the declaration.
     fn fields<'t>(
         self,
@@ -423,6 +458,16 @@ impl<'a> Table<'a> {
             }),
             _ => Err(problems),
         }
+    }
+
+    /// The row whose terms are these, or `None` if one has a wrong type. The opposite of
+    /// [`Row::terms`].
+    pub(crate) fn row_of(self, terms: &[Term]) -> Option<Row> {
+        if terms.len() != self.columns.len() {
+            return None;
+        }
+        let values = terms.iter().zip(self.columns).map(|(t, c)| self.schema.value_of(t, &c.ty));
+        Some(Row { input: self.name.into(), values: values.collect::<Option<_>>()? })
     }
 }
 

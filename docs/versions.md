@@ -2,8 +2,8 @@
 
 Status: the owner wants to **choose the time of the rules and the time of the data
 separately**, and has decided that **a conflict is recorded**, not refused. What is decided is
-listed [below](#decided-by-the-owner). **Implemented** in the crate `base/`, for programs in
-Rust; the command cannot do it yet.
+listed [below](#decided-by-the-owner). **Implemented** in the crate `base/`, and in the
+command: see [actions.md](actions.md#the-command).
 
 ## Two histories
 

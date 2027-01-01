@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::action::{Actions, Change, Delta};
 use crate::ast;
 use crate::core::{self, Kind, Lit, Pred, Program, Statement, Term, Ty, TypeDef, Var};
 use crate::data::{Row, Schema, Value};
@@ -33,6 +34,7 @@ pub struct Rules {
     // Shared by the copies, which cost nothing.
     syntax: Arc<ast::Program>,
     core: Arc<Program>,
+    actions: Arc<Actions>,
 }
 
 /// Data that a program accepts. Only [`Rules`] makes one: every `input` has its rows,
@@ -85,7 +87,8 @@ impl Rules {
         let types = types::check(&syntax)?;
         let mut core = lower::lower(&syntax, &types);
         statics::check(&mut core)?;
-        Ok(Rules { syntax: syntax.into(), core: core.into() })
+        let actions = Actions::new(&syntax)?;
+        Ok(Rules { syntax: syntax.into(), core: core.into(), actions: actions.into() })
     }
 
     pub fn core(&self) -> &Program {
@@ -264,19 +267,34 @@ impl Rules {
         {
             let len = text.lines().next().unwrap_or("").chars().count();
             let message = format!("this question needs the rows of `{input}`");
-            return Err(vec![
-                Diag::new(Span { line: 1, col: 1, len }, message)
-                    .help("the command cannot load data yet; `Rules::world` can, from Rust"),
-            ]);
+            return Err(vec![Diag::new(Span { line: 1, col: 1, len }, message).help(
+                "`herbrand new` puts the program in a folder, and `herbrand apply` adds rows there",
+            )]);
         }
         Ok(prolog::emit_query(&core, data, &vars, &lits, limit))
+    }
+
+    /// Reads a file of changes. Their types are right, but what they do depends on the data.
+    pub fn changes(&self, text: &str) -> Result<Vec<Change>, Vec<Diag>> {
+        self.actions.changes(text)
+    }
+
+    /// What a change does to these rows: all of it, or nothing. `world` contains the same
+    /// rows. Only a change that runs an action needs it.
+    pub fn delta(
+        &self,
+        change: &Change,
+        tables: &BTreeMap<String, BTreeSet<Row>>,
+        world: Option<&World>,
+    ) -> Result<Delta, Vec<Diag>> {
+        self.actions.delta(change, tables, world.map(|w| &w.rows))
     }
 
     /// Checks a query, to answer it with files that are compiled once and used again.
     pub fn question(&self, text: &str) -> Result<Question, Vec<Diag>> {
         let mut core = Program::clone(&self.core);
         let query = parser::parse_query(text)?;
-        let types = types::check_query(&self.syntax, &query)?;
+        let types = types::check_query(&self.syntax, "query", &query)?;
         let (vars, lits) = lower::lower_query(&mut core, &query, &types);
         let lits: Vec<_> = core::naturals(&vars).chain(lits).collect();
         Ok(Question { core, vars, lits })

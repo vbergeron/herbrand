@@ -32,8 +32,10 @@ pub struct Token {
     pub span: Span,
 }
 
-pub const KEYWORDS: &[&str] =
-    &["symbol", "type", "fact", "input", "given", "rule", "law", "admit", "proof", "not"];
+pub const KEYWORDS: &[&str] = &[
+    "symbol", "type", "fact", "input", "given", "rule", "action", "law", "admit", "proof", "not",
+    "change",
+];
 
 // Longest first: the first match wins.
 const SYMBOLS: &[&str] = &[
@@ -164,6 +166,13 @@ fn text_literal(rest: &[char]) -> Result<(String, usize), (&'static str, usize)>
         }
         i += 1;
     }
+}
+
+/// The symbol that `{:?}` wrote this way.
+pub fn unquote(quoted: &str) -> Option<String> {
+    let chars: Vec<char> = quoted.chars().collect();
+    let (text, len) = text_literal(&chars).ok()?;
+    (len == chars.len()).then_some(text)
 }
 
 /// Can this symbol be written without quotes in a query?

@@ -324,6 +324,11 @@ impl<C: Contents, S: Store> History<C, S> {
         &self.store
     }
 
+    /// Would a new version of this branch be refused because of its time?
+    pub fn accepts_time(&self, branch: &str, time: Time) -> Result<(), Refused> {
+        self.not_before(&[self.tip(branch)?], time)
+    }
+
     /// A new branch, which starts at an existing version.
     pub fn branch(&mut self, name: &str, at: Id) -> Result<(), Refused> {
         if self.root.branches.contains_key(name) {

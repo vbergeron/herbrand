@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn files(dir: &str) -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("book").join(dir);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../book").join(dir);
     let mut all: Vec<PathBuf> = dir.read_dir().unwrap().map(|e| e.unwrap().path()).collect();
     all.sort();
     all
@@ -32,7 +32,7 @@ fn arguments(command: &str) -> Vec<String> {
 
 /// The warnings and errors come first, as in a terminal.
 fn run(args: &[String]) -> String {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("book/examples");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../book/examples");
     let exe = env!("CARGO_BIN_EXE_herbrand");
     let out = Command::new(exe).args(args).current_dir(examples).output().unwrap();
     [out.stderr, out.stdout].map(|b| String::from_utf8(b).unwrap()).concat()

@@ -21,6 +21,7 @@ pub enum Sort {
     Given,
     Fact,
     Rule,
+    Action,
     Law,
 }
 
@@ -84,6 +85,7 @@ pub fn split(source: &str) -> Result<BTreeSet<Declaration>, Vec<Diag>> {
             Decl::Given { name, .. } => (Sort::Given, name),
             Decl::Fact { header, .. } => (Sort::Fact, &header.name),
             Decl::Rule { header, .. } => (Sort::Rule, &header.name),
+            Decl::Action { name, .. } => (Sort::Action, name),
             Decl::Law { name, .. } => (Sort::Law, name),
         };
         let text = text.trim_matches('\n').trim_end().to_string();

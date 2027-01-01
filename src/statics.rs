@@ -32,7 +32,7 @@ pub fn check(program: &mut Program) -> Result<(), Vec<Diag>> {
             let place = if c.name.is_empty() {
                 format!("fact {name}")
             } else {
-                format!("rule {name}, case {}", c.name)
+                crate::core::place(name, &c.name)
             };
             if let Some(l) = stuck.first() {
                 diags.push(not_determined(&place, c, l, &known));

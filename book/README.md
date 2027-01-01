@@ -17,7 +17,7 @@ $ typst compile --ignore-system-fonts book/herbrand.typ
 | `syntax/` | Which word is what, and the colour of each kind of word |
 | `logo/` | The logo: in green, on a dark background, in black, and as an icon |
 
-**What the book prints is checked.** `tests/book.rs` runs each command of `sessions/` again,
+**What the book prints is checked.** `base/tests/book.rs` runs each command of `sessions/` again,
 and compares. After a change of a message, `UPDATE=1 cargo test --test book` rewrites them:
 read the diff, and the text around it. To add a session, write its lines `$ herbrand ...`
 and do the same. A program that does not work yet is shown with `#planned`.

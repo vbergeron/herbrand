@@ -7,12 +7,12 @@ file_extensions: [herbrand]
 scope: source.herbrand
 
 variables:
-  declaration: '\b(?:symbol|type|fact|input|given|rule|law|admit)\b'
+  declaration: '\b(?:symbol|type|fact|input|given|rule|action|law|admit|change)\b'
   name: '[a-z][A-Za-z0-9_]*'
 
 contexts:
   main:
-    - match: '\b(?:admit\s+)?(?:law|given|rule|fact|input)\b(?=\s+({{name}}))'
+    - match: '\b(?:admit\s+)?(?:law|given|rule|action|fact|input)\b(?=\s+({{name}}))'
       scope: keyword.declaration.herbrand
       push: declared
     - match: '{{declaration}}'

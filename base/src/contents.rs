@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::io;
+use std::rc::Rc;
 
 use herbrand::check;
 use herbrand::data::Row;
@@ -83,7 +84,7 @@ pub struct Tables {
 struct Accepted {
     rules: Id,
     tables: BTreeMap<String, Digest>,
-    world: World,
+    world: Rc<World>,
 }
 
 /// How many to keep: they take memory. One for each branch where work goes on is enough.
@@ -96,6 +97,18 @@ impl Tables {
 
     pub(crate) fn known(&self, version: Id) -> Option<Rules> {
         self.rules.borrow().get(&version).cloned()
+    }
+
+    pub(crate) fn keep(&self, rules: Id, tables: BTreeMap<String, Digest>, world: Rc<World>) {
+        let mut worlds = self.worlds.borrow_mut();
+        worlds.push_front(Accepted { rules, tables, world });
+        worlds.truncate(WORLDS);
+    }
+
+    pub(crate) fn kept(&self, rules: Id, tables: &BTreeMap<String, Digest>) -> Option<Rc<World>> {
+        let worlds = self.worlds.borrow();
+        let found = worlds.iter().find(|w| w.rules == rules && w.tables == *tables);
+        found.map(|w| w.world.clone())
     }
 }
 
@@ -113,7 +126,7 @@ impl Contents for Tables {
         let rules = self.known(step.note.rules).ok_or_else(|| {
             io::Error::other(format!("the rules {} are not loaded", step.note.rules))
         })?;
-        let mut worlds = self.worlds.borrow_mut();
+        let worlds = self.worlds.borrow();
         let close = step.before.as_ref().and_then(|(_, before)| {
             worlds.iter().find(|w| w.rules == before.note.rules && w.tables == before.tables)
         });
@@ -133,9 +146,8 @@ impl Contents for Tables {
         Ok(match world {
             Err(problems) => Some(shown(&problems)),
             Ok(world) => {
-                let tables = step.tables.clone();
-                worlds.push_front(Accepted { rules: step.note.rules, tables, world });
-                worlds.truncate(WORLDS);
+                drop(worlds);
+                self.keep(step.note.rules, step.tables.clone(), world.into());
                 None
             }
         })

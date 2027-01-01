@@ -63,6 +63,7 @@ above.
 | Full calculus of constructions, or a core based on functions as in Lean | Not needed for first-order rules; types would have to compute with total functions |
 | Scryer Prolog for execution | Attractive for embedding, but less mature than SWI. May be revisited |
 | Unrestricted negation, as in ASP | Several models or none; the rules here are deterministic |
+| Data in JSON files, one for each `input` | A second way to write a row. The owner preferred effects in the language: [actions.md](actions.md) |
 | A single keyword for `given` and `law` | An unprovable law could silently become an assumption |
 
 ## Evidence so far
@@ -85,6 +86,7 @@ small random worlds found no counterexample to those.
 3. **Name.** A small "Herbrand Programming Language" already exists
    (github.com/herbrand-lang). Fine for private use, to reconsider before a wide
    release.
-4. **Scopes and actions.** An action should declare the slice of state it reads
-   and writes, and absence should only be readable inside that slice.
-   A simplified case was proved in Rocq; the general theorem is open.
+4. **Proofs about actions.** Actions exist: see [actions.md](actions.md). To prove what they
+   keep, an action may have to declare the slice of state it reads and writes, and absence
+   should only be readable inside that slice. A simplified case was proved in Rocq; the general
+   theorem is open.

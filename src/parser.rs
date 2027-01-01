@@ -14,7 +14,7 @@ const MAX_DEPTH: usize = 64;
 pub const TACTICS: &[&str] = &["induction", "cases", "split", "use", "have", "compute", "auto"];
 
 pub const DECL_START: &[&str] =
-    &["symbol", "type", "fact", "input", "given", "rule", "law", "admit"];
+    &["symbol", "type", "fact", "input", "given", "rule", "action", "law", "admit"];
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
     let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: false };
@@ -39,6 +39,30 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
         }
     }
     if diags.is_empty() { Ok(Program { decls }) } else { Err(diags) }
+}
+
+/// Parses a file of changes.
+pub fn parse_changes(source: &str) -> Result<Vec<Change>, Vec<Diag>> {
+    let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: true };
+    let (mut changes, mut diags) = (Vec::new(), Vec::new());
+    if p.peek() == &Tok::Eof {
+        return Err(vec![p.unexpected("`change`")]);
+    }
+    while p.peek() != &Tok::Eof {
+        let start = p.pos;
+        match p.change() {
+            Ok(change) => changes.push(change),
+            Err(e) => {
+                diags.push(e);
+                p.depth = 0;
+                p.pos = p.pos.max(start + 1).min(p.tokens.len() - 1);
+                while !matches!(p.peek(), Tok::Eof | Tok::Keyword("change")) {
+                    p.pos += 1;
+                }
+            }
+        }
+    }
+    if diags.is_empty() { Ok(changes) } else { Err(diags) }
 }
 
 /// Parses a query: conditions separated by commas.
@@ -148,7 +172,8 @@ impl Parser {
     fn decl(&mut self) -> Res<Decl> {
         let Tok::Keyword(keyword) = *self.peek() else {
             return Err(self.unexpected("a declaration").help(
-                "a declaration starts with symbol, type, fact, input, given, rule, law or admit law",
+                "a declaration starts with symbol, type, fact, input, given, rule, action, law or admit \
+                 law",
             ));
         };
         match keyword {
@@ -259,8 +284,99 @@ impl Parser {
                 self.no_proof("an admitted law has no proof")?;
                 Ok(Decl::Law { name, vars, clause, proof: LawProof::Admitted })
             }
+            "action" => {
+                self.advance();
+                let name = self.lower("a name")?;
+                let params = self.params()?;
+                if matches!(self.peek(), Tok::Sym(":")) {
+                    let message = format!("the action `{}` cannot promise a result", name.text);
+                    return Err(Diag::new(self.span(), message)
+                        .help("an action changes the data; use a `rule` to compute something"));
+                }
+                let mut cases = Vec::new();
+                while self.eat("|") {
+                    cases.push(self.action_case()?);
+                }
+                if cases.is_empty() {
+                    return Err(self.unexpected("`|` and a case of the action"));
+                }
+                Ok(Decl::Action { name, params, cases })
+            }
+            "change" => Err(self
+                .unexpected("a declaration")
+                .help("a change is not a part of the program: write it in a file of its own")),
             _ => Err(self.unexpected("a declaration")),
         }
+    }
+
+    fn action_case(&mut self) -> Res<ActionCase> {
+        let name = self.lower("a case name")?;
+        if !self.eat(":") {
+            return Err(self
+                .unexpected("`:` after the case name")
+                .help("each case of an action is named: `| name: conditions -> + row, - row`"));
+        }
+        let mut premises = Vec::new();
+        if !self.at_effect() {
+            premises = self.comma_list(Self::literal)?;
+            self.expect("->")?;
+        }
+        let effects = self.comma_list(Self::effect)?;
+        Ok(ActionCase { name, premises, effects })
+    }
+
+    /// Otherwise, `-` starts a negative number.
+    fn at_effect(&self) -> bool {
+        matches!(self.peek(), Tok::Sym("+" | "-"))
+            && matches!(self.tokens[self.pos + 1].tok, Tok::Lower(_))
+    }
+
+    fn effect(&mut self) -> Res<Effect> {
+        let add = self.eat("+");
+        if !add && !self.eat("-") {
+            return Err(self.unexpected("`+` or `-`").help(
+                "an effect adds a row, `+ client(c, Vip)`, or removes one, `- client(c, Vip)`",
+            ));
+        }
+        Ok(Effect { add, atom: self.atom("an `input`")? })
+    }
+
+    fn atom(&mut self, what: &str) -> Res<Atom> {
+        let name = self.lower(what)?;
+        Ok(Atom { name, args: self.args()?.0 })
+    }
+
+    fn change(&mut self) -> Res<Change> {
+        if !self.eat_keyword("change") {
+            return Err(self
+                .unexpected("`change`")
+                .help("this file contains changes: `change \"name\"`, then one effect per line"));
+        }
+        let span = self.span();
+        let Tok::Text(name) = self.peek().clone() else {
+            return Err(self
+                .unexpected("the name of the change")
+                .help("say what happened, between double quotes"));
+        };
+        self.advance();
+        let mut items = Vec::new();
+        while !matches!(self.peek(), Tok::Eof | Tok::Keyword("change")) {
+            if self.tokens[self.pos - 1].span.line == self.span().line {
+                return Err(self
+                    .unexpected("the end of the line")
+                    .help("write one effect per line"));
+            }
+            items.push(match self.peek() {
+                Tok::Lower(_) => Item::Call(self.atom("an action")?),
+                Tok::Sym("+" | "-") => Item::Effect(self.effect()?),
+                _ => return Err(self.unexpected("`+`, `-` or an action")),
+            });
+        }
+        if items.is_empty() {
+            return Err(Diag::new(span, "this change does nothing")
+                .help("write its effects below, one per line: `+ row`, `- row` or an action"));
+        }
+        Ok(Change { name, span, items })
     }
 
     fn no_proof(&self, message: &str) -> Res<()> {

@@ -32,11 +32,11 @@ New to the project? Start with `docs/handoff.md`.
 
 ## Current step
 
-Loading data comes first: the plan is in `docs/connectors.md`, and some of it waits for the
-owner's answers. Values are in `src/data.rs`. Versions are in the crate
+Data is written and changed with `action` and `change`: `docs/actions.md`. How it is checked and
+kept is in `docs/connectors.md`. Values are in `src/data.rs`. Versions are in the crate
 `history/`, which must not depend on the rest, nor the rest on it: only the crate `base/` knows both. It keeps
-the rules and the data in a folder, and asks SWI-Prolog. Versions of the rules are described in
-`docs/versions.md`. Then:
+the rules and the data in a folder, asks SWI-Prolog, and contains the command `herbrand`. Versions of the rules are described in
+`docs/versions.md`. The second edition of the book comes next, when the owner asks for it. Then:
 
 Proofs written with tactics are described in `docs/proofs.md`: the next step there is the
 proofs of promises. To prove a law, run `herbrand prove FILE LAW` and edit its `proof`
@@ -51,7 +51,7 @@ both places.
 
 The book is in `book/`, written with [Typst](https://typst.app). A new keyword or tactic
 also goes in `book/syntax/herbrand.sublime-syntax`; a test compares them.
-Its programs and the commands it prints are files, run by `tests/book.rs`: see
+Its programs and the commands it prints are files, run by `base/tests/book.rs`: see
 `book/README.md`.
 
 ## Testing

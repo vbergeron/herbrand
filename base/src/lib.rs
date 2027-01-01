@@ -11,15 +11,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::{fmt, fs, io};
 
+use herbrand::action::Change;
 use herbrand::data::Row;
 use herbrand::diag::Diag;
-use herbrand::rules::Rules;
+use herbrand::rules::{Rules, World};
 use herbrand::source::{Declaration, join, split};
 use herbrand_history::store::{Folder, Swept};
-use herbrand_history::{Digest, History, Id, Pruned, Refused, Time, sweep};
+use herbrand_history::{Changes, Digest, History, Id, Pruned, Refused, Time, sweep, table};
 
 mod contents;
 mod prolog;
@@ -52,6 +54,7 @@ pub enum Error {
     /// The data does not suit the rules.
     Data(String),
     Prolog(String),
+    Other(String),
 }
 
 impl fmt::Display for Error {
@@ -63,9 +66,10 @@ impl fmt::Display for Error {
                 write!(f, "{}", messages.join("\n"))
             }
             Error::Nothing { branch, time } => {
-                write!(f, "the branch `{branch}` had no version at the time {}", time.0)
+                write!(f, "the branch `{branch}` had no version yet at this time ({})", time.0)
             }
             Error::Rules(message) => write!(f, "the rules are in conflict: {message}"),
+            Error::Other(message) => write!(f, "{message}"),
             Error::Data(message) => write!(f, "the data does not suit the rules: {message}"),
             Error::Prolog(message) => write!(f, "SWI-Prolog failed: {message}"),
         }
@@ -108,6 +112,17 @@ pub struct Answer {
     pub warning: Option<String>,
     pub rules: Id,
     pub data: Id,
+}
+
+/// A change that was recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    pub name: String,
+    pub id: Id,
+    /// Numbers of rows.
+    pub added: usize,
+    pub removed: usize,
+    pub conflict: Option<String>,
 }
 
 impl Base {
@@ -161,6 +176,142 @@ impl Base {
         Ok(self.rules.commit(branch, [((), declarations)], note.into(), time)?)
     }
 
+    /// Checks the data of a branch with its last rules, and records the result. An `input`
+    /// that these rules have added starts without rows. One that they no longer declare goes
+    /// away if it has no rows; otherwise the data is in conflict, and nothing is lost.
+    ///
+    /// Call it after [`Base::write_rules`], so that a question finds data that suits the
+    /// last rules. `None` when nothing was to be done, or when the rules make no sense.
+    pub fn follow(&mut self, branch: &str, note: &str, time: Time) -> Result<Option<Id>, Error> {
+        let (rules, tip) = (self.rules.tip(branch)?, self.data.tip(branch)?);
+        let program = match self.program(rules) {
+            Err(Error::Source(_)) => return Ok(None),
+            program => program?,
+        };
+        let version = self.data.version(tip).expect("the tip is there");
+        if version.note.rules == rules {
+            return Ok(None);
+        }
+        let declared: Vec<String> = program.schema().tables().map(|t| t.name().into()).collect();
+        let (old, new): (Vec<&String>, Vec<&String>) =
+            declared.iter().partition(|name| version.tables.contains_key(*name));
+        let mut gone = Vec::new();
+        for name in version.tables.keys().filter(|name| !old.contains(name)) {
+            if self.data.table(tip, name)?.is_empty() {
+                gone.push(name.clone());
+            }
+        }
+        let note = Note { rules, text: note.into() };
+        let new: Vec<_> = new.into_iter().map(|name| table(name.clone(), [])).collect();
+        for name in &gone {
+            self.data.remove(branch, name, note.clone(), time)?;
+        }
+        Ok(Some(self.data.commit(branch, new, note, time)?))
+    }
+
+    /// Applies a file of changes: each one makes a version, named after it. If one cannot
+    /// be applied, none is. A change that breaks a `given` can be: it makes a version in
+    /// conflict.
+    pub fn apply(&mut self, branch: &str, text: &str, time: Time) -> Result<Vec<Applied>, Error> {
+        let rules = self.rules.tip(branch)?;
+        let program = self.usable(rules)?;
+        let changes = program.changes(text).map_err(Error::Source)?;
+        let tip = self.data.tip(branch)?;
+        let digests = &self.data.version(tip).expect("the tip is there").tables;
+        let mut state = self.data.state(tip)?;
+        // First without recording anything.
+        let mut world: Option<Rc<World>> = self.data.contents().kept(rules, digests);
+        let mut plan = Vec::new();
+        for (i, change) in changes.iter().enumerate() {
+            if change.runs_actions() && world.is_none() {
+                let found = program.world(&state).map_err(|problems| {
+                    let why = contents::shown(&problems);
+                    Error::Data(format!(
+                        "{why}
+change {:?} runs an action, which needs valid data: solve this with `+` and `-` first",
+                        change.name
+                    ))
+                })?;
+                let found = Rc::new(found);
+                if i == 0 {
+                    self.data.contents().keep(rules, digests.clone(), found.clone());
+                }
+                world = Some(found);
+            }
+            let delta = program.delta(change, &state, world.as_deref()).map_err(Error::Source)?;
+            // Only worth it if another action follows.
+            world = match world {
+                Some(w) if changes[i + 1..].iter().any(Change::runs_actions) => {
+                    w.change(delta.iter().map(|(name, (a, r))| (name, a, r))).ok().map(Rc::new)
+                }
+                _ => None,
+            };
+            let changes = delta.into_iter().map(|(name, (added, removed))| {
+                let rows = state.entry(name.clone()).or_default();
+                removed.iter().for_each(|row| _ = rows.remove(row));
+                rows.extend(added.iter().cloned());
+                (name, Changes { added, removed })
+            });
+            plan.push((change.name.clone(), changes.collect::<Vec<_>>()));
+        }
+        let mut out = Vec::new();
+        for (name, changes) in plan {
+            let count = |of: fn(&Changes<Row>) -> usize| changes.iter().map(|(_, c)| of(c)).sum();
+            let (added, removed) = (count(|c| c.added.len()), count(|c| c.removed.len()));
+            let note = Note { rules, text: name.clone() };
+            let id = self.data.change(branch, changes, note, time)?;
+            let conflict = self.data.version(id).expect("just recorded").conflict.clone();
+            out.push(Applied { name, id, added, removed, conflict });
+        }
+        Ok(out)
+    }
+
+    /// Refuses a time that is before the last version of one of these branches, in the rules
+    /// or in the data. What changes both asks first, so as not to stop in the middle.
+    pub fn accepts_time(&self, branches: &[&str], time: Time) -> Result<(), Error> {
+        for branch in branches {
+            self.rules.accepts_time(branch, time)?;
+            self.data.accepts_time(branch, time)?;
+        }
+        Ok(())
+    }
+
+    /// A new branch of the rules and of the data, to try something.
+    pub fn branch(&mut self, name: &str, from: &str) -> Result<(), Error> {
+        let (rules, data) = (self.rules.tip(from)?, self.data.tip(from)?);
+        for known in [self.rules.tip(name), self.data.tip(name)] {
+            if known.is_ok() {
+                return Err(Refused::BranchExists(name.into()).into());
+            }
+        }
+        self.rules.branch(name, rules)?;
+        Ok(self.data.branch(name, data)?)
+    }
+
+    /// Brings the rules and the data of a branch into another one. `false` when there was
+    /// nothing to bring. The result can be in conflict. If the rules that result make no
+    /// sense, the data waits: correct them, and merge again.
+    pub fn merge(&mut self, into: &str, from: &str, time: Time) -> Result<bool, Error> {
+        self.accepts_time(&[into, from], time)?;
+        let text = format!("merge {from}");
+        let brought = self.rules.merge(into, from, text.clone(), time)?.is_some();
+        let rules = self.rules.tip(into)?;
+        self.usable(rules)?;
+        let note = Note { rules, text: text.clone() };
+        let data = self.data.merge(into, from, note, time)?.is_some();
+        self.follow(into, &text, time)?;
+        Ok(brought || data)
+    }
+
+    /// The rules of a version, if they make sense. A law may be unproved.
+    fn usable(&self, rules: Id) -> Result<Rules, Error> {
+        let conflict = || self.rules.version(rules).and_then(|v| v.conflict.clone());
+        self.program(rules).map_err(|e| match (e, conflict()) {
+            (Error::Source(_), Some(message)) => Error::Rules(message),
+            (e, _) => e,
+        })
+    }
+
     /// The compiled rules of a version, to make rows, or a note for a version of the data.
     pub fn program(&self, version: Id) -> Result<Rules, Error> {
         if let Some(rules) = self.data.contents().known(version) {
@@ -199,11 +350,10 @@ impl Base {
     ) -> Result<Answer, Error> {
         let (rules_id, data_id) = (Self::at(&self.rules, rules)?, Self::at(&self.data, data)?);
         let warning = self.rules.version(rules_id).and_then(|v| v.conflict.clone());
-        let program = match (&warning, self.program(rules_id)) {
-            (Some(message), Ok(_)) if strict => return Err(Error::Rules(message.clone())),
-            (Some(message), Err(Error::Source(_))) => return Err(Error::Rules(message.clone())),
-            (_, program) => program?,
-        };
+        let program = self.usable(rules_id)?;
+        if let Some(message) = warning.as_ref().filter(|_| strict) {
+            return Err(Error::Rules(message.clone()));
+        }
         let question = program.question(query).map_err(Error::Source)?;
         self.fits(rules_id, &program, data_id)?;
 

@@ -8,6 +8,9 @@ use herbrand::rules::Rules;
 use herbrand_base::{Answer, At, Base, Error, Note};
 use herbrand_history::{Changes, Id, Refused, Time, table};
 
+#[path = "../../tests/swipl/mod.rs"]
+mod swipl;
+
 const FIRST: &str = "symbol Person
 type Segment = Vip | Standard
 input client(id: Person, segment: Segment)
@@ -44,16 +47,6 @@ impl Drop for Place {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-fn swipl() -> bool {
-    let found = std::process::Command::new("swipl").arg("--version").output().is_ok();
-    // In CI, a missing SWI-Prolog must not look like a success.
-    assert!(found || std::env::var_os("CI").is_none(), "swipl is not installed");
-    if !found {
-        eprintln!("SKIPPED: swipl is not installed");
-    }
-    found
 }
 
 fn client(rules: &Rules, id: &str, segment: &str) -> Row {
@@ -113,7 +106,7 @@ fn the_rules_and_the_data_have_their_own_time() {
         let (rules, data) = (At::new(branch, Time(rules)), At::new("main", Time(data)));
         base.ask(query, rules, data, true, 10)
     };
-    let swipl = swipl();
+    let swipl = swipl::available();
     let expect = |rules, data, want: &str| match ask(rules, data) {
         Err(Error::Prolog(_)) if !swipl => {}
         Ok(Answer { text, .. }) => {
@@ -171,7 +164,7 @@ fn rules_that_are_not_proved_answer_with_a_warning() {
     };
     let Err(Error::Rules(message)) = ask(1, true) else { panic!() };
     assert!(message.contains("small"), "{message}");
-    if swipl() {
+    if swipl::available() {
         let answer = ask(1, false).unwrap();
         assert_eq!((answer.text.as_str(), answer.warning), ("r? = 30\n", Some(message)));
         assert_eq!(ask(0, false).unwrap().warning, None);
@@ -227,6 +220,21 @@ fn a_table_that_is_removed_is_missing() {
     assert_eq!(conflict(&base, id), None);
 }
 
+/// Even if only the rules changed.
+#[test]
+fn the_data_follows_the_rules_after_a_merge() {
+    let place = Place::new("follow");
+    let mut base = Base::create(&place.0, FIRST, [], "", Time(0)).unwrap();
+    base.branch("draft", "main").unwrap();
+    let more = FIRST.to_string() + "\ninput visit(id: Person)";
+    base.write_rules("draft", &more, "", Time(1)).unwrap();
+    assert_eq!(base.merge("main", "draft", Time(2)), Ok(true));
+    let data = base.data.version(base.data.tip("main").unwrap()).unwrap();
+    assert_eq!(data.note.rules, base.rules.tip("main").unwrap());
+    assert!(data.conflict.is_none() && data.tables.contains_key("visit"));
+    assert_eq!(base.merge("main", "draft", Time(3)), Ok(false));
+}
+
 /// A pruning keeps the rules that the data was checked with, however old they are.
 #[test]
 fn a_pruning_keeps_the_rules_that_the_data_needs() {
@@ -273,7 +281,7 @@ fn random_changes_are_checked_and_answered_as_a_whole() {
     let mut random = Random(11);
     let (mut good, mut bad, mut asked) = (0, 0, 0);
     let mut last = base.data.tip("main").unwrap();
-    let swipl = swipl();
+    let swipl = swipl::available();
     for time in 1..240 {
         let version = if random.below(5) == 0 { old } else { new };
         let rules = base.program(version).unwrap();
@@ -318,25 +326,12 @@ fn random_changes_are_checked_and_answered_as_a_whole() {
                 let world =
                     base.program(new).unwrap().world_after(&full, &base.data.state(id).unwrap());
                 let text = world.unwrap().query(query, 100).unwrap();
-                assert_eq!(answer.text, run(&text), "{query}");
+                assert_eq!(answer.text, swipl::run(&text), "{query}");
             }
         }
     }
     eprintln!("{good} good, {bad} bad, {asked} asked");
     assert!(good > 80 && bad > 40 && (!swipl || asked > 6));
-}
-
-fn run(program: &str) -> String {
-    use std::io::Write;
-    let mut child = std::process::Command::new("swipl")
-        .args(["-q", "-f", "none", "-g"])
-        .args(["load_files(user:program, [stream(user_input)])", "-t", "halt"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(program.as_bytes()).unwrap();
-    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
 }
 
 #[test]
