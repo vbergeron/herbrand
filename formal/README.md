@@ -21,6 +21,7 @@ A file is compiled again only when its text, or a compiled file that it uses, ch
 | `Soundness.v` | Each step of the checker is correct |
 | `Main.v` | Accepted laws are true; `0 = 1` is never accepted |
 | `Types.v` | Types with conditions mean the same as their translation |
+| `Typing.v` | Rules and laws with types: their meaning, the closest common type, the result that disappears, the conditions that can be left out |
 | `Script.v` | Proofs written with tactics: sound, resistant to new facts, and complete |
 | `Examples.v` | Real proofs, accepted; forged proofs, refused |
 

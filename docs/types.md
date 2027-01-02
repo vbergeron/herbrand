@@ -169,8 +169,8 @@ With `total(l: [Int])`:
 | The same, elements in `Nat` | None |
 
 So a condition stays attached to the variable, and applies to whatever gives it a
-value. It can be left out only when the value is known before the call, and comes
-from an included type.
+value. It can be left out when the other conditions of the case imply it: see
+[Conditions that can be left out](#conditions-that-can-be-left-out).
 
 ### In the kernel
 
@@ -203,9 +203,13 @@ rule len(l: [a]): Nat
 ```
 
 A lowercase name in the place of a type stands for any type. The only thing to do
-with a value of type `a` is to compare it with `=` or `!=`. A law about `len` is
-proved once, for a type of which nothing is known, not even that it has a value.
-In a call, `a` is the closest common type of what it receives.
+with a value of type `a` is to compare it with `=` or `!=`. In a call, `a` is the closest
+common type of what it receives.
+
+**Proposed: one copy for each type**, as `++` does today. The kernel sees ordinary relations. A law
+about `len` is written once, and its proof is checked for each copy, and for a type of which nothing
+is known. This costs time, and asks nobody to trust a new theorem: see [What is not
+proved](#what-is-not-proved).
 
 `type Pair(a, b)` is left out for now.
 
@@ -425,12 +429,105 @@ It asks that a condition between fields only uses these fields.
 A clause thus contains the conditions of its own result. This is why `minus(2, 5)`
 has no result.
 
-**Inclusion.** `A ⊆ A`; `(A where P) ⊆ B` when `A ⊆ B`; `[A] ⊆ [B]` when `A ⊆ B`;
-nothing else. It decides without a proof, it is transitive
-(`Types.included_trans`), it never changes the shape (`Types.included_erase`), and
-each value of the first type is a value of the second one (`Types.inclusion`).
+**Using a relation says that its arguments have the right types, even under `not`.** So
+`p(t)` stands for `cond(T, t), p(t)`, and `not p(t)` for `cond(T, t), not p(t)`, where `T` is the type
+in the header of `p`. With `even(n: Nat)`, `not even(-1)` does not hold, and neither does `even(-1)`:
+the question has no meaning there. This is what the program does today. For `p(t)`, the condition adds
+nothing, since `p` already contains it (`Typing.use_positive`). For `not p(t)`, it does.
+In a goal, a message must name the condition that is missing, not only `not even(-1)`.
+
+**A condition on the result** can use the parameters, as `d <= price` in `discount`. It is a literal of
+the case, where each name of the header is replaced by the term of the conclusion.
+
+**Levels.** They are checked on the translated program, where `valid_T` is a relation like the others.
+This refuses a rule whose own argument has a type that says `not` of this rule.
+
+**The result of the translation** has the meaning of the program as it is written, with its types:
+
+- a rule gives the values that one of its cases gives, for variables, arguments and a result that have
+  their types (`Typing.rule_meaning`);
+- a law is true exactly when it holds for all the values of the types of its variables
+  (`Typing.law_meaning`).
+
+The type checker only has to guarantee shapes (`Checked`, in `Typing.v`). If it forgets a condition
+elsewhere, the kernel refuses a proof; it cannot accept a false one.
+
+### Inclusion
+
+`A ⊆ A`; `(A where P) ⊆ B` when `A ⊆ B`; `[A] ⊆ [B]` when `A ⊆ B`; nothing else.
+
+| Property | Theorem |
+| --- | --- |
+| A program decides it, without a proof | `Typing.included_decides` |
+| It is an order | `Types.included_trans`, `Typing.included_antisym` |
+| It never changes the shape | `Types.included_erase` |
+| Each value of the first type is a value of the second one | `Types.inclusion` |
+| Two types have a common type when they have the same shape | `Typing.common_exists` |
+| This common type is the closest one | `Typing.common_includes`, `Typing.common_closest` |
+
+To find `common(A, B)`: the types that include `A` form a chain, such as `Percent`, `Nat`, `Int`. Take
+the first one that includes `B`.
+
+**The type of a variable** is the closest common type of its uses in the clause. An operation such as
+`+` or `<` is not a use. A use with a narrower type adds its condition, by the rule above.
+
 Inside a proof, the law `valid_[A](l) -> valid_[B](l)` is generated and proved like
 any law. If it is not proved, the search is too weak; nothing false can follow.
+
+### The result that disappears
+
+A case *computes* a result when its variables and its parameters have their types, and its conditions
+hold. Nothing is said about the type of the result. Each case must then satisfy:
+
+    its variables and parameters have their types, its conditions hold
+      ->  the result has its type, and the condition of the header holds
+
+These statements are true for all the cases **if and only if** each computed result is an answer of
+the rule (`Typing.nothing_lost`). So the check refuses nothing without a reason, and misses nothing.
+`minus(a, b) = a - b` fails it, with 2 and 5 (`Typing.minus_refused`). The program is the same with or
+without this proof: what is not proved can only be missing, never wrong.
+
+### Conditions that can be left out
+
+A case can lose a condition that its other conditions imply. This does not change the meaning of any
+relation (`Typing.conditions_left_out`), even when the reason is the rule itself, in a recursive call.
+
+So `cond(T, x)` is not needed in a case where `x` is an argument of a relation, without `not`, whose
+header gives it a type included in `T`. In `len` on a `[Nat]`, `len(r)` already says that `r` is a
+`[Nat]`: only `x >= 0` is left. This is for Prolog, which would otherwise read the list again at each
+step. The kernel keeps all the conditions.
+
+### What a good type system has
+
+These are the properties that the literature asks for, and what they become here.
+
+| Property | In Herbrand | State |
+| --- | --- | --- |
+| **Preservation**: a computation keeps its type (Wright and Felleisen) | Each answer of a rule has the types of its header | Proved: `Typing.domain` |
+| **Progress**: a well typed program is never stuck | `f is defined`: each argument has a result, and the rule ends | A law for each rule. That rules end is checked, but the check is not modelled |
+| **Consistency**: nothing absurd is proved | `0 = 1` is refused, if some data satisfies each `given` | Proved: `Main.consistent` |
+| **Decidable checking** | Shapes and inclusion: always an answer, yes or no. Conditions: a proof, which may not be found | Proved for inclusion. It cannot be true for all conditions |
+| **Principal types**: one best type (Damas and Milner) | The closest common type | Proved: `Typing.common_closest`. The unification of `src/types.rs` is not modelled |
+| **Subtyping is an order, and is safe** | See above | Proved |
+| **Coherence**: the way a type was found does not change the meaning | Going from `Nat` to `Int` changes nothing in the value | Proved: `Types.included_erase`, `Types.inclusion` |
+| **Substitution**: a variable can be replaced by a value of its type | The use of a law on values | Proved: `Eval.sat_sub`, `Types.cond_sat`, and `Soundness.step_ok` for the step `Use` |
+| **Weakening**: one more hypothesis breaks nothing | One more fact does not break a proof | Proved: `Script.robust` |
+| **Canonical forms**: the type says how a value is built | `cases` looks at all the constructors | Proved: `Types.InCon`, `Soundness.step_ok` |
+| **Erasure**: proofs cost nothing when the program runs | Evidence is never data. Some conditions are still checked | Proved: `Typing.conditions_left_out` |
+| **Termination of the checker** | Types do not compute, so checking a type never runs a rule | By design |
+| **Parametricity**: a generic rule does the same for all types (Reynolds) | Not claimed: one copy for each type | See below |
+
+Two properties are **not** wanted. *Completeness*, where each true law has a proof: it is impossible
+with integers and products. And *proofs as values*: see [What it is not](#what-it-is-not).
+
+### What is not proved
+
+- That the Rust code follows this model. Cases and forged proofs compare them.
+- That Prolog gives the answers of the model: tests compare them, on random programs.
+- That a law proved for a parameter `a` holds for a type put in its place. With conditions, it is not
+  only a renaming: that the last element of a `[Percent]` is a `Percent` must be shown. One copy for each
+  type avoids the question.
+- The several directions of `reads`, except their promises, which are ordinary laws.
 
 ### Evidence
 
@@ -485,7 +582,7 @@ Only the first two change the kernel.
 
 1. The syntax of `where` in a result, and of `reads`.
 2. Is a result that can disappear an error, as proposed, or part of the meaning of
-   `?`, as today?
+   `?`, as today? The check is exact: see [The result that disappears](#the-result-that-disappears).
 3. Units. A price and a quantity can already be separate records, but
    `quantity * price` must then be written with `.value`. A condition does not help:
    it takes a distinct type.

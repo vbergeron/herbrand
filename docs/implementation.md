@@ -45,10 +45,10 @@ law has to repeat it.
 | Step | Result | Of the target | Already proved in Rocq |
 | --- | --- | --- | --- |
 | 1. Induction (**done**) | The kernel knows three measures | | All of it |
-| 2. Types | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v` |
-| 3. `where` | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, except a result that depends on parameters: plain literals of the case |
+| 2. Types | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v`, `Typing.v` |
+| 3. `where` | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
 | 4. Choices | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
-| 5. Relations in `where`, type parameters | | `len` | Conditions: yes. Using a generic law at `A = [Int]`: **to prove first** |
+| 5. Relations in `where`, type parameters | | `len` | Conditions: yes. Parameters: nothing to prove, with one copy for each type |
 | 6. `reads` | Other directions | `fee` | The promise is an ordinary law. Termination: not modelled |
 
 ```
@@ -83,7 +83,7 @@ an element with `x >= 0`, because the kernel reads the type. Without it, only
 `valid_[Nat](l)` gives this condition. So both come together, in this order:
 
 1. **Types above.** One new module, `src/types/conditions.rs`, follows
-   `formal/Types.v`:
+   `formal/Types.v` and `formal/Typing.v`:
 
    | Function | Role |
    | --- | --- |
@@ -107,8 +107,9 @@ an element with `x >= 0`, because the kernel reads the type. Without it, only
 Around it:
 
 - `verify` proves the inclusions that the program uses, by the ordinary search.
-- `prolog` emits `valid_T` only where a call can produce a value without knowing the
-  condition: see "Reading backwards".
+- `prolog` leaves out the conditions that the calls of the case imply: see "Conditions that can be
+  left out".
+- A goal `not p(x)` whose argument may be outside of the type of `p` says so in the message.
 - `eval` generates values from `Type`, so that they satisfy the conditions.
 - Messages name the type of the user, never `valid_...`.
 
@@ -155,11 +156,10 @@ Two pull requests, in any order.
 
 - **Relations.** `cond` gives an atom. New check: a relation is not used in the type
   of its own arguments, directly or not.
-- **Parameters.** First in Rocq: a law proved for any `A` holds for a type put in its
-  place. Then a lowercase type name is a symbol without a declaration in the kernel,
-  and `lower` makes one copy of the relation for each type used.
+- **Parameters.** `lower` makes one copy of the relation for each type used, and one for a symbol
+  of which nothing is known. A law and its proof are copied too, and each copy is checked.
 
-**Done when** `o: Order where paid(o)` and `len` work, and a law on `len` is proved
+**Done when** `o: Order where paid(o)` and `len` work, and a law on `len` is written
 once.
 
 ## Step 6. `reads`
@@ -185,7 +185,7 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
 | Risk | Watch |
 | --- | --- |
 | Conditions add hypotheses, and slow the search down | Time of `./check.sh` before and after step 2 |
-| The search does not find proofs through `valid_T` | The cases with trees of step 2, written first |
+| The search does not find proofs through `valid_T` | The cases with trees of step 2, written first. A translation by hand of the target, without trees, is proved by `auto`: `tests/cases/translated_types.herbrand` |
 | Rust and Rocq drift apart | The same forged proofs on both sides |
 
 ## Answers needed
