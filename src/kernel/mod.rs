@@ -9,6 +9,9 @@
 //! intended model, where each relation is the least one closed under its
 //! clauses. A sequent is valid when, for every well-typed value of its free
 //! variables that satisfies the hypotheses, the goal holds in that model.
+//!
+//! The kernel only knows the shape of a type. What a type says besides, such as `n >= 0` for a
+//! `Nat`, is an ordinary literal of the program and of each statement.
 
 pub mod arith;
 
@@ -93,9 +96,10 @@ pub enum Evidence {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     /// Proves the goal: a value for each existential variable, and evidence for
-    /// each literal.
+    /// each literal, those that come from the types last.
     Exact { witness: Vec<Term>, evidence: Vec<Evidence> },
-    /// Adds the conclusion of an instance of a general statement.
+    /// Adds the conclusion of an instance of a general statement. There is evidence for each
+    /// hypothesis, those that come from the types first.
     Use { source: Source, instance: Vec<Term>, evidence: Vec<Evidence> },
     /// Which case produced this hypothesis?
     Unfold(usize),
@@ -105,8 +109,7 @@ pub enum Step {
     Split(Lit),
     /// Names the value of an arithmetic expression.
     Let(Expr),
-    /// Adds a consequence of the hypotheses. The types and the order of natural
-    /// numbers are checked by looking for a hypothesis.
+    /// Adds a consequence of the hypotheses.
     Note(Lit, Evidence),
     /// Uses a hypothesis `a = b` between values that are not integers.
     Equate(usize),
@@ -149,6 +152,8 @@ pub struct Sequent {
     marks: BTreeMap<usize, Mark>,
     ex: Vec<(usize, Ty)>,
     goals: Vec<Lit>,
+    /// More goals: what the types of `ex` say about them.
+    ex_types: Vec<Lit>,
     induction: Option<InductionHyp>,
     /// The whole statement, as long as no step has been taken.
     root: Option<Rc<Statement>>,
@@ -158,21 +163,17 @@ type Res<T> = Result<T, &'static str>;
 
 impl Sequent {
     fn new(s: &Statement) -> Sequent {
-        let free = s.vars.iter().map(|v| Some(v.ty.clone()));
+        let free = s.vars.iter().map(|v| Some(v.ty.shape()));
         Sequent {
             vars: free.chain(s.ex.iter().map(|_| None)).collect(),
-            hyps: naturals(&s.vars).chain(s.hyps.iter().cloned()).collect(),
+            hyps: s.all_hyps(),
             marks: BTreeMap::new(),
-            ex: (s.vars.len()..).zip(&s.ex).map(|(i, v)| (i, v.ty.clone())).collect(),
+            ex: (s.vars.len()..).zip(&s.ex).map(|(i, v)| (i, v.ty.shape())).collect(),
             goals: s.goals.clone(),
+            ex_types: s.ex_types.clone(),
             induction: None,
             root: Some(Rc::new(s.clone())),
         }
-    }
-
-    /// Is this exact condition a hypothesis?
-    fn assumes(&self, l: &Lit) -> bool {
-        self.hyps.contains(l)
     }
 
     pub fn hyps(&self) -> &[Lit] {
@@ -181,6 +182,11 @@ impl Sequent {
 
     pub fn goals(&self) -> &[Lit] {
         &self.goals
+    }
+
+    /// What the types say about the existential variables. These are goals too.
+    pub fn ex_types(&self) -> &[Lit] {
+        &self.ex_types
     }
 
     /// The existential variables of the goal.
@@ -193,7 +199,7 @@ impl Sequent {
         self.vars.len()
     }
 
-    /// The type of a free variable; `None` for an existential one.
+    /// The shape of a free variable; `None` for an existential one.
     pub fn var_type(&self, v: usize) -> Option<&Ty> {
         self.vars.get(v)?.as_ref()
     }
@@ -208,18 +214,17 @@ impl Sequent {
         self.marks.get(&hyp) == Some(&Mark::Below)
     }
 
-    /// New variables, with what their types say about them.
+    /// New variables of these shapes. Nothing else is known about them.
     fn fresh(&mut self, vars: &[Var]) -> Vec<Term> {
         let start = self.vars.len();
-        self.hyps.extend(naturals(vars).map(|l| l.map(&|v| Term::Var(start + v))));
-        self.vars.extend(vars.iter().map(|v| Some(v.ty.clone())));
+        self.vars.extend(vars.iter().map(|v| Some(v.ty.shape())));
         (start..self.vars.len()).map(Term::Var).collect()
     }
 
     fn substitute(&mut self, s: &HashMap<usize, Term>) {
         let f = |v: usize| resolve(&Term::Var(v), s);
         self.hyps.iter_mut().for_each(|h| *h = h.map(&f));
-        self.goals.iter_mut().for_each(|g| *g = g.map(&f));
+        self.goals.iter_mut().chain(&mut self.ex_types).for_each(|g| *g = g.map(&f));
         if let Some(i) = &mut self.induction {
             i.bound = i.bound.map(&f);
         }
@@ -231,29 +236,31 @@ impl Sequent {
         next.root = None;
         match step {
             Step::Exact { witness, evidence } => {
-                if witness.len() != self.ex.len() || evidence.len() != self.goals.len() {
+                if witness.len() != self.ex.len()
+                    || evidence.len() != self.goals.len() + self.ex_types.len()
+                {
                     return Err("wrong number of witnesses");
                 }
                 for (w, (_, ty)) in witness.iter().zip(&self.ex) {
-                    self.has_type(kernel, w, ty)?;
+                    self.has_shape(kernel, w, ty)?;
                 }
                 let f = |v: usize| match self.ex.iter().position(|(e, _)| *e == v) {
                     Some(i) => witness[i].clone(),
                     None => Term::Var(v),
                 };
-                for (g, e) in self.goals.iter().zip(evidence) {
+                for (g, e) in self.goals.iter().chain(&self.ex_types).zip(evidence) {
                     self.holds(&g.map(&f), e)?;
                 }
                 Ok(vec![])
             }
             Step::Use { source, instance, evidence } => {
                 let statement = kernel.statement(source, self)?;
-                if instance.len() != statement.vars.len() || evidence.len() != statement.hyps.len()
-                {
+                let hyps = statement.all_hyps();
+                if instance.len() != statement.vars.len() || evidence.len() != hyps.len() {
                     return Err("wrong number of arguments");
                 }
                 for (t, v) in instance.iter().zip(&statement.vars) {
-                    self.has_type(kernel, t, &v.ty)?;
+                    self.has_shape(kernel, t, &v.ty.shape())?;
                 }
                 if let (Source::Induction(order), Some(i)) = (source, &self.induction) {
                     self.is_smaller(i, instance, evidence, order)?;
@@ -263,10 +270,11 @@ impl Sequent {
                     None => instance[v].clone(),
                     Some(i) => witnesses[i].clone(),
                 };
-                for (h, e) in statement.hyps.iter().zip(evidence) {
+                for (h, e) in hyps.iter().zip(evidence) {
                     self.holds(&h.map(&f), e)?;
                 }
-                next.hyps.extend(statement.goals.iter().map(|g| g.map(&f)));
+                let goals = statement.ex_types.iter().chain(&statement.goals);
+                next.hyps.extend(goals.map(|g| g.map(&f)));
                 Ok(vec![next])
             }
             Step::Unfold(h) => {
@@ -286,6 +294,7 @@ impl Sequent {
                     if !args.iter().zip(&c.head).all(|(a, h)| unify(a, &h.map(&f), &mut s)) {
                         continue;
                     }
+                    branch.hyps.extend(c.types.iter().map(|l| l.map(&f)));
                     // What is inside a derivation is strictly smaller.
                     if self.marks.contains_key(h) {
                         let new = (branch.hyps.len()..).zip(&c.body);
@@ -348,7 +357,7 @@ impl Sequent {
                 if !self.var_type(*var).is_some_and(Ty::is_integer) || *value == Term::Var(*var) {
                     return Err("only an integer variable can be replaced");
                 }
-                self.has_type(kernel, value, &Ty::Int)?;
+                self.has_shape(kernel, value, &Ty::Int)?;
                 let equal = Lit::Cmp(Cmp::Eq, Expr::var(*var), Expr::Term(value.clone()));
                 self.holds(&equal, evidence)?;
                 next.substitute(&HashMap::from([(*var, value.clone())]));
@@ -419,7 +428,7 @@ impl Sequent {
                 self.holds(&positive, low).is_ok() && self.holds(&less, high).is_ok()
             }
             (Measure::Derivation(p), []) => {
-                matches!(evidence[p], Evidence::Hyp(h) if self.is_below(h))
+                matches!(evidence[i.statement.types.len() + p], Evidence::Hyp(h) if self.is_below(h))
             }
             _ => false,
         };
@@ -457,14 +466,10 @@ impl Sequent {
         }
     }
 
-    fn has_type(&self, kernel: &Kernel, t: &Term, ty: &Ty) -> Res<()> {
+    fn has_shape(&self, kernel: &Kernel, t: &Term, ty: &Ty) -> Res<()> {
         let ok = match t {
-            Term::Var(v) => match (ty, self.var_type(*v)) {
-                (Ty::Int, Some(found)) => found.is_integer(),
-                (Ty::Nat, Some(found)) => found.is_integer() && self.assumes(&natural(*v)),
-                (_, found) => found == Some(ty),
-            },
-            Term::Int(n) => *ty == Ty::Int || *ty == Ty::Nat && *n >= 0,
+            Term::Var(v) => self.var_type(*v) == Some(ty),
+            Term::Int(_) => *ty == Ty::Int,
             Term::Con(c, args) => {
                 let constructors = kernel.program.constructors(ty).unwrap_or_default();
                 match constructors.iter().find(|(n, tys)| n == c && tys.len() == args.len()) {
@@ -472,7 +477,7 @@ impl Sequent {
                         return args
                             .iter()
                             .zip(tys)
-                            .try_for_each(|(a, ty)| self.has_type(kernel, a, ty));
+                            .try_for_each(|(a, ty)| self.has_shape(kernel, a, &ty.shape()));
                     }
                     None => false,
                 }
@@ -497,7 +502,9 @@ impl Sequent {
                 if params.len() != args.len() {
                     return Err("wrong number of arguments");
                 }
-                args.iter().zip(params).try_for_each(|(a, p)| self.has_type(kernel, a, &p.ty))
+                args.iter()
+                    .zip(params)
+                    .try_for_each(|(a, p)| self.has_shape(kernel, a, &p.ty.shape()))
             }
             Lit::Eq(a, b) | Lit::Ne(a, b) => self.in_scope(a).and_then(|_| self.in_scope(b)),
             Lit::Cmp(_, a, b) => self.integer(a).and_then(|_| self.integer(b)),
@@ -594,9 +601,11 @@ impl Kernel {
 pub fn clause_statement(pred: &str, c: &Clause) -> Statement {
     Statement {
         vars: c.vars.clone(),
+        types: c.types.clone(),
         hyps: c.body.clone(),
         ex: vec![],
         goals: vec![Lit::Atom(pred.into(), c.head.clone())],
+        ex_types: vec![],
     }
 }
 

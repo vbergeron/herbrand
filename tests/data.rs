@@ -254,3 +254,21 @@ fn only_the_bytes_of_a_row_can_be_read() {
     refused.iter().for_each(|b| assert_eq!(Row::read("t", b), None, "{b:?}"));
     assert_eq!(Row::read("t", &b"l\x01".repeat(1_000_000)), None, "too deep");
 }
+
+#[test]
+fn the_conditions_of_a_record_are_checked() {
+    let source = "type Sale = { price: Nat, rebate: Nat, valid: rebate <= price }
+input sold(day: Int, sales: [Sale])";
+    let program = analyse(source).unwrap();
+    let sold = Schema::new(&program).table("sold").unwrap();
+    let row = |price: i64, rebate: i64| {
+        let sale = Raw::record([("price", price.into()), ("rebate", rebate.into())]);
+        sold.row([("day", 1.into()), ("sales", vec![sale].into())])
+    };
+    assert!(row(5, 5).is_ok());
+    let problems: Vec<String> = row(1, 5).unwrap_err().iter().map(|p| p.to_string()).collect();
+    assert_eq!(problems, ["sales[0]: the condition `valid` is false: rebate <= price"]);
+    let more =
+        analyse(&format!("{source}\nfact f(n: Int): Sale | f(0) = {{ price: 1, rebate: 5 }}"));
+    assert!(more.unwrap_err()[0].message.contains("this breaks the condition `Sale.valid`"));
+}

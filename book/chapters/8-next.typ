@@ -18,28 +18,8 @@
 
 == Types that carry a reason
 
-The next large step is the type system. Today, a type says what a value looks like. Tomorrow,
-it will also say what is known about it.
-
-#planned[
-```herbrand
-type Percent = n: Nat where n <= 100
-type Sale    = { price: Nat, rebate: Nat } where rebate <= price
-
-rule paid(ss: [Sale]): Nat
-| none: paid([]) = 0
-| some: paid([s, ..r]) = s.price - s.rebate + paid(r)
-```
-]
-
-`paid` promises a `Nat`, so it promises never to be negative. This holds for one reason only:
-in each `Sale`, the rebate does not exceed the price. The type carries this reason with the
-value. No law has to repeat it, and nobody can build a sale that breaks it.
-
-The design is written, and its core is already checked in Rocq. `Nat`, which means "an `Int`
-that is at least 0", is its first example, built by hand.
-
-Three other changes follow from it:
+A record can say what is known about its fields: see @conditions. Three other changes follow
+from this:
 
 - choices that carry a value, such as `Rate(Percent) | Amount(Nat) | None`;
 - one `len` for all the lists, instead of one for each type;

@@ -1,0 +1,12 @@
+$ herbrand check sale.herbrand
+ok
+
+$ herbrand query sale.herbrand 'sale(200, { n: 10 }) = s?'
+s? = { price: 200, rebate: 20 }
+
+$ herbrand query sale.herbrand 'paid([{ price: 1, rebate: 5 }]) = n?'
+error: this breaks the condition `Sale.valid`: `5 <= 1` is false
+ --> query:1:7
+  |
+1 | paid([{ price: 1, rebate: 5 }]) = n?
+  |       ^

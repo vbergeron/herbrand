@@ -48,6 +48,21 @@ fn the_m1_example_is_proved() {
 }
 
 #[test]
+fn a_negation_outside_of_the_type_says_what_is_missing() {
+    let report = herbrand::check(
+        "rule even(n: Nat)
+| zero: even(0)
+| next: even(n) -> even(n + 2)
+rule wide(x: Int): Int
+| only: wide(x) = x
+law odd(x): wide(x) = -1, x = -1 -> not even(x) proof auto",
+        Mode::Normal,
+    );
+    let warnings = format!("{:?}", report.unwrap().warnings);
+    assert!(warnings.contains("0 - 1 >= 0"), "{warnings}");
+}
+
+#[test]
 fn admitted_laws_are_contagious() {
     let report = proves(
         PRICING,

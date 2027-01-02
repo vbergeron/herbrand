@@ -49,6 +49,7 @@ A time is `2026-03-01T09:30`, in UTC. A date alone, `2026-03-01`, is the end of 
   [`symbol Person`], [An identifier from outside],
   [`type Segment = Vip | Standard`], [A choice],
   [`type Line = { qty: Nat, price: Nat }`], [A record],
+  [`type Percent = { n: Nat, valid: n <= 100 }`], [A record with a condition],
   [`fact vat(k: Kind): Nat`], [A table, then its lines],
   [`input client(id: Person, segment: Segment)`], [Data from outside],
   [`given name(x, y): conditions -> conclusion`], [A hypothesis on this data],

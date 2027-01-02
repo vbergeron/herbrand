@@ -206,13 +206,16 @@ fn counting_down_needs_a_smaller_natural_number() {
     let (mut k, laws) = nat_program("law bad(n): sum(n) = 7");
     let start = |next| then(Step::Induction(Measure::Int(0)), vec![next]);
     let natural = || Evidence::Hyp(0);
-    let use_it = |t, order| end(hypothesis(order, vec![t], vec![]));
+    let use_it = |t, order| end(hypothesis(order, vec![t], vec![natural()]));
     for high in [Evidence::Same, sum(&[]), sum(&[(0, 1)])] {
         refuse(&mut k, &laws[0], start(use_it(v(0), vec![natural(), high])), "strictly smaller");
     }
     // The evidence cannot be left out, nor can the proof that it is a `Nat`.
     refuse(&mut k, &laws[0], start(use_it(v(0), vec![])), "strictly smaller");
-    refuse(&mut k, &laws[0], start(use_it(Term::Int(-1), vec![])), "wrong type");
+    let order = vec![natural(), natural()];
+    refuse(&mut k, &laws[0], start(use_it(Term::Int(-1), order)), "strictly smaller");
+    let untyped = end(hypothesis(vec![], vec![v(0)], vec![]));
+    refuse(&mut k, &laws[0], start(untyped), "number of arguments");
     // Another measure would not look at the evidence.
     let other = then(Step::Induction(Measure::Data(0)), vec![use_it(v(0), vec![])]);
     refuse(&mut k, &laws[0], other, "strictly smaller");
@@ -255,17 +258,17 @@ fn induction_only_on_derivations_inside() {
     // False. Hypothesis 0 is `n >= 0`, and hypothesis 1 is `even(n)`.
     let (mut k, laws) = even_program("law bad(n): even(n) -> n = 7");
     let start = |next| then(Step::Induction(Measure::Derivation(0)), vec![next]);
-    let use_it = |t, h| hypothesis(vec![], vec![t], vec![Evidence::Hyp(h)]);
+    let use_it = |t, natural, h| hypothesis(vec![], vec![t], vec![natural, Evidence::Hyp(h)]);
     // The derivation itself.
     let done = end(Step::Exact { witness: vec![], evidence: vec![Evidence::Hyp(2)] });
-    let same = start(then(use_it(v(0), 1), vec![done]));
+    let same = start(then(use_it(v(0), Evidence::Hyp(0), 1), vec![done]));
     refuse(&mut k, &laws[0], same, "strictly smaller");
     // A derivation made for the occasion: `even(0)`, from which `0 = 7`.
     let zero =
         Step::Use { source: Source::Clause("even".into(), 0), instance: vec![], evidence: vec![] };
     for sign in [1, -1] {
         let absurd = end(Step::Absurd(vec![vec![times(Used::Hyp(3), sign)]].into()));
-        let made = then(use_it(Term::Int(0), 2), vec![absurd]);
+        let made = then(use_it(Term::Int(0), sum(&[]), 2), vec![absurd]);
         refuse(&mut k, &laws[0], start(then(zero.clone(), vec![made])), "strictly smaller");
     }
     // It must be a premise, and a relation.
@@ -304,16 +307,64 @@ fn an_integer_is_not_always_a_natural_number() {
     // A theorem about `Nat` says nothing about an `Int`, nor about -1.
     let theorem = k.theorems().next().unwrap().0;
     for t in [v(0), Term::Int(-1)] {
+        for natural in [Evidence::Same, Evidence::Hyp(0), sum(&[])] {
+            let source = Source::Theorem(theorem);
+            let evidence = vec![natural, Evidence::Hyp(0)];
+            let step = Step::Use { source, instance: vec![t.clone()], evidence };
+            refuse(&mut k, &laws[0], end(step), "does not prove");
+        }
         let source = Source::Theorem(theorem);
         let step = Step::Use { source, instance: vec![t], evidence: vec![Evidence::Hyp(0)] };
-        refuse(&mut k, &laws[0], end(step), "wrong type");
+        refuse(&mut k, &laws[0], end(step), "number of arguments");
     }
+    // A condition says nothing about the type of its arguments.
     let split = Step::Split(Lit::Atom("stock".into(), vec![v(0)]));
-    refuse(&mut k, &laws[0], end(split), "wrong type");
-    // The value given to an unknown of type `Nat` is checked too.
+    refuse(&mut k, &laws[0], then(split, vec![known(1), known(1)]), "does not prove");
+    // The value given to an unknown of type `Nat` is checked too: here, some `m >= 0` is `n`.
     let (mut k, laws) = nat_program("law bad(n): debt(n) -> stock(n)");
-    let step = Step::Exact { witness: vec![v(0)], evidence: vec![Evidence::Same, Evidence::Same] };
-    refuse(&mut k, &laws[0], end(step), "wrong type");
+    let mut law = laws[0].clone();
+    law.statement.goals.retain(|g| matches!(g, Lit::Cmp(..)));
+    let assumed = || vec![vec![times(Used::Assumed, 1)]].into();
+    let same = Evidence::Arithmetic(vec![assumed(), assumed()]);
+    let exact = |evidence| end(Step::Exact { witness: vec![v(0)], evidence });
+    refuse(&mut k, &law, exact(vec![same.clone()]), "number of witnesses");
+    for natural in [Evidence::Same, Evidence::Hyp(0), sum(&[])] {
+        refuse(&mut k, &law, exact(vec![same.clone(), natural]), "does not prove");
+    }
+    law.statement.ex_types.clear();
+    k.prove("true", law.statement.clone(), &exact(vec![same])).unwrap();
+}
+
+#[test]
+fn a_list_has_a_type_when_its_elements_do() {
+    let (mut k, laws) = nat_program(
+        "rule safe(l: [Nat])
+| any: safe(_)
+law bad(n): debt(n) -> n >= 0
+law some(n): safe([n]), debt(n) -> n >= 0",
+    );
+    let name = type_name(&Ty::List(Box::new(Ty::Nat)));
+    let nil = || Term::Con(NIL.into(), vec![]);
+    let case = |i, instance, evidence| Step::Use {
+        source: Source::Clause(name.clone(), i),
+        instance,
+        evidence,
+    };
+    let known = |i| end(Step::Exact { witness: vec![], evidence: vec![Evidence::Hyp(i)] });
+    // `[]` is a list of natural numbers, and then `[n]` would be one.
+    for natural in [Evidence::Same, Evidence::Hyp(0), Evidence::Hyp(1), sum(&[])] {
+        let add = case(1, vec![v(0), nil()], vec![natural, Evidence::Hyp(1)]);
+        let proof = then(case(0, vec![], vec![]), vec![then(add, vec![known(0)])]);
+        refuse(&mut k, &laws[0], proof, "does not prove");
+    }
+    let add = case(1, vec![v(0), nil()], vec![sum(&[])]);
+    refuse(&mut k, &laws[0], end(add), "number of arguments");
+    // In the other direction, the type of the list gives `n >= 0`, once it is opened.
+    let mut law = laws[1].clone();
+    law.statement.types = vec![Lit::Atom(name, vec![Term::Con(CONS.into(), vec![v(0), nil()])])];
+    law.statement.hyps.clear();
+    refuse(&mut k, &law, known(0), "does not prove");
+    k.prove("some", law.statement.clone(), &then(Step::Unfold(0), vec![known(1)])).unwrap();
 }
 
 #[test]

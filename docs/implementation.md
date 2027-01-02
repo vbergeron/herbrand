@@ -2,8 +2,7 @@
 
 Status: **proposed**. This is the working plan for the
 [specification](types.md#specification), which it assumes you have read. The goal is
-the whole system. Accepting a `[Nat]` as an `[Int]` is not a step of its own: it is
-one consequence of step 2.
+the whole system.
 
 ## Target
 
@@ -11,17 +10,17 @@ This program uses the system from end to end. It is what the plan must make work
 the right column of the next table says when each part does.
 
 ```
-type Percent = n: Nat where n <= 100
+type Percent = { n: Nat, valid: n <= 100 }
 type Promo   = Rate(Percent) | Amount(Nat) | None
-type Sale    = { price: Nat, rebate: Nat } where rebate <= price
+type Sale    = { price: Nat, rebate: Nat, valid: rebate <= price }
 
-rule discount(price: Nat, p: Promo): d: Nat? where d <= price
-| rate:   100 * d = price * r -> discount(price, Rate(r)) = d
-| amount: a <= price -> discount(price, Amount(a)) = a
-| none:   discount(price, None) = 0
+rule discount(price: Nat, p: Promo): { amount: Nat, valid: amount <= price }?
+| rate:   100 * d = price * r.n -> discount(price, Rate(r)) = { amount: d }
+| amount: a <= price -> discount(price, Amount(a)) = { amount: a }
+| none:   discount(price, None) = { amount: 0 }
 
 rule sale(price: Nat, p: Promo): Sale?
-| only: sale(price, p) = { price: price, rebate: discount(price, p) }
+| only: sale(price, p) = { price: price, rebate: discount(price, p).amount }
 
 rule paid(ss: [Sale]): Nat
 | none: paid([]) = 0
@@ -45,10 +44,10 @@ law has to repeat it.
 | Step | Result | Of the target | Already proved in Rocq |
 | --- | --- | --- | --- |
 | 1. Induction (**done**) | The kernel knows three measures | | All of it |
-| 2. Types | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v` |
-| 3. `where` | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, except a result that depends on parameters: plain literals of the case |
+| 2. Types (**done**) | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v`, `Typing.v` |
+| 3. Proof members (**done**) | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
 | 4. Choices | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
-| 5. Relations in `where`, type parameters | | `len` | Conditions: yes. Using a generic law at `A = [Int]`: **to prove first** |
+| 5. Relations in proof members, type parameters | | `len` | Conditions: yes. Parameters: nothing to prove, with one copy for each type |
 | 6. `reads` | Other directions | `fee` | The promise is an ordinary law. Termination: not modelled |
 
 ```
@@ -57,8 +56,7 @@ law has to repeat it.
       └───> 6
 ```
 
-Steps 1 and 2 are the foundation: they replace what `Nat` does by hand today, and
-add no syntax. After them, the kernel is finished: each step is mostly syntax and one
+Steps 1 and 2 are the foundation, and add no syntax. The kernel is now finished: each step is mostly syntax and one
 more case in the translation. 4, 5 and 6 can change order when the real rules arrive.
 
 ## Step 1. Induction (done)
@@ -76,68 +74,48 @@ proved this way, and finds a counterexample when the guard on `Below` is removed
 
 **Before step 2**: written proofs of laws and promises, described in [proofs.md](proofs.md). Done.
 
-## Step 2. Types
+## Step 2. Types (done)
 
-Taking `Nat` out of the kernel cannot be done alone. Today, opening a `[Nat]` gives
-an element with `x >= 0`, because the kernel reads the type. Without it, only
-`valid_[Nat](l)` gives this condition. So both come together, in this order:
-
-1. **Types above.** One new module, `src/types/conditions.rs`, follows
-   `formal/Types.v`:
-
-   | Function | Role |
-   | --- | --- |
-   | `Type { Int, Named, List, Where(Type, literals) }` | What the type checker handles |
-   | `shape(T)` | What the kernel sees |
-   | `cond(T, t)` | The literals; asks for `valid_T` when needed |
-   | `included(A, B)`, `common(A, B)` | Inclusion, and the closest common type |
-
-2. **Generated relations.** `lower` generates `valid_T` for lists, records and trees
-   alike, and places the literals as in "Where the literals go". An `input` gives a
-   generated `given`. An unknown of the goal gives one more goal. At this point the
-   conditions are there twice, and the kernel has not changed.
-3. **The kernel forgets `Nat`.** Terms have a `Shape { Int, Named, List }`;
-   `has_type` is `tshape`, and `core::naturals` disappears. `Program` keeps the
-   declared types next to the shapes, for the termination check, the evaluator and
-   messages: the kernel does not read them. `search` drops `natural_parts`.
-4. **`Nat` is a declaration**, `n: Int where n >= 0`. `types/naturals.rs` becomes the
-   pass that finds the closest common type of any two types, and inclusion is
-   accepted inside lists and records.
-
-Around it:
-
-- `verify` proves the inclusions that the program uses, by the ordinary search.
-- `prolog` emits `valid_T` only where a call can produce a value without knowing the
-  condition: see "Reading backwards".
-- `eval` generates values from `Type`, so that they satisfy the conditions.
-- Messages name the type of the user, never `valid_...`.
-
-**Done when** the string `Nat` is only in the predeclared type, the termination
-check and messages, every case of `tests/cases` gives the same answer unless marked
-**Decided**, and these cases pass:
-
-| Program | Expected |
+| Rust | Role |
 | --- | --- |
-| A `[Nat]` given to a rule on `[Int]` | Accepted; today it is an error in `naturals.herbrand`. **Decided** |
-| An `[Int]` given to a rule on `[Nat]`, with a promise | The missing case is reported |
-| `total(l) >= 0`, `l` a `[Nat]`; then an `[Int]` | Proved; false with `l = [-1]` |
-| `total(l) = 3`, elements in `Nat` | No negative element |
-| The same four with a record, and with a tree | Same answers |
+| `Ty::shape`, `Ty::is_included` | What the kernel sees; inclusion |
+| `Program::condition` | The condition of a type on a value: a comparison, a generated relation, or nothing |
+| `Program::add_types` | Generates the relation of each type that has a condition |
+| `Program::without_checked_types` | What Prolog can leave out (`Typing.conditions_left_out`) |
+| `src/types/naturals.rs` | The type of each variable: the closest common type of its uses |
+| `Search::complete` | Adds to a step the evidence that the types need |
 
-## Step 3. `where`
+It differs from the plan in three ways, all simpler:
 
-**Blocked by two answers**: open questions 1 and 2 of `types.md`.
+- There is no second representation of types. `Ty` keeps `Nat`, and the kernel compares shapes only.
+- No inclusion has to be proved, because only numbers and their lists are included in another type.
+- No `given` is generated for an `input`: the type of the data is checked when it is loaded, and a
+  law has the types of its variables as hypotheses.
 
-- `parser`: `where` after a type definition, and after a named result.
-- `types`: a condition only uses what is on its left, and calls nothing.
-- `cond` already does the rest. A result adds its condition to each case.
-- `verify`: for each case, do the conditions imply the type of the result? This is
-  one more statement for the search.
-- An empty type is an error when the search proves it.
+`tests/cases/mixed_types.herbrand` holds the cases that had to pass, and `fuzz_types` writes random
+laws about both kinds of lists. Only one existing case changed: the error for a `[Nat]` given as an
+`[Int]`, **decided**.
+
+## Step 3. Proof members (done)
+
+| Rust | Role |
+| --- | --- |
+| `Record::conditions`, `Pred::conditions` | What a type says of its fields, and a header of its result |
+| `Lowerer::open`, `Lowerer::member` | A record that is read gives its conditions; one that is built needs them |
+| `Clause::kept` | The conditions of a case that come from its result, apart from the others |
+| `verify::lost_results` | For each case, the other conditions imply these ones |
+| `verify::keep_conditions` | The theorem `discount.valid`, read in each case |
+| `verify::empty_types` | A type without any value is an error, when the search proves it |
+| `Program::broken` | The condition that a plain value breaks: data that is loaded, or a record written in a rule |
+
+A variable used as the result of a case is no longer a `Nat` for this reason: `c = a - b -> minus(a, b)
+= c` would lose its negative results without a word. The kernel did not change. `tests/cases/record_proofs.herbrand`
+holds the examples, and `fuzz_records` writes random laws. The existing cases that changed all lost a
+result: this is **decided**.
 
 **Done when** `Percent`, `Sale`, `sale` and `paid` work, with `discount` limited to a
 `Percent`; `{ price: 1, rebate: 5 }` is refused as a `Sale`; and `paid` is not proved
-when the `where` of `Sale` is removed.
+when the member `valid` of `Sale` is removed.
 
 ## Step 4. Choices
 
@@ -149,17 +127,16 @@ when the `where` of `Sale` is removed.
 **Done when** `Promo` and `discount` work, and a missing case, such as `None`, is
 reported for a promise `: B`.
 
-## Step 5. Relations in `where`, and type parameters
+## Step 5. Relations in proof members, and type parameters
 
 Two pull requests, in any order.
 
 - **Relations.** `cond` gives an atom. New check: a relation is not used in the type
   of its own arguments, directly or not.
-- **Parameters.** First in Rocq: a law proved for any `A` holds for a type put in its
-  place. Then a lowercase type name is a symbol without a declaration in the kernel,
-  and `lower` makes one copy of the relation for each type used.
+- **Parameters.** `lower` makes one copy of the relation for each type used, and one for a symbol
+  of which nothing is known. A law and its proof are copied too, and each copy is checked.
 
-**Done when** `o: Order where paid(o)` and `len` work, and a law on `len` is proved
+**Done when** `{ order: Order, proof: paid(order) }` and `len` work, and a law on `len` is written
 once.
 
 ## Step 6. `reads`
@@ -176,7 +153,7 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
   change and prove the model first.
 - When a proof is lost, write it with tactics. Never answer by accepting more in the
   kernel, by weakening the example, or by adding a heuristic to the search.
-- From step 2 on, `tests/fuzz.rs` also writes laws about types with conditions.
+- `tests/fuzz.rs` also writes laws about types with conditions.
 - Update `kernel.md`, `semantics.md` and `language.md` in the same pull request as
   the behaviour.
 
@@ -184,15 +161,13 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
 
 | Risk | Watch |
 | --- | --- |
-| Conditions add hypotheses, and slow the search down | Time of `./check.sh` before and after step 2 |
-| The search does not find proofs through `valid_T` | The cases with trees of step 2, written first |
+| Conditions add hypotheses, and slow the search down | Time of `./check.sh` before and after each step |
+| The search does not find proofs through `valid_T` | The cases with trees of `mixed_types.herbrand`. A translation by hand of the target, without trees, is proved by `auto`: `tests/cases/translated_types.herbrand` |
 | Rust and Rocq drift apart | The same forged proofs on both sides |
 
 ## Answers needed
 
 | Question | Blocks |
 | --- | --- |
-| A result that can disappear: an error? Proposed: yes | Step 3 |
-| The syntax of `where` in a result | Step 3 |
 | `induction even(n)` | Done, in `proof` blocks |
 | The syntax of `reads` | Step 6 |

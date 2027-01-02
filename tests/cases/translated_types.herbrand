@@ -1,0 +1,74 @@
+# Types with conditions, translated by hand as in the specification of `docs/types.md`: a shape,
+# and relations such as `v_nats`, "every element is a Nat". The search must find these proofs
+# before the compiler writes such relations itself.
+
+type Sale = { price: Int, rebate: Int }
+rule v_nats(l: [Int])
+| none: v_nats([])
+| some: x >= 0, v_nats(r) -> v_nats([x, ..r])
+rule v_percents(l: [Int])
+| none: v_percents([])
+| some: x >= 0, x <= 100, v_percents(r) -> v_percents([x, ..r])
+rule v_sale(s: Sale)
+| only: p >= 0, r >= 0, r <= p -> v_sale({ price: p, rebate: r })
+rule v_sales(l: [Sale])
+| none: v_sales([])
+| some: v_sale(x), v_sales(r) -> v_sales([x, ..r])
+
+=== proved
+# discount, the result: does each case keep it?
+law discount_keeps(price, r, d): price >= 0, r >= 0, r <= 100, 100 * d = price * r -> d >= 0
+proof arith
+law discount_keeps2(price, r, d): price >= 0, r >= 0, r <= 100, 100 * d = price * r -> d <= price
+proof auto
+rule disc(price: Int, r: Int): Int?
+| only: price >= 0, r >= 0, r <= 100, 100 * d = price * r -> disc(price, r) = d
+# the domain: what a call tells
+law disc_domain(p, r, d): disc(p, r) = d -> d <= p
+proof auto
+
+rule paid(l: [Sale]): Int
+| none: paid([]) = 0
+| some: paid([s, ..r]) = s.price - s.rebate + paid(r)
+law paid_keeps(l): v_sales(l) -> paid(l) >= 0 proof auto
+# inclusion
+law inclusion(l): v_percents(l) -> v_nats(l) proof auto
+rule total(l: [Int]): Int
+| none: total([]) = 0
+| some: total([x, ..r]) = x + total(r)
+law total_nat(l): v_nats(l) -> total(l) >= 0 proof auto
+law concat(a, b): v_nats(a), v_nats(b) -> v_nats(a ++ b) proof auto
+
+# Without the condition on the values, each of them is false.
+=== false: the law total_bad is false
+rule total(l: [Int]): Int
+| none: total([]) = 0
+| some: total([x, ..r]) = x + total(r)
+law total_bad(l): total(l) >= 0 proof auto
+
+=== false: the law paid_bad is false
+rule paid(l: [Sale]): Int
+| none: paid([]) = 0
+| some: paid([s, ..r]) = s.price - s.rebate + paid(r)
+law paid_bad(l): paid(l) >= 0 proof auto
+
+=== false: the law narrower is false
+law narrower(l): v_nats(l) -> v_percents(l) proof auto
+
+# --- Using a relation says that its arguments have the right types, even under `not` ---
+
+=== proved
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+rule same(x: Int): Int
+| only: same(x) = x
+law natural(x): same(x) = x, not even(x) -> x >= 0 proof auto
+
+=== false: the law outside is false
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+rule same(x: Int): Int
+| only: same(x) = x
+law outside(x): same(x) = -1 -> not even(x) proof auto

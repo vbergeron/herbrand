@@ -38,16 +38,35 @@ impl Ty {
     pub fn is_integer(&self) -> bool {
         matches!(self, Ty::Int | Ty::Nat)
     }
+
+    /// Is each value of this type a value of the other one? They have the same shape.
+    pub fn is_included(&self, other: &Ty) -> bool {
+        match (self, other) {
+            (Ty::Nat, Ty::Int) => true,
+            (Ty::List(a), Ty::List(b)) => a.is_included(b),
+            _ => self == other,
+        }
+    }
+
+    /// The type without its conditions: how a value is built. This is all that the kernel knows.
+    pub fn shape(&self) -> Ty {
+        match self {
+            Ty::Nat => Ty::Int,
+            Ty::List(t) => Ty::List(Box::new(t.shape())),
+            _ => self.clone(),
+        }
+    }
 }
 
-/// `v >= 0`, written in the only way the kernel recognises.
-pub fn natural(v: usize) -> Lit {
-    Lit::Cmp(Cmp::Ge, Expr::var(v), Expr::int(0))
+/// The name of the relation that holds for the values of this type. The program cannot write it.
+pub fn type_name(ty: &Ty) -> String {
+    format!(": {ty}")
 }
 
-/// What the types of these variables say about them.
-pub fn naturals(vars: &[Var]) -> impl Iterator<Item = Lit> {
-    vars.iter().enumerate().filter(|(_, v)| v.ty == Ty::Nat).map(|(i, _)| natural(i))
+/// The name of the type of a result that is a record written in the header of this rule. The
+/// program cannot write it.
+pub fn result_type(rule: &str) -> String {
+    format!("{rule}.result")
 }
 
 /// Constructor names of lists. They start with a lowercase letter, so they
@@ -138,6 +157,11 @@ pub struct Clause {
     pub name: String,
     pub span: Span,
     pub vars: Vec<Var>,
+    /// What the types of the variables say about them. They come before the body.
+    pub types: Vec<Lit>,
+    /// The last conditions of `types` say that the result has its type: the name of each one,
+    /// for messages. The other conditions must imply them.
+    pub kept: Vec<String>,
     pub head: Vec<Term>,
     pub body: Vec<Lit>,
 }
@@ -145,7 +169,7 @@ pub struct Clause {
 impl Clause {
     /// The conditions, with those that come from the types.
     pub fn conditions(&self) -> Vec<Lit> {
-        naturals(&self.vars).chain(self.body.iter().cloned()).collect()
+        self.types.iter().chain(&self.body).cloned().collect()
     }
 }
 
@@ -160,6 +184,8 @@ pub enum Kind {
     },
     /// List concatenation, one relation for each type of element.
     Append,
+    /// The values of a type that carries a condition: see [`Program::condition`].
+    Type,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +205,9 @@ pub struct Pred {
     /// Names and types of the arguments; the result, if any, comes last.
     pub params: Vec<Var>,
     pub promise: Promise,
+    /// What the header says about the result. Variables are the parameters, then the fields of
+    /// the result.
+    pub conditions: Vec<Condition>,
     pub clauses: Vec<Clause>,
 }
 
@@ -196,7 +225,22 @@ impl Pred {
 pub enum TypeDef {
     Symbol,
     Enum(Vec<String>),
-    Record(Vec<(String, Ty)>),
+    Record(Record),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Record {
+    pub span: Span,
+    pub fields: Vec<(String, Ty)>,
+    /// What every value satisfies. Variables are the fields.
+    pub conditions: Vec<Condition>,
+}
+
+/// `valid: rebate <= price`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Condition {
+    pub name: String,
+    pub lit: Lit,
 }
 
 /// For all `vars`, if `hyps` hold then there are `ex` such that `goals` hold.
@@ -204,50 +248,60 @@ pub enum TypeDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Statement {
     pub vars: Vec<Var>,
+    /// What the types of `vars` say about them: these are hypotheses.
+    pub types: Vec<Lit>,
     pub hyps: Vec<Lit>,
     pub ex: Vec<Var>,
     pub goals: Vec<Lit>,
+    /// What the types of `ex` say about them: these are goals.
+    pub ex_types: Vec<Lit>,
 }
 
 impl Statement {
-    /// The hypotheses, with those that come from the types.
-    pub fn all_hyps(&self) -> Vec<Lit> {
-        naturals(&self.vars).chain(self.hyps.iter().cloned()).collect()
+    /// Adds what the types say.
+    pub fn new(
+        program: &Program,
+        vars: Vec<Var>,
+        hyps: Vec<Lit>,
+        ex: Vec<Var>,
+        goals: Vec<Lit>,
+    ) -> Statement {
+        let types = program.conditions(&vars, 0);
+        let ex_types = program.conditions(&ex, vars.len());
+        Statement { vars, types, hyps, ex, goals, ex_types }
     }
 
-    /// The goals, with those that come from the types.
+    /// The hypotheses, after those that come from the types.
+    pub fn all_hyps(&self) -> Vec<Lit> {
+        self.types.iter().chain(&self.hyps).cloned().collect()
+    }
+
+    /// The goals, before those that come from the types.
     pub fn all_goals(&self) -> Vec<Lit> {
-        let n = self.vars.len();
-        let types = naturals(&self.ex).map(|l| l.map(&|v| Term::Var(n + v)));
-        types.chain(self.goals.iter().cloned()).collect()
+        self.goals.iter().chain(&self.ex_types).cloned().collect()
     }
 }
 
 /// Two results for the same arguments are equal.
-pub fn uniqueness(name: &str, pred: &Pred) -> Statement {
+pub fn uniqueness(program: &Program, name: &str) -> Statement {
+    let pred = &program.preds[name];
     let n = pred.inputs();
     let result = &pred.params[n];
     let mut vars = pred.params[..n].to_vec();
     vars.push(Var { name: String::new(), ty: result.ty.clone() });
     vars.push(vars[n].clone());
     let atom = |r: usize| Lit::Atom(name.into(), (0..n).chain([r]).map(Term::Var).collect());
-    Statement {
-        vars,
-        hyps: vec![atom(n), atom(n + 1)],
-        ex: vec![],
-        goals: vec![Lit::equal(&result.ty, Term::Var(n), Term::Var(n + 1))],
-    }
+    let equal = Lit::equal(&result.ty, Term::Var(n), Term::Var(n + 1));
+    Statement::new(program, vars, vec![atom(n), atom(n + 1)], vec![], vec![equal])
 }
 
 /// There is a result for all arguments.
-pub fn totality(name: &str, pred: &Pred) -> Statement {
+pub fn totality(program: &Program, name: &str) -> Statement {
+    let pred = &program.preds[name];
     let n = pred.inputs();
-    Statement {
-        vars: pred.params[..n].to_vec(),
-        hyps: vec![],
-        ex: vec![pred.params[n].clone()],
-        goals: vec![Lit::Atom(name.into(), (0..=n).map(Term::Var).collect())],
-    }
+    let goal = Lit::Atom(name.into(), (0..=n).map(Term::Var).collect());
+    let (vars, ex) = (pred.params[..n].to_vec(), vec![pred.params[n].clone()]);
+    Statement::new(program, vars, vec![], ex, vec![goal])
 }
 
 /// The variables of a header that the statement does not mention.
@@ -296,11 +350,152 @@ impl Program {
             Ty::Named(n) => match self.types.get(n)? {
                 TypeDef::Symbol => None,
                 TypeDef::Enum(cs) => Some(cs.iter().map(|c| (c.clone(), vec![])).collect()),
-                TypeDef::Record(fields) => {
+                TypeDef::Record(Record { fields, .. }) => {
                     Some(vec![(n.clone(), fields.iter().map(|f| f.1.clone()).collect())])
                 }
             },
         }
+    }
+
+    /// What each value built with this constructor satisfies. Variables are its arguments.
+    pub fn conditions_on(&self, constructor: &str) -> &[Condition] {
+        match self.types.get(constructor) {
+            Some(TypeDef::Record(r)) => &r.conditions,
+            _ => &[],
+        }
+    }
+
+    /// The first condition of a record that these values do not satisfy.
+    pub fn broken(&self, constructor: &str, args: &[Term]) -> Option<&Condition> {
+        let value = |v: usize| args[v].clone();
+        let fails = |c: &&Condition| c.lit.map(&value).is_true() != Some(true);
+        self.conditions_on(constructor).iter().find(fails)
+    }
+
+    /// What is known about the result of this rule, when it is a record written in its header.
+    /// Variables are the parameters, then the fields.
+    pub fn result_conditions(&self, rule: &str) -> Vec<Condition> {
+        let pred = &self.preds[rule];
+        let n = pred.inputs();
+        let own = self
+            .conditions_on(&result_type(rule))
+            .iter()
+            .map(|c| Condition { name: c.name.clone(), lit: c.lit.map(&|v| Term::Var(n + v)) });
+        pred.conditions.iter().cloned().chain(own).collect()
+    }
+
+    /// Does some value of the same shape not have this type?
+    pub fn is_conditional(&self, ty: &Ty) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![ty.clone()];
+        while let Some(ty) = todo.pop() {
+            if ty == Ty::Nat || matches!(&ty, Ty::Named(n) if !self.conditions_on(n).is_empty()) {
+                return true;
+            }
+            if seen.insert(ty.clone()) {
+                let parts = self.constructors(&ty).unwrap_or_default();
+                todo.extend(parts.into_iter().flat_map(|c| c.1));
+            }
+        }
+        false
+    }
+
+    /// What says that a value of this shape has this type. `None` if they all have it.
+    pub fn condition(&self, ty: &Ty, t: Term) -> Option<Lit> {
+        match ty {
+            Ty::Nat => Some(Lit::Cmp(Cmp::Ge, Expr::Term(t), Expr::int(0))),
+            _ if self.is_conditional(ty) => Some(Lit::Atom(type_name(ty), vec![t])),
+            _ => None,
+        }
+    }
+
+    /// What the types of these variables say about them. The first one has the number `first`.
+    pub fn conditions(&self, vars: &[Var], first: usize) -> Vec<Lit> {
+        let condition = |(i, v): (usize, &Var)| self.condition(&v.ty, Term::Var(first + i));
+        vars.iter().enumerate().filter_map(condition).collect()
+    }
+
+    /// The conditions, without the types that a call already checks: a relation only holds for
+    /// values of the types of its header. This does not change the meaning of a clause. It is
+    /// the theorem `conditions_left_out` in `formal/Typing.v`.
+    pub fn without_checked_types(&self, conditions: &[Lit]) -> Vec<Lit> {
+        let checked = |name: &str, t: &Term| {
+            conditions.iter().any(|l| match l {
+                // `++` is the same code for all types: it checks nothing.
+                Lit::Atom(p, args) if !self.is_type(p) && self.preds[p].kind != Kind::Append => {
+                    let mut params = self.preds[p].params.iter().zip(args);
+                    params.any(|(v, a)| a == t && type_name(&v.ty) == name)
+                }
+                _ => false,
+            })
+        };
+        let needed = |l: &&Lit| match l {
+            Lit::Atom(p, args) if self.is_type(p) => !checked(p, &args[0]),
+            _ => true,
+        };
+        conditions.iter().filter(needed).cloned().collect()
+    }
+
+    /// Is this relation one of those that [`Program::condition`] uses?
+    pub fn is_type(&self, pred: &str) -> bool {
+        self.preds.get(pred).is_some_and(|p| p.kind == Kind::Type)
+    }
+
+    /// Is it useless to show that this condition of a type holds? No type is wider than a
+    /// record: only a number, or a list of them, can be used with two types. For a value that
+    /// is known, its parts have their own conditions.
+    pub fn goes_without_saying(&self, l: &Lit) -> bool {
+        let Lit::Atom(p, args) = l else { return false };
+        self.is_type(p)
+            && (type_name(&self.preds[p].params[0].ty) == *p || matches!(args[0], Term::Con(..)))
+    }
+
+    /// Adds the relation of this type, and of the types inside: one case for each
+    /// constructor, where each part has its own type.
+    pub fn add_type(&mut self, ty: &Ty) {
+        let name = type_name(ty);
+        if ty.is_integer() || self.preds.contains_key(&name) || !self.is_conditional(ty) {
+            return;
+        }
+        let span = Span { line: 1, col: 1, len: 1 };
+        let var = |ty: &Ty| Var { name: String::new(), ty: ty.shape() };
+        let constructors = self.constructors(ty).expect("a symbol has no condition");
+        let case = |(c, parts): &(String, Vec<Ty>)| Clause {
+            name: c.clone(),
+            span,
+            vars: parts.iter().map(var).collect(),
+            types: vec![],
+            kept: vec![],
+            head: vec![Term::Con(c.clone(), (0..parts.len()).map(Term::Var).collect())],
+            body: (parts.iter().enumerate())
+                .filter_map(|(i, ty)| self.condition(ty, Term::Var(i)))
+                .chain(self.conditions_on(c).iter().map(|c| c.lit.clone()))
+                .collect(),
+        };
+        let pred = Pred {
+            kind: Kind::Type,
+            span,
+            params: vec![var(ty)],
+            promise: Promise::None,
+            conditions: vec![],
+            clauses: constructors.iter().map(case).collect(),
+        };
+        self.preds.insert(name, pred);
+        constructors.iter().flat_map(|c| &c.1).for_each(|ty| self.add_type(ty));
+    }
+
+    /// Adds the relations of all the types in use.
+    pub fn add_types(&mut self) {
+        let mut used: Vec<Ty> = Vec::new();
+        for p in self.preds.values() {
+            used.extend(p.params.iter().map(|v| v.ty.clone()));
+            used.extend(p.clauses.iter().flat_map(|c| &c.vars).map(|v| v.ty.clone()));
+        }
+        for law in self.givens.iter().chain(&self.laws) {
+            let s = &law.statement;
+            used.extend(s.vars.iter().chain(&s.ex).map(|v| v.ty.clone()));
+        }
+        used.iter().for_each(|ty| self.add_type(ty));
     }
 
     /// Is there an order on this type, in which every value has finitely many
@@ -346,7 +541,7 @@ impl Program {
                 }
             }
             Term::Con(c, args) => match self.types.get(c) {
-                Some(TypeDef::Record(fields)) if fields.len() == args.len() => {
+                Some(TypeDef::Record(Record { fields, .. })) if fields.len() == args.len() => {
                     let fields: Vec<_> = fields
                         .iter()
                         .zip(args)
@@ -359,17 +554,25 @@ impl Program {
         }
     }
 
+    /// Writes a call, without its result.
+    pub fn show_call(&self, p: &str, inputs: &[Term], name: &dyn Fn(usize) -> String) -> String {
+        let shown: Vec<String> = inputs.iter().map(|a| self.show(a, name)).collect();
+        match (p.starts_with("++"), &shown[..]) {
+            (true, [a, b]) => format!("{a} ++ {b}"),
+            (_, inputs) => format!("{p}({})", inputs.join(", ")),
+        }
+    }
+
     /// Writes a condition in the syntax of the language.
     pub fn show_lit(&self, l: &Lit, name: &dyn Fn(usize) -> String) -> String {
         let atom = |p: &str, args: &[Term]| {
+            if let (Some(ty), [t]) = (p.strip_prefix(": "), args) {
+                return format!("{}: {ty}", self.show(t, name));
+            }
             let n = self.preds.get(p).map_or(args.len(), Pred::inputs);
-            let shown: Vec<String> = args.iter().map(|a| self.show(a, name)).collect();
-            let call = match (p.starts_with("++"), &shown[..n]) {
-                (true, [a, b]) => format!("{a} ++ {b}"),
-                (_, inputs) => format!("{p}({})", inputs.join(", ")),
-            };
-            match shown.get(n) {
-                Some(result) => format!("{call} = {result}"),
+            let call = self.show_call(p, &args[..n], name);
+            match args.get(n) {
+                Some(result) => format!("{call} = {}", self.show(result, name)),
                 None => call,
             }
         };
@@ -458,6 +661,22 @@ impl Expr {
         }
     }
 
+    /// The value, when it has no variable. `None` if it is too large.
+    fn value(&self) -> Option<i128> {
+        match self {
+            Expr::Term(Term::Int(n)) => Some(*n),
+            Expr::Term(_) => None,
+            Expr::Bin(op, a, b) => {
+                let (a, b) = (a.value()?, b.value()?);
+                match op {
+                    Arith::Add => a.checked_add(b),
+                    Arith::Sub => a.checked_sub(b),
+                    Arith::Mul => a.checked_mul(b),
+                }
+            }
+        }
+    }
+
     pub fn vars(&self, out: &mut BTreeSet<usize>) {
         match self {
             Expr::Term(t) => t.vars(out),
@@ -475,6 +694,28 @@ impl Lit {
         match ty {
             Ty::Int | Ty::Nat => Lit::Cmp(Cmp::Eq, Expr::Term(a), Expr::Term(b)),
             _ => Lit::Eq(a, b),
+        }
+    }
+
+    /// Does this comparison hold? `None` if it has variables, calls a relation, or if a number
+    /// is too large.
+    pub fn is_true(&self) -> Option<bool> {
+        let plain = self.var_set().is_empty();
+        match self {
+            Lit::Eq(a, b) => plain.then(|| a == b),
+            Lit::Ne(a, b) => plain.then(|| a != b),
+            Lit::Cmp(op, a, b) => {
+                let (a, b) = (a.value()?, b.value()?);
+                Some(match op {
+                    Cmp::Eq => a == b,
+                    Cmp::Ne => a != b,
+                    Cmp::Lt => a < b,
+                    Cmp::Le => a <= b,
+                    Cmp::Gt => a > b,
+                    Cmp::Ge => a >= b,
+                })
+            }
+            _ => None,
         }
     }
 

@@ -272,42 +272,108 @@ impl<'a> Search<'a> {
 
     /// A step that must leave exactly one sequent.
     fn extend(&mut self, line: &mut Line, step: Step) -> Option<()> {
-        for note in self.notes(&line.sequent, &step).ok()? {
-            self.apply(line, note)?;
+        for step in self.complete(&line.sequent, step).ok()? {
+            self.apply(line, step)?;
         }
-        self.apply(line, step)
+        Some(())
     }
 
-    /// What the kernel wants to see among the hypotheses before this step: that
-    /// some values are natural numbers. The error is a condition that does not
-    /// follow from the hypotheses.
-    pub(crate) fn notes(&self, s: &Sequent, step: &Step) -> Result<Vec<Step>, Lit> {
-        let mut needed = Vec::new();
-        match step {
-            Step::Use { source, instance, .. } => {
-                let Ok(statement) = self.kernel.statement(source, s) else { return Ok(vec![]) };
-                for (t, v) in instance.iter().zip(&statement.vars) {
-                    self.natural_parts(s, t, &v.ty, &mut needed);
+    /// This step with the evidence that the types need, after the steps that prepare it. The
+    /// error is a condition that does not follow from the hypotheses.
+    pub(crate) fn complete(&self, s: &Sequent, mut step: Step) -> Result<Vec<Step>, Lit> {
+        let mut steps = Vec::new();
+        match &mut step {
+            Step::Use { source, instance, evidence } => {
+                let Ok(statement) = self.kernel.statement(source, s) else { return Ok(vec![step]) };
+                if statement.types.is_empty() || evidence.len() != statement.hyps.len() {
+                    return Ok(vec![step]);
                 }
+                let f = |v: usize| instance[v].clone();
+                let types: Vec<Lit> = statement.types.iter().map(|l| l.map(&f)).collect();
+                let all = self.typed(s, &types, &mut steps)?;
+                evidence.splice(0..0, all);
             }
-            Step::Split(Lit::Atom(p, args)) => {
-                for (t, v) in args.iter().zip(&self.kernel.program().preds[p].params) {
-                    self.natural_parts(s, t, &v.ty, &mut needed);
-                }
-            }
-            Step::Exact { witness, .. } => {
-                for (t, (_, ty)) in witness.iter().zip(s.existentials()) {
-                    self.natural_parts(s, t, ty, &mut needed);
-                }
+            Step::Exact { witness, evidence } if evidence.len() == s.goals().len() => {
+                let f = |v: usize| match s.existentials().iter().position(|(e, _)| *e == v) {
+                    Some(i) => witness[i].clone(),
+                    None => Term::Var(v),
+                };
+                let types: Vec<Lit> = s.ex_types().iter().map(|l| l.map(&f)).collect();
+                evidence.extend(self.typed(s, &types, &mut steps)?);
             }
             _ => {}
         }
-        needed.retain(|l| !s.hyps().contains(l));
-        let note = |l: Lit| match linear::entails(s.hyps(), &l) {
-            Some(e) => Ok(Step::Note(l, e)),
-            None => Err(l),
+        steps.push(step);
+        Ok(steps)
+    }
+
+    /// Why these arguments have the types that the relation expects.
+    pub(crate) fn in_domain(&self, s: &Sequent, p: &str, args: &[Term]) -> Result<(), Lit> {
+        let program = self.kernel.program();
+        let params = program.preds[p].params.iter().zip(args);
+        let types: Vec<Lit> =
+            params.filter_map(|(v, t)| program.condition(&v.ty, t.clone())).collect();
+        self.typed(s, &types, &mut vec![]).map(|_| ())
+    }
+
+    /// Evidence for conditions that come from types, once these steps are done. A value built
+    /// with a constructor has its type when its parts have theirs.
+    fn typed(
+        &self,
+        s: &Sequent,
+        types: &[Lit],
+        steps: &mut Vec<Step>,
+    ) -> Result<Vec<Evidence>, Lit> {
+        let mut added = Vec::new();
+        types.iter().map(|l| self.type_evidence(s, l, &mut added, steps)).collect()
+    }
+
+    fn type_evidence(
+        &self,
+        s: &Sequent,
+        l: &Lit,
+        added: &mut Vec<Lit>,
+        steps: &mut Vec<Step>,
+    ) -> Result<Evidence, Lit> {
+        if let Some(i) = s.hyps().iter().chain(&*added).position(|h| h == l) {
+            return Ok(Evidence::Hyp(i));
+        }
+        let Lit::Atom(p, args) = l else {
+            return evidence(s, l).ok_or_else(|| l.clone());
         };
-        needed.into_iter().map(note).collect()
+        let Some((case, instance, body)) = self.type_case(p, &args[0]) else {
+            return Err(l.clone());
+        };
+        let evidence = body
+            .iter()
+            .map(|l| self.type_evidence(s, l, added, steps))
+            .collect::<Result<_, _>>()?;
+        steps.push(Step::Use { source: Source::Clause(p.clone(), case), instance, evidence });
+        added.push(l.clone());
+        Ok(Evidence::Hyp(s.hyps().len() + added.len() - 1))
+    }
+
+    /// For the relation of a type: the case of this value, its parts, and their conditions.
+    fn type_case(&self, p: &str, t: &Term) -> Option<(usize, Vec<Term>, Vec<Lit>)> {
+        let program = self.kernel.program();
+        let Term::Con(c, parts) = t else { return None };
+        if !program.is_type(p) {
+            return None;
+        }
+        let case = program.preds[p].clauses.iter().position(|k| k.name == *c)?;
+        let body = &program.preds[p].clauses[case].body;
+        let f = |v: usize| parts[v].clone();
+        Some((case, parts.clone(), body.iter().map(|l| l.map(&f)).collect()))
+    }
+
+    /// The type of a value built with a constructor says something about its parts.
+    pub(crate) fn open_type(&self, s: &Sequent) -> Option<Step> {
+        let known = |l: &Lit| s.hyps().contains(l) || l.is_true() == Some(true);
+        s.hyps().iter().enumerate().find_map(|(i, h)| {
+            let Lit::Atom(p, args) = h else { return None };
+            let (_, _, body) = self.type_case(p, args.first()?)?;
+            (!body.iter().all(known)).then_some(Step::Unfold(i))
+        })
     }
 
     /// Why the induction hypothesis applies to this instance.
@@ -318,19 +384,6 @@ impl<'a> Search<'a> {
         let low = evidence(s, &Lit::Cmp(Cmp::Ge, new(), Expr::int(0)))?;
         let high = evidence(s, &Lit::Cmp(Cmp::Lt, new(), Expr::Term(bound.clone())))?;
         Some(vec![low, high])
-    }
-
-    fn natural_parts(&self, s: &Sequent, t: &Term, ty: &Ty, out: &mut Vec<Lit>) {
-        match t {
-            Term::Var(v) if *ty == Ty::Nat && s.var_type(*v).is_some() => out.push(natural(*v)),
-            Term::Con(c, args) => {
-                let constructors = self.kernel.program().constructors(ty).unwrap_or_default();
-                if let Some((_, types)) = constructors.into_iter().find(|(name, _)| name == c) {
-                    args.iter().zip(&types).for_each(|(a, ty)| self.natural_parts(s, a, ty, out));
-                }
-            }
-            _ => {}
-        }
     }
 
     fn apply(&mut self, line: &mut Line, step: Step) -> Option<()> {
@@ -356,8 +409,10 @@ impl<'a> Search<'a> {
         let mut line = Line { sequent, steps: vec![] };
         // 1. Immediate consequences.
         while let Some(step) = self.consequence(&line.sequent, &mut state) {
-            for note in self.notes(&line.sequent, &step).ok()? {
-                self.apply(&mut line, note)?;
+            let mut steps = self.complete(&line.sequent, step).ok()?;
+            let step = steps.pop()?;
+            for step in steps {
+                self.apply(&mut line, step)?;
             }
             if self.step(&line.sequent, &step)?.is_empty() {
                 return Some(chain(line.steps, Proof { step, children: vec![] }));
@@ -382,9 +437,6 @@ impl<'a> Search<'a> {
             self.stuck.get_or_insert(line.sequent);
             return None;
         };
-        for note in self.notes(&line.sequent, &step).ok()? {
-            self.apply(&mut line, note)?;
-        }
         let last = self.branch(&line.sequent, step, |_| state.clone())?;
         Some(chain(line.steps, last))
     }
@@ -392,7 +444,7 @@ impl<'a> Search<'a> {
     // --- 1. Immediate consequences ---
 
     fn consequence(&mut self, s: &Sequent, state: &mut State) -> Option<Step> {
-        if let Some(step) = immediate(s) {
+        if let Some(step) = immediate(s).or_else(|| self.open_type(s)) {
             return Some(step);
         }
         let hyps = s.hyps();
@@ -424,7 +476,7 @@ impl<'a> Search<'a> {
     /// a recursive argument?
     fn forced(&self, s: &Sequent, p: &str, args: &[Term]) -> bool {
         let pred = &self.kernel.program().preds[p];
-        if pred.kind == Kind::Input || !self.opens(p) {
+        if matches!(pred.kind, Kind::Input | Kind::Type) || !self.opens(p) {
             return false;
         }
         let is_guess = |holes: &Holes| {
@@ -622,7 +674,7 @@ impl<'a> Search<'a> {
             return None;
         }
         let step = Step::Use { source, instance, evidence };
-        self.notes(s, &step).is_ok().then_some(step)
+        self.complete(s, step.clone()).is_ok().then_some(step)
     }
 
     // --- 2. Reaching the goal ---
@@ -641,8 +693,10 @@ impl<'a> Search<'a> {
             s.goals().iter().map(|g| self.evidence(s, &g.map(&f))).collect::<Option<_>>()?;
         let step = Step::Exact { witness, evidence };
         let mut line = line;
-        for note in self.notes(&line.sequent, &step).ok()? {
-            self.apply(&mut line, note)?;
+        let mut steps = self.complete(&line.sequent, step).ok()?;
+        let step = steps.pop()?;
+        for step in steps {
+            self.apply(&mut line, step)?;
         }
         self.step(&line.sequent, &step)?;
         Some(chain(line.steps, Proof { step, children: vec![] }))
@@ -720,6 +774,20 @@ impl<'a> Search<'a> {
                 holes.insert(*x, value);
                 self.achieve(line, holes, tasks)
             }
+            Lit::Atom(p, _) if self.kernel.program().is_type(p) => {
+                if !open.is_empty() {
+                    return None;
+                }
+                let mut steps = Vec::new();
+                if let Err(l) = self.typed(&line.sequent, std::slice::from_ref(&lit), &mut steps) {
+                    self.idea(&line, Step::Split(l));
+                    return None;
+                }
+                for step in steps {
+                    self.apply(&mut line, step)?;
+                }
+                self.achieve(line, holes, tasks)
+            }
             Lit::Atom(p, args) => {
                 let hyps = line.sequent.hyps().to_vec();
                 for h in &hyps {
@@ -756,7 +824,7 @@ impl<'a> Search<'a> {
                         (source, _) => source,
                     };
                     let step = Step::Use { source, instance: inputs.to_vec(), evidence: vec![] };
-                    match self.notes(&line.sequent, &step) {
+                    match self.complete(&line.sequent, step.clone()) {
                         // The induction hypothesis is about smaller values only.
                         Ok(_) if order.is_none() => {}
                         Ok(_) => {
@@ -933,8 +1001,10 @@ impl<'a> Search<'a> {
         let to_unfold = |search: &Self, recursive: bool, state: &State| {
             line.sequent.hyps().iter().enumerate().find_map(|(i, h)| match h {
                 Lit::Atom(p, _)
-                    if search.kernel.program().preds[p].kind != Kind::Input
-                        && search.opens(p)
+                    if !matches!(
+                        search.kernel.program().preds[p].kind,
+                        Kind::Input | Kind::Type
+                    ) && search.opens(p)
                         && search.recursive.contains(p) == recursive
                         && !state.done.contains(&i) =>
                 {
@@ -1035,6 +1105,11 @@ pub fn one_result(function: &str) -> String {
     crate::ast::Half::Unique.law(function)
 }
 
+/// The name of the theorem that says that the results of a rule satisfy this condition.
+pub fn one_condition(rule: &str, condition: &str) -> String {
+    format!("{rule}.{condition}")
+}
+
 /// The relation that always has a result, if this is what the statement says.
 fn totality(s: &Statement) -> Option<&str> {
     let ([], [Lit::Atom(p, args)], [_]) = (&s.hyps[..], &s.goals[..], &s.ex[..]) else {
@@ -1044,8 +1119,8 @@ fn totality(s: &Statement) -> Option<&str> {
     (plain && args.len() == s.vars.len() + 1).then_some(p)
 }
 
-/// The conditions of a case, each followed by what the types say about the
-/// variables it is the first to mention.
+/// The conditions of a case, each followed by what the types say about the variables that
+/// have been mentioned.
 fn with_types(c: &Clause) -> Vec<Lit> {
     let mut seen = BTreeSet::new();
     c.head[..c.head.len().saturating_sub(1)].iter().for_each(|t| t.vars(&mut seen));
@@ -1053,17 +1128,19 @@ fn with_types(c: &Clause) -> Vec<Lit> {
         l.vars(&mut all);
         all
     });
-    let is_natural = |v: &usize| c.vars[*v].ty == Ty::Nat;
+    let mut left = c.types.clone();
+    let mut ready = |seen: &BTreeSet<usize>| -> Vec<Lit> {
+        left.extract_if(.., |l| l.var_set().is_subset(seen)).collect()
+    };
     // A variable of the conclusion that has no condition of its own.
-    let mut out: Vec<Lit> =
-        seen.difference(&mentioned).copied().filter(is_natural).map(natural).collect();
-    seen.clear();
+    seen.retain(|v| !mentioned.contains(v));
+    let mut out = ready(&seen);
     for l in &c.body {
         out.push(l.clone());
-        let new = l.var_set();
-        out.extend(new.difference(&seen).copied().filter(is_natural).map(natural));
-        seen.extend(new);
+        l.vars(&mut seen);
+        out.extend(ready(&seen));
     }
+    out.extend(left);
     out
 }
 

@@ -64,13 +64,13 @@ fn refuted(report: &Report) -> Vec<String> {
     let proved = |name: &str| report.kernel.theorems().any(|(_, t)| t.name() == name);
     let example = |s: &Statement| counterexample(program, s).map(|c| (c.show(program, s), c));
     let two = |name: &str, pred: &Pred| {
-        let (shown, c) = example(&uniqueness(name, pred))?;
+        let (shown, c) = example(&uniqueness(program, name))?;
         let result = |i: usize| program.show(&c.values[&(pred.inputs() + i)], &|_| "_".into());
         let (name, a, b) = (title(name, pred), result(0), result(1));
         Some(format!("{name} gives two results, {a} and {b}, for {shown}"))
     };
     let none = |name: &str, pred: &Pred| {
-        let (shown, _) = example(&totality(name, pred))?;
+        let (shown, _) = example(&totality(program, name))?;
         let ty = &pred.params[pred.inputs()].ty;
         Some(format!(
             "{} promises a result (: {ty}), but no case covers {shown}",

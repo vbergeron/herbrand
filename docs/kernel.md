@@ -56,9 +56,26 @@ written `induction even(n)`, and gives a short proof of `even(n) -> not even(n +
 `auto` tries it last: it finds another proof first, by induction on `n`, with more than
 100 steps.
 
-The type `Nat` has two effects in the kernel. A new variable of this type comes
-with the hypothesis `n >= 0`. An integer is accepted as a `Nat` only when the same
-hypothesis is present for it, usually after a `Note`.
+The kernel does not know `Nat`, nor any condition on a type. It only compares shapes: an integer,
+a list of integers, a record. The conditions are written in the clauses and the statements, apart
+from the others so that messages can hide them:
+
+| Where | Conditions |
+| --- | --- |
+| `Clause::types` | `Unfold` adds them to the hypotheses; a `Use` of the clause must show them |
+| `Statement::types` | Hypotheses of a law, one for each variable whose type has a condition. A `Use` must show them |
+| `Statement::ex_types` | Goals: the values given to the unknowns have their types |
+
+For a `Nat`, the condition is `n >= 0`. For a list, a record or a tree, it is a relation that
+`Program::add_types` generates, with one case for each constructor. For `[Nat]`, shown as `l: [Nat]`:
+
+```
+[]: [Nat]
+x >= 0, r: [Nat] -> [x, ..r]: [Nat]
+```
+
+For the kernel, it is a relation like any other. A condition that is forgotten in a proof is refused
+like any missing premise.
 
 The rules of the present kernel, and those to come, are proved correct on a model in
 `formal/`: see [types.md](types.md#specification).

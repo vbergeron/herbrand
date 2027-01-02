@@ -123,7 +123,7 @@ impl Runner<'_> {
     ) -> Res<(Term, Ty)> {
         let (t, ty) = self.any_term(node, e, want)?;
         match want {
-            Some(want) if *want != ty && !(want.is_integer() && ty.is_integer()) => {
+            Some(want) if want.shape() != ty.shape() => {
                 Err(Diag::new(e.span, format!("expected a value of type {want}, found {ty}")))
             }
             _ => Ok((t, ty)),
@@ -165,7 +165,7 @@ impl Runner<'_> {
                         && declared.iter().all(|(n, _)| fields.iter().any(|(m, _)| m.text == *n))
                 };
                 let mut candidates = types.iter().filter_map(|(n, def)| match def {
-                    TypeDef::Record(fs) if same(fs) => Some((n, fs)),
+                    TypeDef::Record(r) if same(&r.fields) => Some((n, &r.fields)),
                     _ => None,
                 });
                 let named = |n: &str| matches!(want, Some(Ty::Named(w)) if w == n);
@@ -184,7 +184,7 @@ impl Runner<'_> {
             ExprKind::Field(record, field) => {
                 let (t, ty) = self.term(node, record, None)?;
                 if let (Ty::Named(n), Term::Con(_, args)) = (&ty, t)
-                    && let Some(TypeDef::Record(fields)) = types.get(n)
+                    && let Some(TypeDef::Record(Record { fields, .. })) = types.get(n)
                     && let Some(i) = fields.iter().position(|(f, _)| *f == field.text)
                 {
                     return Ok((args[i].clone(), fields[i].1.clone()));

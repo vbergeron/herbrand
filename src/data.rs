@@ -23,7 +23,7 @@
 
 use std::fmt;
 
-use crate::core::{CONS, Kind, NIL, Program, Term, Ty, TypeDef, Var, show_symbol};
+use crate::core::{CONS, Kind, NIL, Program, Record, Term, Ty, TypeDef, Var, show_symbol};
 use crate::lexer::unquote;
 
 /// What a source gives, before anyone looks at the program.
@@ -347,9 +347,16 @@ impl<'a> Schema<'a> {
                     Some(Value::Choice(s.clone()))
                 }
                 (TypeDef::Enum(cs), _) => refuse(cs.join(" or ")),
-                (TypeDef::Record(types), Raw::Record(fields)) => {
+                (TypeDef::Record(Record { fields: types, .. }), Raw::Record(fields)) => {
                     let types = types.iter().map(|(name, ty)| (name.as_str(), ty));
                     let values = self.fields(types, fields, path, problems)?;
+                    let args: Vec<Term> = values.iter().map(|(_, v)| v.term()).collect();
+                    if let Some(c) = self.program.broken(name, &args) {
+                        let shown = self.program.show_lit(&c.lit, &|v| values[v].0.clone());
+                        let message = format!("the condition `{}` is false: {shown}", c.name);
+                        problems.push(Problem { path: path.into(), message });
+                        return None;
+                    }
                     Some(Value::Record(name.clone(), values))
                 }
                 (TypeDef::Record(_), _) => refuse(format!("a record {name}")),
@@ -380,7 +387,11 @@ impl<'a> Schema<'a> {
             (Ty::Named(ty), Term::Con(name, args)) => match &self.program.types[ty] {
                 TypeDef::Symbol => unquote(name).map(Value::Symbol),
                 TypeDef::Enum(cs) => cs.contains(name).then(|| Value::Choice(name.clone())),
-                TypeDef::Record(fields) if name == ty && args.len() == fields.len() => {
+                TypeDef::Record(Record { fields, .. })
+                    if name == ty
+                        && args.len() == fields.len()
+                        && self.program.broken(name, args).is_none() =>
+                {
                     let values = fields.iter().zip(args);
                     let values =
                         values.map(|((f, ty), t)| Some((f.clone(), self.value_of(t, ty)?)));

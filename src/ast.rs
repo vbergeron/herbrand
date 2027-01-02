@@ -59,7 +59,23 @@ pub enum Decl {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeDef {
     Variants(Vec<Name>),
-    Record(Vec<Param>),
+    Record(Record),
+}
+
+/// The members of a record. Only the fields exist when the program runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Record {
+    pub fields: Vec<Param>,
+    pub proofs: Vec<ProofMember>,
+}
+
+/// `valid: rebate <= price`: a condition on the fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProofMember {
+    pub name: Name,
+    pub condition: Literal,
+    /// How many fields are on its left: it can only use these.
+    pub left: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +101,8 @@ pub struct Header {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResultType {
     pub ty: TypeExpr,
+    /// The type, when it is written in the header. Its conditions can use the parameters.
+    pub record: Option<Record>,
     /// `true` for `B?`: at most one result, instead of exactly one.
     pub partial: bool,
 }
@@ -220,6 +238,8 @@ pub enum TacticKind {
         args: Vec<Expr>,
     },
     Have(Literal),
+    /// `use s.valid`: a proof member of the record `s`.
+    Member(Name, Name),
     Compute,
     /// The goal is among the facts.
     Exact,

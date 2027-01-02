@@ -42,13 +42,17 @@ guiding reference, especially on removing control from the logic.
 | The relation is the base of the type system, on the model of LF: see `docs/types.md` | Rules are relations; a function is one with a promise |
 | Types can carry a condition, and be sigma types; the evidence is erased | `Nat` and the promises are already special cases |
 | A rule can promise several directions, each one checked | Any relation can be read backwards, but few are guaranteed to stop |
-| A `[Nat]` is accepted as an `[Int]`; not implemented yet | Nothing is lost: a value has one shape, and a condition is a relation on it. See `docs/types.md` |
+| A `[Nat]` is accepted as an `[Int]`; an `[Int]` used as a `[Nat]` adds the condition `l: [Nat]` | Nothing is lost: a value has one shape, and a condition is a relation on it. See `docs/types.md` |
 | No branch of a proof closes by itself: it ends with `exact`, `absurd`, `arith` or `auto` | Tactics must be explicit. Calling the solver everywhere cost more than the proofs |
 | An agent writes proofs with tactics, instead of a more and more complex search; see `docs/proofs.md` | It chooses ideas and lemmas better than heuristics, and the kernel checks everything |
 | A law without a proof is a warning, or an error in strict mode; the search runs on it only with `proof auto` | What is proved, and how, can be read in the file; nothing depends on a hidden heuristic |
 | Facts are named in a proof by what they say, not by a number | A proof stays readable, and valid when a premise is added |
 | `proof` replaces `by` | One way to write a proof |
 | A comment is `# text`, or `### text ###` on several lines | Chosen by the owner, to replace `--`. Four `#` in a row are refused: they could open a comment, or only be a line of decoration |
+| Every condition on a type is a named member of a record, `{ price: Nat, rebate: Nat, valid: rebate <= price }`; there is no `where` | Chosen by the owner. One way to write a condition, and the fact has a name that a proof can use. The price: a `Percent` is a record, so its value is `rate.n`. See [types.md](types.md) |
+| A case whose result may not have its type is refused | The result would disappear without a word |
+| `Nat` is a primitive type, written without a record | Chosen by the owner, as an exception to the rule above |
+| A result whose condition depends on the parameters is a record in the header: `rule discount(price: Nat): { amount: Nat, valid: amount <= price }` | Chosen by the owner, for now. The parameters are only in scope there |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1

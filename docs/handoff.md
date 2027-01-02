@@ -27,6 +27,15 @@ Where things are is in [AGENTS.md](../AGENTS.md). This page keeps what the code 
 - Slow searches come from theorems applied to their own results. See
   `MAX_GENERATION` in `src/search.rs` before you touch it.
 
+- `auto` does not look for a value that is only known through an equality. In
+  `nats(l) = n -> ints(l) = n`, `n` is an `Int` and the result of `nats` a `Nat`: the law says
+  `nats(l) = v, v = n`, and the induction hypothesis is not found. Write `use` in the proof.
+
+- The parameters of a law have no type: it comes from their uses. `law l(s): s.price >= 0` is refused,
+  since the record is not known. The specification writes `law l(s: Sale)`, which is not decided.
+- The error about a lost result comes before the laws, so a law cannot help to prove it. The way out is
+  to write the condition in the case, then to prove `law f is defined` if the search does not.
+
 ## What is not settled
 
 - Whether the Rust kernel follows the model in `formal/`: they are compared by hand.

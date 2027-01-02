@@ -22,7 +22,7 @@ answer.
 | `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | Source to a syntax tree. The list of keywords, and that of tactics | yes |
 | `src/diag.rs` | Errors, with a position and a hint | no |
 | `src/types.rs` | Names and types | yes |
-| `src/types/naturals.rs` | Which integers are `Nat` | yes |
+| `src/types/naturals.rs` | The type of each variable among those with the same shape: `Nat` or `Int`, `[Nat]` or `[Int]` | yes |
 | `src/core.rs`, `src/lower.rs` | The core language, with relations and clauses only, and the translation to it | yes |
 | `src/statics.rs` | Modes, negation, termination | yes |
 | `src/source.rs` | A program as a set of declarations, to compare and merge | no |

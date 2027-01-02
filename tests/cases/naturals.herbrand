@@ -111,13 +111,14 @@ rule f(n: Nat): Nat
 | zero: f(0) = 0
 | next: f(n) = f(n - 2)
 
-=== false: no case covers n = 0
+# This result would be lost, and nothing would say so.
+=== false: rule before, case only: the result may not satisfy `Nat`: `n - 1 >= 0`
 rule before(n: Nat): Nat
 | only: before(n) = n - 1
 
 === proved
 rule before(n: Nat): Nat?
-| only: before(n) = n - 1
+| only: n >= 1 -> before(n) = n - 1
 law l(n): n >= 1 -> before(n) + 1 = n proof auto
 
 === false: two results
@@ -161,8 +162,9 @@ law l(n): sum(-1) = n -> n = 0
 fact f(n: Nat)
 | f(-3)
 
-=== error 1: a list of Nat is not a list of Int
-law l(a): f(a) = 0 -> g(a) = 0
+# Decided: a `[Nat]` is a `[Int]`. This was an error.
+=== valid
+law l(a): f(a) = 0 -> g(a) = 0 proof auto
 rule f(l: [Nat]): Int
 | a: f(_) = 0
 rule g(l: [Int]): Int
@@ -185,7 +187,7 @@ rule count(ls: [Line]): Nat
 law more(l, ls): count([l, ..ls]) >= count(ls) proof auto
 law natural(ls): count(ls) >= 0 proof auto
 
-=== false: no case covers
+=== false: rule less, case only: the result may not satisfy `Nat`: `l_qty - 1 >= 0`
 type Line = { qty: Nat, price: Nat }
 rule less(l: Line): Line
 | only: less(l) = { qty: l.qty - 1, price: l.price }
@@ -230,3 +232,15 @@ rule triple(n: Nat, m: Nat)
 | zero: triple(0, 0)
 | next: triple(n - 1, m - 3) -> triple(n, m)
 law product(n, m): triple(n, m) -> m = 3 * n proof auto
+
+# --- Negations ---
+
+# `even(-1)` has no meaning: neither `even(x)` nor `not even(x)` holds. `tests/proofs.rs` checks
+# that the message says so.
+=== false: the law odd is false
+rule even(n: Nat)
+| zero: even(0)
+| next: even(n) -> even(n + 2)
+rule wide(x: Int): Int
+| only: wide(x) = x
+law odd(x): wide(x) = -1, x = -1 -> not even(x) proof auto

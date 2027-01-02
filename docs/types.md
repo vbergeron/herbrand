@@ -13,6 +13,10 @@ Decided:
 - A type can carry a condition, and a later part can depend on an earlier one
   (sigma types). The evidence for the condition does not exist at run time.
 - A rule can promise several directions, and each one is checked.
+- Every condition is a member of a record, with a name: a *proof member*. There is no `where`. See
+  [Conditions on types](#conditions-on-types).
+- A result must not disappear: without a proof that each case keeps the type of its result, the
+  program is refused.
 
 ## Why
 
@@ -22,10 +26,10 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 
 | Need | Today |
 | --- | --- |
-| Use a `[Nat]` where an `[Int]` is expected | Refused, until step 2 below |
+| Use a `[Nat]` where an `[Int]` is expected | Accepted |
 | A choice between values: a rate or an amount | Constructors take no argument |
 | `len` for every type of list | One copy for each type |
-| "A rebate that does not exceed the price" | A law next to the type |
+| "A rebate that does not exceed the price" | A condition of the record |
 
 ## One system: values, relations, evidence
 
@@ -41,7 +45,7 @@ relation that does not hold is a type without any value.
 | `given` | A constant that is assumed |
 | `law l(n): p(n) -> q(n)` | `Π n. p n → q n` |
 | A call `f(x)` in a law | `Σ y. f x y`: there is a result |
-| `T where P` | `Σ x : T. P x`, where only `x` exists at run time |
+| `{ x: T, valid: P }` | `Σ x : T. P x`, where only `x` exists at run time |
 
 There are two sorts of values:
 
@@ -49,7 +53,7 @@ There are two sorts of values:
 - **evidence**: derivations, and facts such as `n <= 5` or `not p(x)`.
 
 Evidence is never data. It cannot be stored in a list, returned by a rule or
-compared. This is what allows it to be erased: two values of `T where P` are equal
+compared. This is what allows it to be erased: two values of `{ x: T, valid: P }` are equal
 when their data is equal, however `P` was shown.
 
 ### What it is not
@@ -62,25 +66,52 @@ when their data is equal, however `P` was shown.
 
 ## Conditions on types
 
+**Decided** by the owner: every condition is a *proof member* of a record, as in Lean or Rocq. There is
+no `where`. Implemented: see [language.md](language.md#conditions-of-a-record).
+
 ```
-type Percent = n: Nat where n <= 100
-type Sale    = { price: Nat, rebate: Nat } where rebate <= price
+type Percent = { n: Nat, valid: n <= 100 }
+type Sale    = { price: Nat, rebate: Nat, valid: rebate <= price }
 
-rule discount(price: Nat, rate: Percent): d: Nat? where d <= price
-| only: 100 * d = price * rate -> discount(price, rate) = d
+rule pay(price: Nat, rebate: Nat): Sale?
+| only: rebate <= price -> pay(price, rebate) = { price: price, rebate: rebate }
+
+law never_negative(s, r): paid([s, ..r]) = 0 -> s.price - s.rebate >= 0
+proof
+  use s.valid
+  arith
 ```
 
-- `where` follows a shape. A record names its fields, any other shape needs a name
-  such as `n`. The more usual `{ n: Int | n >= 0 }` is not proposed: it looks like a
-  record with one field, and `|` already separates cases.
-- A condition can use what is on its left: `rebate <= price` depends on the price.
-  In a result, it can also use the parameters.
-- `where` is allowed in a `type` and in a result. For a parameter, declare a type,
-  or write the condition in the cases.
-- `Nat` is `n: Int where n >= 0`, declared in advance.
+The price, accepted by the owner: a `Percent` is a record, not a number. Its value is `rate.n`, and it
+is not included in `Nat`.
 
-First step: conditions that call nothing (comparisons, `=`, `!=`). Second step: any
-relation, as in `o: Order where paid(o)`. A relation then cannot be used in the
+`paid` takes a list of `Sale`, and says that `s` is one. What follows is **proposed**, and implemented:
+
+- A member is data when a type follows its name, and a proof when a condition does. A condition can use
+  the members on its left.
+- Building a record gives the data only. The compiler proves each condition, and a message names
+  the one that is missing: `Sale.valid`.
+- In a proof, `use s.valid` gives the fact. A rule cannot read it, since it does not exist at run time.
+- Two records with the same data are equal. Loaded data has no proof: the condition is checked.
+- `Nat` stays a number, declared in advance: the only type with a condition that is not a record.
+- **A result that depends on the parameters** is a record written in the header, whose conditions can
+  use them. Only a result can be written this way:
+
+  ```
+  rule discount(price: Nat, rate: Percent): { amount: Nat, valid: amount <= price }?
+  | only: 100 * a = price * rate.n -> discount(price, rate) = { amount: a }
+  ```
+
+  With a declared type, `{ price: Nat, amount: Nat, valid: amount <= price }`, nothing says that this
+  `price` is the argument.
+
+In `formal/Types.v`, the conditions of a constructor on its fields are `twhere`, and in
+`formal/Typing.v`, those of a result on the parameters are `tsuch`. Only the names are new.
+
+### Which conditions
+
+First step, done: conditions that call nothing (comparisons, `=`, `!=`). Second step: any
+relation, as in `{ order: Order, proof: paid(order) }`. A relation then cannot be used in the
 type of its own arguments, directly or not.
 
 ### What a condition does
@@ -97,9 +128,9 @@ This generalises what `Nat` does today. A condition is part of the meaning of th
 relation. So a law can rely on it, even when a search has failed somewhere else.
 
 **A result must not disappear without a word.** With `rule minus(a: Nat, b: Nat):
-Nat?` and the case `minus(a, b) = a - b`, `minus(2, 5)` has no result, and nothing
-says so today. Proposed: for each case, prove that the conditions imply the type
-of the result. Without a proof it is a warning, or an error with `--strict`. Here the author must write `a >= b`.
+Nat?` and the case `minus(a, b) = a - b`, `minus(2, 5)` would have no result, and nothing
+would say so. **Decided**, and implemented: for each case, the conditions must imply the type of the
+result. Without a proof it is an error. Here the author must write `a >= b`.
 
 ## One type for another
 
@@ -119,13 +150,12 @@ at run time. In the other direction, the evidence is needed.
 
 ### Inclusion
 
-- `T where P` is included in `T`. `Percent` is thus included in `Nat`, and `Nat` in
-  `Int`.
+- `Nat` is included in `Int`. A record is not included in any other type: `Percent` is not
+  included in `Nat`.
 - `[A]` is included in `[B]` when `A` is included in `B`. This is safe because a
   list never changes. So a `[Nat]` is accepted as an `[Int]` (**decided**).
 - Inclusion follows declarations only. It never needs a proof, so the answer is
-  always yes or no. A type written `n: Int where n >= 5` is not included in `Nat`:
-  declare it from `Nat`.
+  always yes or no.
 - Where the inclusion goes the wrong way, the condition is added: `n >= 0` for an
   `Int` used as a `Nat` (decided), and in the same way `all nat l` for an `[Int]`
   used as a `[Nat]`. An `[Int]` with a negative element then gives no result, and a
@@ -150,7 +180,6 @@ always have a closest common type. It is used wherever several types meet:
 | Types that meet | Result |
 | --- | --- |
 | `Nat` and `Nat` | `Nat` |
-| `Percent` and `Nat` | `Nat` |
 | `Nat` and `Int` | `Int` |
 
 - **A variable of a law** takes the closest common type of its uses. For `Int` and
@@ -169,8 +198,8 @@ With `total(l: [Int])`:
 | The same, elements in `Nat` | None |
 
 So a condition stays attached to the variable, and applies to whatever gives it a
-value. It can be left out only when the value is known before the call, and comes
-from an included type.
+value. It can be left out when the other conditions of the case imply it: see
+[Conditions that can be left out](#conditions-that-can-be-left-out).
 
 ### In the kernel
 
@@ -181,7 +210,7 @@ proved by induction and checked like the others. Taking a list apart gives the
 condition on its first element, and the relation on the rest. See the
 [specification](#specification) below.
 
-A type that no value satisfies, such as `n: Int where n > 0, n < 0`, is an error:
+A type that no value satisfies, such as `{ n: Int, a: n > 0, b: n < 0 }`, is an error:
 every law about it would be proved.
 
 ## Choices
@@ -203,9 +232,13 @@ rule len(l: [a]): Nat
 ```
 
 A lowercase name in the place of a type stands for any type. The only thing to do
-with a value of type `a` is to compare it with `=` or `!=`. A law about `len` is
-proved once, for a type of which nothing is known, not even that it has a value.
-In a call, `a` is the closest common type of what it receives.
+with a value of type `a` is to compare it with `=` or `!=`. In a call, `a` is the closest
+common type of what it receives.
+
+**Proposed: one copy for each type**, as `++` does today. The kernel sees ordinary relations. A law
+about `len` is written once, and its proof is checked for each copy, and for a type of which nothing
+is known. This costs time, and asks nobody to trust a new theorem: see [What is not
+proved](#what-is-not-proved).
 
 `type Pair(a, b)` is left out for now.
 
@@ -391,7 +424,7 @@ a value of `T`", for a term `t` of this shape.
 | Type `T` | `shape(T)` | `cond(T, t)` |
 | --- | --- | --- |
 | `Int`, a symbol, a parameter | itself | nothing |
-| `n: A where P` | `shape(A)` | `cond(A, t)`, then `P` where `n` is `t` |
+| `Nat`, or any `A` with a condition `P` on its value `n` | `shape(A)` | `cond(A, t)`, then `P` where `n` is `t` |
 | `[A]` | `[shape(A)]` | `valid_[A](t)` |
 | a declared type `D` | `D` | `valid_D(t)` |
 
@@ -404,8 +437,8 @@ valid_Sale({price, rebate})   if price >= 0, rebate >= 0, rebate <= price
 ```
 
 When no condition exists anywhere in `T`, `valid_T` always holds and is not
-generated. A condition that reads a field of a value, as in `s: Sale where s.price <=
-5`, is a generated relation with one case, which takes the value apart.
+generated. A condition that reads a field of a value, as in `{ s: Sale, cheap: s.price <=
+5 }`, is a generated relation with one case, which takes the value apart.
 
 `translation` in `Types.v` says that this loses nothing: for each `v`,
 
@@ -425,12 +458,108 @@ It asks that a condition between fields only uses these fields.
 A clause thus contains the conditions of its own result. This is why `minus(2, 5)`
 has no result.
 
-**Inclusion.** `A ⊆ A`; `(A where P) ⊆ B` when `A ⊆ B`; `[A] ⊆ [B]` when `A ⊆ B`;
-nothing else. It decides without a proof, it is transitive
-(`Types.included_trans`), it never changes the shape (`Types.included_erase`), and
-each value of the first type is a value of the second one (`Types.inclusion`).
+**Using a relation says that its arguments have the right types, even under `not`.** So
+`p(t)` stands for `cond(T, t), p(t)`, and `not p(t)` for `cond(T, t), not p(t)`, where `T` is the type
+in the header of `p`. With `even(n: Nat)`, `not even(-1)` does not hold, and neither does `even(-1)`:
+the question has no meaning there. This is what the program does today. For `p(t)`, the condition adds
+nothing, since `p` already contains it (`Typing.use_positive`). For `not p(t)`, it does.
+In a goal, a message must name the condition that is missing, not only `not even(-1)`.
+
+**A condition on the result** can use the parameters, as `amount <= price` in `discount`. It is a literal of
+the case, where each name of the header is replaced by the term of the conclusion.
+
+**Levels.** They are checked on the translated program, where `valid_T` is a relation like the others.
+This refuses a rule whose own argument has a type that says `not` of this rule.
+
+**The result of the translation** has the meaning of the program as it is written, with its types:
+
+- a rule gives the values that one of its cases gives, for variables, arguments and a result that have
+  their types (`Typing.rule_meaning`);
+- a law is true exactly when it holds for all the values of the types of its variables
+  (`Typing.law_meaning`).
+
+The type checker only has to guarantee shapes (`Checked`, in `Typing.v`). If it forgets a condition
+elsewhere, the kernel refuses a proof; it cannot accept a false one.
+
+### Inclusion
+
+`A ⊆ A`; `Nat ⊆ Int`; `[A] ⊆ [B]` when `A ⊆ B`; nothing else.
+
+The theorems are more general: they allow a condition on any type, and a chain of them, which Rocq
+writes `TWhere`. The language only needs it for `Nat`, since other conditions are in records.
+
+| Property | Theorem |
+| --- | --- |
+| A program decides it, without a proof | `Typing.included_decides` |
+| It is an order | `Types.included_trans`, `Typing.included_antisym` |
+| It never changes the shape | `Types.included_erase` |
+| Each value of the first type is a value of the second one | `Types.inclusion` |
+| Two types have a common type when they have the same shape | `Typing.common_exists` |
+| This common type is the closest one | `Typing.common_includes`, `Typing.common_closest` |
+
+To find `common(A, B)`: the types that include `A` form a chain, such as `Nat`, `Int`. Take
+the first one that includes `B`.
+
+**The type of a variable** is the closest common type of its uses in the clause. An operation such as
+`+` or `<` is not a use. A use with a narrower type adds its condition, by the rule above.
+
 Inside a proof, the law `valid_[A](l) -> valid_[B](l)` is generated and proved like
 any law. If it is not proved, the search is too weak; nothing false can follow.
+
+### The result that disappears
+
+A case *computes* a result when its variables and its parameters have their types, and its conditions
+hold. Nothing is said about the type of the result. Each case must then satisfy:
+
+    its variables and parameters have their types, its conditions hold
+      ->  the result has its type, and the condition of the header holds
+
+These statements are true for all the cases **if and only if** each computed result is an answer of
+the rule (`Typing.nothing_lost`). So the check refuses nothing without a reason, and misses nothing.
+`minus(a, b) = a - b` fails it, with 2 and 5 (`Typing.minus_refused`). The program is the same with or
+without this proof: what is not proved can only be missing, never wrong.
+
+### Conditions that can be left out
+
+A case can lose a condition that its other conditions imply. This does not change the meaning of any
+relation (`Typing.conditions_left_out`), even when the reason is the rule itself, in a recursive call.
+
+So `cond(T, x)` is not needed in a case where `x` is an argument of a relation, without `not`, whose
+header gives it a type included in `T`. In `len` on a `[Nat]`, `len(r)` already says that `r` is a
+`[Nat]`: only `x >= 0` is left. This is for Prolog, which would otherwise read the list again at each
+step. The kernel keeps all the conditions.
+
+### What a good type system has
+
+These are the properties that the literature asks for, and what they become here.
+
+| Property | In Herbrand | State |
+| --- | --- | --- |
+| **Preservation**: a computation keeps its type (Wright and Felleisen) | Each answer of a rule has the types of its header | Proved: `Typing.domain` |
+| **Progress**: a well typed program is never stuck | `f is defined`: each argument has a result, and the rule ends | A law for each rule. That rules end is checked, but the check is not modelled |
+| **Consistency**: nothing absurd is proved | `0 = 1` is refused, if some data satisfies each `given` | Proved: `Main.consistent` |
+| **Decidable checking** | Shapes and inclusion: always an answer, yes or no. Conditions: a proof, which may not be found | Proved for inclusion. It cannot be true for all conditions |
+| **Principal types**: one best type (Damas and Milner) | The closest common type | Proved: `Typing.common_closest`. The unification of `src/types.rs` is not modelled |
+| **Subtyping is an order, and is safe** | See above | Proved |
+| **Coherence**: the way a type was found does not change the meaning | Going from `Nat` to `Int` changes nothing in the value | Proved: `Types.included_erase`, `Types.inclusion` |
+| **Substitution**: a variable can be replaced by a value of its type | The use of a law on values | Proved: `Eval.sat_sub`, `Types.cond_sat`, and `Soundness.step_ok` for the step `Use` |
+| **Weakening**: one more hypothesis breaks nothing | One more fact does not break a proof | Proved: `Script.robust` |
+| **Canonical forms**: the type says how a value is built | `cases` looks at all the constructors | Proved: `Types.InCon`, `Soundness.step_ok` |
+| **Erasure**: proofs cost nothing when the program runs | Evidence is never data. Some conditions are still checked | Proved: `Typing.conditions_left_out` |
+| **Termination of the checker** | Types do not compute, so checking a type never runs a rule | By design |
+| **Parametricity**: a generic rule does the same for all types (Reynolds) | Not claimed: one copy for each type | See below |
+
+Two properties are **not** wanted. *Completeness*, where each true law has a proof: it is impossible
+with integers and products. And *proofs as values*: see [What it is not](#what-it-is-not).
+
+### What is not proved
+
+- That the Rust code follows this model. Cases and forged proofs compare them.
+- That Prolog gives the answers of the model: tests compare them, on random programs.
+- That a law proved for a parameter `a` holds for a type put in its place. With conditions, it is not
+  only a renaming: that the last element of a `[Percent]` is a `Percent` must be shown. One copy for each
+  type avoids the question.
+- The several directions of `reads`, except their promises, which are ordinary laws.
 
 ### Evidence
 
@@ -472,21 +601,18 @@ that satisfy `G`, in the model.
 [implementation.md](implementation.md) is the plan: a target program, then six steps.
 
 1. The kernel knows induction on a derivation, and marks (**done**).
-2. Any type is a shape and conditions; `Nat` is only one of them, and leaves the
-   kernel.
-3. `where` without calls.
+2. Any type is a shape and conditions, and `Nat` leaves the kernel (**done**).
+3. Proof members without calls.
 4. Constructors with a value.
-5. `where` with relations, and types as parameters.
+5. Proof members with relations, and types as parameters.
 6. `reads`, for the other directions.
 
 Only the first two change the kernel.
 
 ## Open questions
 
-1. The syntax of `where` in a result, and of `reads`.
-2. Is a result that can disappear an error, as proposed, or part of the meaning of
-   `?`, as today?
-3. Units. A price and a quantity can already be separate records, but
+1. The syntax of `reads`.
+2. Units. A price and a quantity can already be separate records, but
    `quantity * price` must then be written with `.value`. A condition does not help:
    it takes a distinct type.
-4. Which of steps 4 to 6 do the real rules need first? Milestone 2 will tell.
+3. Which of steps 4 to 6 do the real rules need first? Milestone 2 will tell.

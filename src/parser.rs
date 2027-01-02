@@ -203,10 +203,8 @@ impl Parser {
                         name.text
                     )));
                 }
-                let def = if self.eat("{") {
-                    let fields = self.comma_list(Self::param)?;
-                    self.expect("}")?;
-                    TypeDef::Record(fields)
+                let def = if matches!(self.peek(), Tok::Sym("{")) {
+                    TypeDef::Record(self.record()?)
                 } else {
                     let mut variants = vec![self.variant()?];
                     while self.eat("|") {
@@ -436,8 +434,16 @@ impl Parser {
         let name = self.lower("a name")?;
         let params = self.params()?;
         let result = if self.eat(":") {
-            let ty = self.type_expr()?;
-            Some(ResultType { ty, partial: self.eat("?") })
+            let at_record = matches!(self.peek(), Tok::Sym("{"));
+            let record = if at_record { Some(self.record()?) } else { None };
+            let ty = match record {
+                Some(_) => {
+                    let text = crate::core::result_type(&name.text);
+                    TypeExpr::Named(Name { text, span: name.span })
+                }
+                None => self.type_expr()?,
+            };
+            Some(ResultType { ty, record, partial: self.eat("?") })
         } else {
             None
         };
@@ -449,6 +455,39 @@ impl Parser {
         let params = self.comma_list(Self::param)?;
         self.expect(")")?;
         Ok(params)
+    }
+
+    /// `{ price: Nat, rebate: Nat, valid: rebate <= price }`. A type follows the name of a
+    /// field, and a condition that of a proof.
+    fn record(&mut self) -> Res<Record> {
+        let start = self.span();
+        self.expect("{")?;
+        let (mut fields, mut proofs) = (Vec::new(), Vec::new());
+        self.comma_list(|p| {
+            let name = p.lower("a name")?;
+            p.expect(":")?;
+            let word = matches!(p.peek(), Tok::Lower(_));
+            let alone =
+                matches!(p.tokens.get(p.pos + 1).map(|t| &t.tok), Some(Tok::Sym("," | "}")));
+            if matches!(p.peek(), Tok::Upper(_) | Tok::Sym("[")) || word && alone {
+                let ty = p.type_expr()?;
+                if p.cmp_op().is_some() {
+                    return Err(p
+                        .unexpected("`,` or `}`")
+                        .help("a condition starts with the name of a field, such as `s != Vip`"));
+                }
+                fields.push(Param { name, ty });
+            } else {
+                let condition = p.literal()?;
+                proofs.push(ProofMember { name, condition, left: fields.len() });
+            }
+            Ok(())
+        })?;
+        self.expect("}")?;
+        if fields.is_empty() {
+            return Err(Diag::new(start, "a record needs at least one field"));
+        }
+        Ok(Record { fields, proofs })
     }
 
     fn param(&mut self) -> Res<Param> {
@@ -571,7 +610,12 @@ impl Parser {
             "use" => {
                 let name = self.lower("a law, a `given` or a rule")?;
                 let case = if self.eat(".") { Some(self.lower("a case name")?) } else { None };
-                TacticKind::Use { name, case, args: self.args()?.0 }
+                match case {
+                    Some(proof) if !matches!(self.peek(), Tok::Sym("(")) => {
+                        TacticKind::Member(name, proof)
+                    }
+                    case => TacticKind::Use { name, case, args: self.args()?.0 },
+                }
             }
             "compute" => TacticKind::Compute,
             "exact" => TacticKind::Exact,

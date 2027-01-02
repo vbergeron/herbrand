@@ -48,6 +48,28 @@ A table that does not change is written as a `fact`:
 A fact makes the same promises as a rule. Here, `: Nat` says that every kind of product has
 one rate. Add a kind and forget its rate, and `check` refuses the program.
 
+== Types that carry a reason <conditions>
+
+A record can contain a condition, with a name. Every value of the type satisfies it.
+
+#code("sale", "Percent", "Sale", "paid")
+
+`paid` promises a `Nat`, so it promises never to be negative. This holds for one reason only:
+in each `Sale`, the rebate does not exceed the price. The type carries this reason with the
+value. No law has to repeat it, and nobody can build a sale that breaks it.
+
+A condition is not a value: a sale is written `{ price: 200, rebate: 20 }`, and the program
+never reads `valid`. The type of a result can also be written in the header. Its conditions
+may then use the parameters:
+
+#code("sale", "discount", "sale")
+
+Each case must show that its result has its type. Here, a rate of at most 100 is enough. With a plain
+`Nat` as the rate, or if `valid` is removed from `Sale`, `check` refuses the program and names the
+condition that is missing.
+
+#session("sale")
+
 == Inputs and hypotheses
 
 The program does not know the customers. It says what their data looks like:

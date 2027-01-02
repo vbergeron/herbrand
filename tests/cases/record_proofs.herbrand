@@ -1,0 +1,143 @@
+# The conditions of the records: every value satisfies them, so the laws can use them, and
+# what builds a value must ensure them.
+
+type Percent = { n: Nat, valid: n <= 100 }
+type Sale = { price: Nat, rebate: Nat, valid: rebate <= price }
+
+rule paid(ss: [Sale]): Nat
+| none: paid([]) = 0
+| some: paid([s, ..r]) = s.price - s.rebate + paid(r)
+
+# --- What is known about a value ---
+
+=== proved
+law never_negative(s, r): paid([s, ..r]) = 0 -> s.price - s.rebate >= 0 proof arith
+law one(s): paid([s]) = s.price - s.rebate proof auto
+law more(s, r): paid([s, ..r]) >= paid(r) proof auto
+
+=== proved
+law bounded(s, n): paid([s]) = n, s.price = 5 -> s.rebate <= 5
+proof
+  use s.valid
+  arith
+
+=== unproved: the type Sale has no condition `right`
+law bounded(s, n): paid([s]) = n, s.price = 5 -> s.rebate <= 5
+proof
+  use s.right
+  arith
+
+=== false: the law too_much is false: n = 0, s_price = 2, s_rebate = 2
+law too_much(s, n): paid([s]) = n -> s.price > s.rebate proof auto
+
+# Without `valid`, the sum of `paid` can be negative.
+=== false: rule owed, case some: the result may not satisfy `Nat`: `(s_cost - s_off) + owed(r) >= 0`
+type Free = { cost: Nat, off: Nat }
+rule owed(ss: [Free]): Nat
+| none: owed([]) = 0
+| some: owed([s, ..r]) = s.cost - s.off + owed(r)
+
+# --- The result of a rule ---
+
+=== proved
+rule discount(price: Nat, rate: Percent): { amount: Nat, valid: amount <= price }?
+| only: 100 * a = price * rate.n -> discount(price, rate) = { amount: a }
+rule sale(price: Nat, rate: Percent): Sale?
+| only: sale(price, rate) = { price: price, rebate: discount(price, rate).amount }
+law short(p, r, d): discount(p, r) = d -> d.amount <= p
+proof
+  use discount.valid(p, r)
+  exact
+law same_price(p, r, s): sale(p, r) = s -> s.price = p proof auto
+
+# A rate above 100.
+=== false: rule discount, case only: the result may not satisfy `discount.valid`: `a <= price`
+rule discount(price: Nat, rate: Nat): { amount: Nat, valid: amount <= price }?
+| only: 100 * a = price * rate -> discount(price, rate) = { amount: a }
+
+# A condition on the result is known for the calls of the same rule.
+=== proved
+rule half(n: Nat): { of: Nat, small: of <= n }
+| zero: half(0) = { of: 0 }
+| one: half(1) = { of: 0 }
+| next: n >= 2 -> half(n) = { of: half(n - 2).of + 1 }
+
+=== false: rule f, case only: the result may not satisfy `Sale.valid`: `b <= a`
+rule f(a: Nat, b: Nat): Sale?
+| only: f(a, b) = { price: a, rebate: b }
+
+=== proved
+rule f(a: Nat, b: Nat): Sale?
+| only: a > b -> f(a, b) = { price: a, rebate: b }
+
+# A record given to a call is not a result: the case only applies when it exists.
+=== proved
+rule net(a: Nat, b: Nat): Nat?
+| only: net(a, b) = paid([{ price: a, rebate: b }])
+
+=== false: no case covers
+rule net(a: Nat, b: Nat): Nat
+| only: net(a, b) = paid([{ price: a, rebate: b }])
+
+=== error 2: this breaks the condition `Sale.valid`: `5 <= 1` is false
+rule wrong(n: Nat): Sale
+| only: wrong(0) = { price: 1, rebate: 5 }
+
+=== error 1: this breaks the condition `Sale.valid`: `5 <= 1` is false
+law wrong(n): paid([{ price: 1, rebate: 5 }]) = n
+
+# --- Other conditions ---
+
+=== proved
+type Kind = Free | Paid | Gift
+type Order = { kind: Kind, price: Nat, real: kind != Gift, free: price > 0 }
+rule is(o: Order): Nat
+| free: o.kind = Free -> is(o) = 1
+| paid: o.kind = Paid -> is(o) = 2
+law never_gift(o, n): is(o) = n, o.kind = Gift -> 0 = 1 proof auto
+
+=== valid
+type Order = { items: [Int], some: items != [] }
+input order(o: Order)
+
+=== false: no value of type `Never` can be built
+type Never = { n: Int, a: n > 0, b: n < 0 }
+
+=== proved
+type Inner = { n: Int, big: n >= 10 }
+type Outer = { first: Inner, m: Nat }
+rule all(o: Outer): Int
+| only: all(o) = o.first.n + o.m
+law deep(o): all(o) >= 10 proof auto
+
+# --- Mistakes ---
+
+=== error 1: this is not a field on the left of the condition
+type T = { a: Nat, valid: a <= b, b: Nat }
+
+=== error 1: a condition of a record cannot use a relation
+type T = { a: Nat, valid: small(a) }
+
+=== error 1: a condition of a record only uses its fields, numbers and constructors
+type T = { s: Sale, valid: s.price = 0 }
+
+=== error 1: the member `valid` is already declared
+type T = { valid: Nat, valid: valid <= 3 }
+
+=== error 1: a record needs at least one field
+type T = { valid: 1 <= 3 }
+
+=== error 1: `valid` is a proof of Sale, not a value
+law l(s): paid([s]) = 1 -> s.valid = 1
+
+=== error 2: `valid` is a proof of Sale, not a value
+rule f(n: Nat): Sale
+| only: f(n) = { price: n, rebate: 0, valid: 1 }
+
+=== error 1: `n` has two meanings in this rule
+rule f(n: Nat): { n: Nat }
+| only: f(n) = { n: n }
+
+=== error 1: `only` has two meanings in this rule
+rule f(n: Nat): { m: Nat, only: m <= n }
+| only: f(n) = { m: n }

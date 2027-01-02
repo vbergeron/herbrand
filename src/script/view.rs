@@ -145,7 +145,7 @@ impl<'a> Runner<'a> {
         while let Some((path, t)) = fields.pop() {
             let Term::Con(c, args) = t else { continue };
             let Some(TypeDef::Record(declared)) = program.types.get(c) else { continue };
-            for ((f, _), a) in declared.iter().zip(args) {
+            for ((f, _), a) in declared.fields.iter().zip(args) {
                 let path = format!("{path}.{f}");
                 if let Term::Var(v) = a {
                     view.texts.entry(*v).or_insert_with(|| path.clone());
@@ -196,6 +196,7 @@ impl<'a> Runner<'a> {
         let s = &node.sequent;
         let view = self.view(node);
         let trivial = |l: &Lit| match l {
+            Lit::Atom(..) => view.program.goes_without_saying(l),
             Lit::Eq(a, b) => a == b,
             Lit::Cmp(_, a, b) => {
                 // A false one is the reason why the branch is impossible.
@@ -237,10 +238,20 @@ impl<'a> Runner<'a> {
             };
             s.goals().iter().filter(shown).map(text).collect()
         };
-        let goal = match goals(false) {
+        let mut goal = match goals(false) {
             shown if shown.is_empty() => goals(true),
             shown => shown,
         };
+        // An argument outside of the type that a relation expects: this is a goal too.
+        for l in s.ex_types() {
+            let Lit::Cmp(op, Expr::Term(Term::Var(v)), zero) = l else { continue };
+            let Some(value) = view.values.get(v) else { continue };
+            let l = Lit::Cmp(*op, view.expand(value), zero.clone());
+            let open = l.var_set().iter().any(|v| !node.known(*v));
+            if !open && linear::entails(s.hyps(), &l).is_none() {
+                goal.push(view.lit(&l));
+            }
+        }
         format!("facts\n  {}\ngoal\n  {}", facts.join("\n  "), goal.join("\n  "))
     }
 }
