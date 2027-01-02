@@ -210,9 +210,14 @@ impl Pass<'_> {
                 }
                 ty
             }
-            ExprKind::Wildcard | ExprKind::Constructor(_) | ExprKind::Symbol(_) => {
-                expected.cloned().unwrap_or(shape)
+            ExprKind::Constructor(name, value) => {
+                let env = self.env;
+                if let Some(v) = value {
+                    self.expr(v, env.values.get(name));
+                }
+                shape
             }
+            ExprKind::Wildcard | ExprKind::Symbol(_) => expected.cloned().unwrap_or(shape),
             ExprKind::Record(fields) => {
                 let Ty::Named(n) = &shape else { unreachable!("checked by the first pass") };
                 let env = self.env;

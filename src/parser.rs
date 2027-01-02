@@ -417,17 +417,31 @@ impl Parser {
         Ok(())
     }
 
-    fn variant(&mut self) -> Res<Name> {
+    /// `None`, or `Rate(Percent)`.
+    fn variant(&mut self) -> Res<Variant> {
         let name = self.upper("a constructor")?;
-        if matches!(self.peek(), Tok::Sym("(")) {
-            return Err(self.constructor_args(&name));
-        }
-        Ok(name)
+        let value = self.constructor_value(&name, Self::type_expr)?;
+        Ok(Variant { name, value })
     }
 
-    fn constructor_args(&self, name: &Name) -> Diag {
-        Diag::new(name.span, format!("the constructor `{}` cannot take arguments", name.text))
-            .help("group values in a record: `type T = { field: Type }`")
+    /// What is between parentheses after a constructor: one thing, or nothing at all.
+    fn constructor_value<T>(
+        &mut self,
+        name: &Name,
+        value: fn(&mut Self) -> Res<T>,
+    ) -> Res<Option<T>> {
+        if !self.eat("(") {
+            return Ok(None);
+        }
+        let found = if matches!(self.peek(), Tok::Sym(")")) { None } else { Some(value(self)?) };
+        if found.is_none() || matches!(self.peek(), Tok::Sym(",")) {
+            let message = format!("the constructor `{}` takes one value between `()`", name.text);
+            return Err(Diag::new(name.span, message).help(
+                "without a value, leave the `()` out; for several ones, declare a record: `type T = { field: Type }`",
+            ));
+        }
+        self.expect(")")?;
+        Ok(found)
     }
 
     fn header(&mut self) -> Res<Header> {
@@ -581,7 +595,7 @@ impl Parser {
             let (shape, _) = self.primary()?;
             if !is_shape(&shape) {
                 return Err(Diag::new(span, "this is not the name of a branch").help(
-                    "a branch is a case, `yes`, `no`, or a shape such as `Vip`, `[]`, `[x, ..r]`",
+                    "a branch is a case, `yes`, `no`, or a shape such as `Vip`, `Rate(r)`, `[]`, `[x, ..r]`",
                 ));
             }
             Label::Shape(shape)
@@ -787,10 +801,12 @@ impl Parser {
             }
             Tok::Upper(text) => {
                 self.advance();
-                if matches!(self.peek(), Tok::Sym("(")) {
-                    return Err(self.constructor_args(&Name { text, span }));
-                }
-                ExprKind::Constructor(text)
+                let name = Name { text, span };
+                let value = self.constructor_value(&name, Self::expr)?.map(|(e, h)| {
+                    height = h;
+                    Box::new(e)
+                });
+                ExprKind::Constructor(name.text, value)
             }
             Tok::Lower(text) => {
                 self.advance();
@@ -867,7 +883,7 @@ impl Parser {
 fn is_shape(e: &Expr) -> bool {
     let name = |e: &Expr| matches!(e.kind, ExprKind::Var(_) | ExprKind::Wildcard);
     match &e.kind {
-        ExprKind::Constructor(_) => true,
+        ExprKind::Constructor(_, value) => value.as_deref().is_none_or(name),
         ExprKind::List(items, None) => items.is_empty(),
         ExprKind::List(items, Some(rest)) => items.len() == 1 && name(&items[0]) && name(rest),
         ExprKind::Record(fields) => fields.iter().all(|(_, e)| name(e)),

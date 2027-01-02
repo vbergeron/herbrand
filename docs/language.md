@@ -22,6 +22,7 @@ Constructs marked *proposed* have not been confirmed by the project owner.
 ```
 symbol Person                           # opaque identifier
 type Kind = Food | Book | Other         # closed enumeration
+type Promo = Rate(Percent) | Amount(Nat) | None     # choice, where some carry a value
 type Line = { qty: Int, price: Int }    # record
 type Percent = { n: Nat, valid: n <= 100 }    # record with a condition
 ```
@@ -29,7 +30,18 @@ type Percent = { n: Nat, valid: n <= 100 }    # record with a condition
 A `symbol` has no listed values: two of them can only be compared, with `=` and
 `!=`. A `type` always has a definition, so forgetting one is an error.
 
-Constructors take no arguments for now; use a record to group values.
+A constructor takes one value or none. Use a record to group several ones. It cannot have the
+name of a record type. A value and a pattern are written in the same way:
+
+```
+rule cut(price: Nat, p: Promo): Nat?
+| rate:   100 * d = price * r.n -> cut(price, Rate(r)) = d
+| amount: a <= price -> cut(price, Amount(a)) = a
+| none:   cut(_, None) = 0
+```
+
+Without the case `none`, a rule that promises a result is refused: `no case covers p = None`. A type can
+contain itself, as in `type Chain = More(Chain) | End`, if some value can be built.
 
 `Int`, `Nat` and lists `[T]` are built in. There is no user-defined parametric
 type.
@@ -266,7 +278,7 @@ effects  = effect { "," effect } ;   effect = ( "+" | "-" ) atom ;
 header   = lower "(" params ")" [ ":" ( type | record ) [ "?" ] ] ;
 params   = param { "," param } ;     param = lower ":" type ;
 type     = Upper | "[" type "]" ;
-variants = Upper { "|" Upper } ;
+variants = variant { "|" variant } ;  variant = Upper [ "(" type ")" ] ;
 record   = "{" member { "," member } "}" ;
 member   = param | lower ":" expr cmp expr ;
 clause   = [ literals "->" ] conclusion ;
@@ -287,5 +299,4 @@ double quotes.
 
 `admit law` takes no `proof`. In a script, columns matter: see [proofs.md](proofs.md).
 Expressions cover variables, integers such as `5` or
-`-5`, constructors,
-records, field access, lists, `+`, `-`, `*`, `++` and calls to functional rules.
+`-5`, constructors such as `None` and `Rate(r)`, records, field access, lists, `+`, `-`, `*`, `++` and calls to functional rules.

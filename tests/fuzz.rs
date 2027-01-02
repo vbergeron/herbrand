@@ -125,6 +125,15 @@ rule span(m: Int, n: Int): Span?
 rule up(m: Int, n: Nat): { to: Int, above: to >= m }
 | zero: up(m, 0) = { to: m }
 | next: n >= 1 -> up(m, n) = { to: up(m, n - 1).to + 1 }
+type Move = Jump(Span) | Step(Nat) | Stay
+rule far(a: Move): Nat
+| jump: far(Jump(s)) = wide(s)
+| step: far(Step(n)) = n
+| stay: far(Stay) = 0
+rule back(a: Move): Move
+| jump: back(Jump(s)) = Step(wide(s))
+| step: back(Step(n)) = Jump({ low: 0 - n, high: 0 })
+| stay: back(Stay) = Stay
 ";
 
 /// Writes random laws over colours x, y, integers m, n, lists k, l, a tree t and
@@ -280,6 +289,28 @@ impl Writer {
         format!("law {name}({}): {body}\nproof auto", vars.join(", "))
     }
 
+    /// A law about constructors with a value: moves a, b, spans s, integers m, n.
+    fn about_choices(&mut self, name: &str) -> String {
+        let fact = |w: &mut Self| {
+            let op = w.pick(&["=", ">=", "<=", "<", "!="]);
+            let same = w.pick(&["=", "!="]);
+            let other = w.pick(&["b", "Stay", "Jump(s)", "Step(wide(s))", "back(b)"]);
+            let number = w.pick(&["0", "m", "wide(s)", "far(b)", "s.high"]);
+            match w.0.below(5) {
+                0 | 1 => format!("a {same} {other}"),
+                2 => format!("back(a) {same} {other}"),
+                3 => format!("far(back(a)) {op} {number}"),
+                _ => format!("far(a) {op} {number}"),
+            }
+        };
+        let mut premises = vec!["wide(s) >= 0".to_string()];
+        premises.extend((0..self.0.below(3)).map(|_| fact(self)));
+        let body = format!("{} -> {}", premises.join(", "), fact(self));
+        let used = |v: &str| body.split(|c: char| !c.is_alphanumeric()).any(|w| w == v);
+        let vars: Vec<&str> = ["a", "b", "s", "m"].into_iter().filter(|v| used(v)).collect();
+        format!("law {name}({}): {body}\nproof auto", vars.join(", "))
+    }
+
     fn law(&mut self, name: &str) -> String {
         let premises: Vec<String> = (0..self.0.below(4)).map(|_| self.literal()).collect();
         let mut body = premises.join(", ");
@@ -356,6 +387,7 @@ enum About {
     Derivations,
     Types,
     Records,
+    Choices,
 }
 
 fn fuzz(seed: u64, count: usize, about: About) {
@@ -363,7 +395,7 @@ fn fuzz(seed: u64, count: usize, about: About) {
     let kernel_of = |source: &str| {
         check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap().kernel
     };
-    let base = if about == About::Records { RECORDS } else { PROGRAM };
+    let base = if matches!(about, About::Records | About::Choices) { RECORDS } else { PROGRAM };
     let kernel: Kernel = kernel_of(base);
     let mut writer = Writer(Random(seed));
     let (mut tried, mut proved) = (0, 0);
@@ -373,6 +405,7 @@ fn fuzz(seed: u64, count: usize, about: About) {
             About::Derivations => writer.about_derivations("fuzz"),
             About::Types => writer.about_types("fuzz"),
             About::Records => writer.about_records("fuzz"),
+            About::Choices => writer.about_choices("fuzz"),
         };
         // Some are ill-typed, for example `[] = []`.
         let Ok(program) = analyse(&format!("{base}{text}")) else { continue };
@@ -436,6 +469,10 @@ fn fuzz_4() {
 #[test]
 fn fuzz_derivations() {
     fuzz(5, 250, About::Derivations);
+}
+#[test]
+fn fuzz_choices() {
+    fuzz(7, 150, About::Choices);
 }
 #[test]
 fn fuzz_records() {
@@ -593,6 +630,32 @@ rule first(c: Cart): Kind?
         (
             "first(c?) = Paid, c?.orders = [_]",
             "c? = { orders: [{ kind: Paid, price: _1 }] }, _1 >= 1\n",
+        ),
+    ] {
+        let program = herbrand::query(source, query, 10).unwrap();
+        assert_eq!(swipl::run(&program), answer, "{query}");
+    }
+}
+
+#[test]
+fn a_choice_with_a_value_is_an_answer() {
+    if !swipl::available() {
+        return;
+    }
+    let source = "type Percent = { n: Nat, valid: n <= 100 }
+type Promo = Rate(Percent) | Amount(Nat) | None
+rule cut(price: Nat, p: Promo): Nat?
+| rate: 100 * d = price * r.n -> cut(price, Rate(r)) = d
+| amount: a <= price -> cut(price, Amount(a)) = a
+| none: cut(_, None) = 0
+rule some(p: Promo)
+| only: p != None -> some(p)";
+    for (query, answer) in [
+        ("cut(200, p?) = 20", "p? = Rate({ n: 10 })\np? = Amount(20)\n"),
+        ("cut(5, Amount(9)) = d?", "no\n"),
+        (
+            "some(p?), p? != Amount(3), p? != Amount(4)",
+            "p? != Amount(3), p? != None, p? != Amount(4), p?: Promo\n",
         ),
     ] {
         let program = herbrand::query(source, query, 10).unwrap();

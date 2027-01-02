@@ -36,6 +36,9 @@ Where things are is in [AGENTS.md](../AGENTS.md). This page keeps what the code 
 - The error about a lost result comes before the laws, so a law cannot help to prove it. The way out is
   to write the condition in the case, then to prove `law f is defined` if the search does not.
 
+- A program of an earlier version may have a constructor with the name of a record type. It is now
+  refused: no message could tell the two apart.
+
 ## What is not settled
 
 - Whether the Rust kernel follows the model in `formal/`: they are compared by hand.

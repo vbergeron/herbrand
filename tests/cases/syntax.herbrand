@@ -72,10 +72,13 @@ type Order
 === error 1: cannot have a definition
 symbol Order = A | B
 
-=== error 1: cannot take arguments
-type Money = Money(Int)
+=== error 1: the constructor `Money` takes one value
+type Money = Money(Int, Int)
 
-=== error 1: cannot take arguments
+=== error 1: the constructor `Money` takes one value
+law l(t): t = Money()
+
+=== error 1: the constructor `Money` is not declared
 law l(t): t = Money(1)
 
 === error 1: cannot promise a result

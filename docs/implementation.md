@@ -17,7 +17,7 @@ type Sale    = { price: Nat, rebate: Nat, valid: rebate <= price }
 rule discount(price: Nat, p: Promo): { amount: Nat, valid: amount <= price }?
 | rate:   100 * d = price * r.n -> discount(price, Rate(r)) = { amount: d }
 | amount: a <= price -> discount(price, Amount(a)) = { amount: a }
-| none:   discount(price, None) = { amount: 0 }
+| none:   discount(_, None) = { amount: 0 }
 
 rule sale(price: Nat, p: Promo): Sale?
 | only: sale(price, p) = { price: price, rebate: discount(price, p).amount }
@@ -46,7 +46,7 @@ law has to repeat it.
 | 1. Induction (**done**) | The kernel knows three measures | | All of it |
 | 2. Types (**done**) | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v`, `Typing.v` |
 | 3. Proof members (**done**) | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
-| 4. Choices | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
+| 4. Choices (**done**) | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
 | 5. Relations in proof members, type parameters | | `len` | Conditions: yes. Parameters: nothing to prove, with one copy for each type |
 | 6. `reads` | Other directions | `fee` | The promise is an ordinary law. Termination: not modelled |
 
@@ -117,12 +117,18 @@ result: this is **decided**.
 `Percent`; `{ price: 1, rebate: 5 }` is refused as a `Sale`; and `paid` is not proved
 when the member `valid` of `Sale` is removed.
 
-## Step 4. Choices
+## Step 4. Choices (done)
 
-- `TypeDef::Enum` and `TypeDef::Record` become one definition: constructors with
-  fields. The kernel already reads it this way, through `constructors`.
-- `parser`, `types`, `prolog` and `eval` accept `Rate(r)` in patterns and values.
-- The check of types that need themselves for ever covers choices.
+- `TypeDef::Enum` gives each constructor the type of its value, if it takes one. `TypeDef::Record`
+  stays apart, since its fields have names and conditions. The kernel sees both through
+  `constructors`, and did not change.
+- `Rate(r)` is a pattern, a value, and the name of a branch in a proof.
+- `reject_infinite_records` covers choices: one constructor that can be built is enough.
+- **Proposed**: in loaded data, `Rate(r)` is an object with one field, `{"Rate": {"n": 10}}`. In the bytes of a
+  row, it has a tag of its own, so the rows that are already stored do not change.
+- **Proposed**: a constructor cannot have the name of a record type, as in `Percent(Percent)`.
+
+`tests/cases/choices.herbrand` holds the target program, and `fuzz_choices` writes random laws.
 
 **Done when** `Promo` and `discount` work, and a missing case, such as `None`, is
 reported for a promise `: B`.

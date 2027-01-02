@@ -18,10 +18,9 @@
 
 == Types that carry a reason
 
-A record can say what is known about its fields: see @conditions. Three other changes follow
-from this:
+A record can say what is known about its fields: see @conditions. Two other changes
+follow from this:
 
-- choices that carry a value, such as `Rate(Percent) | Amount(Nat) | None`;
 - one `len` for all the lists, instead of one for each type;
 - rules that promise several directions, each one checked, for the questions of @queries.
 

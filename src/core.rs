@@ -224,7 +224,8 @@ impl Pred {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeDef {
     Symbol,
-    Enum(Vec<String>),
+    /// Each constructor, with the type of its value if it has one.
+    Enum(Vec<(String, Option<Ty>)>),
     Record(Record),
 }
 
@@ -349,12 +350,24 @@ impl Program {
             }
             Ty::Named(n) => match self.types.get(n)? {
                 TypeDef::Symbol => None,
-                TypeDef::Enum(cs) => Some(cs.iter().map(|c| (c.clone(), vec![])).collect()),
+                TypeDef::Enum(cs) => Some(
+                    cs.iter().map(|(c, ty)| (c.clone(), ty.iter().cloned().collect())).collect(),
+                ),
                 TypeDef::Record(Record { fields, .. }) => {
                     Some(vec![(n.clone(), fields.iter().map(|f| f.1.clone()).collect())])
                 }
             },
         }
+    }
+
+    /// The type that has this constructor, and the type of its value if it takes one.
+    pub fn choice(&self, constructor: &str) -> Option<(&String, Option<&Ty>)> {
+        self.types.iter().find_map(|(name, def)| match def {
+            TypeDef::Enum(cs) => {
+                cs.iter().find(|(c, _)| c == constructor).map(|(_, ty)| (name, ty.as_ref()))
+            }
+            _ => None,
+        })
     }
 
     /// What each value built with this constructor satisfies. Variables are its arguments.
@@ -549,7 +562,10 @@ impl Program {
                         .collect();
                     format!("{{ {} }}", fields.join(", "))
                 }
-                _ => show_symbol(c).into(),
+                _ => match args.as_slice() {
+                    [value] => format!("{c}({})", self.show(value, name)),
+                    _ => show_symbol(c).into(),
+                },
             },
         }
     }

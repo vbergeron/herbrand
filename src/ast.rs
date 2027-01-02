@@ -58,8 +58,15 @@ pub enum Decl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeDef {
-    Variants(Vec<Name>),
+    Variants(Vec<Variant>),
     Record(Record),
+}
+
+/// One of the values of a choice: `None`, or `Rate(Percent)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    pub name: Name,
+    pub value: Option<TypeExpr>,
 }
 
 /// The members of a record. Only the fields exist when the program runs.
@@ -303,7 +310,8 @@ pub enum ExprKind {
     /// `_`
     Wildcard,
     Int(i64),
-    Constructor(String),
+    /// `None`, or `Rate(r)`.
+    Constructor(String, Option<Box<Expr>>),
     /// The value of a `symbol`, only in a query.
     Symbol(String),
     Record(Vec<(Name, Expr)>),

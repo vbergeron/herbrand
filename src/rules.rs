@@ -236,7 +236,13 @@ impl Rules {
             (Ty::List(ty), Value::List(items)) => items.iter().all(|v| self.fits(v, ty)),
             (Ty::Named(name), _) => match (self.core.types.get(name), value) {
                 (Some(TypeDef::Symbol), Value::Symbol(_)) => true,
-                (Some(TypeDef::Enum(cs)), Value::Choice(c)) => cs.contains(c),
+                (Some(TypeDef::Enum(cs)), Value::Choice(c, value)) => {
+                    cs.iter().any(|(d, ty)| match (ty, value) {
+                        (None, None) => c == d,
+                        (Some(ty), Some(v)) => c == d && self.fits(v, ty),
+                        _ => false,
+                    })
+                }
                 (Some(TypeDef::Record(Record { fields: types, .. })), Value::Record(n, fields)) => {
                     n == name
                         && types.len() == fields.len()
@@ -420,8 +426,12 @@ impl Scope {
                         r.span = nowhere;
                     }
                     types.insert(name.clone(), moved);
-                    if let TypeDef::Record(Record { fields, .. }) = def {
-                        todo.extend(fields.iter().map(|(_, ty)| ty));
+                    match def {
+                        TypeDef::Record(r) => todo.extend(r.fields.iter().map(|(_, ty)| ty)),
+                        TypeDef::Enum(cs) => {
+                            todo.extend(cs.iter().filter_map(|(_, ty)| ty.as_ref()))
+                        }
+                        TypeDef::Symbol => {}
                     }
                 }
                 _ => {}

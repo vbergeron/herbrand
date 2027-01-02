@@ -338,7 +338,7 @@ rows/client.jsonl
 | --- | --- |
 | `symbol` | A string, kept as it is |
 | `Int`, `Nat` | An integer without a decimal point; never a string |
-| `type` with choices | The name of the constructor, as a string |
+| `type` with choices | The name of the constructor, as a string; with a value, an object with one field: `{"Rate": {"n": 10}}` |
 | Record | An object with exactly the declared fields, which satisfies the conditions of the type |
 | `[T]` | An array |
 

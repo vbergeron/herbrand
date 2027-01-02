@@ -22,7 +22,10 @@ struct Relation {
 struct Env {
     /// Record types have their fields; other types have `None`.
     types: BTreeMap<String, Option<Vec<(String, Ty)>>>,
+    /// The type of each constructor.
     constructors: HashMap<String, String>,
+    /// The type of the value of each constructor that takes one.
+    values: HashMap<String, Ty>,
     /// The names of the conditions of each record type.
     proofs: HashMap<String, Vec<String>>,
     relations: HashMap<String, Relation>,
@@ -95,9 +98,9 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
                 types.push(name);
                 match def {
                     TypeDef::Variants(variants) => {
-                        constructors.extend(variants);
+                        constructors.extend(variants.iter().map(|v| &v.name));
                         for v in variants {
-                            env.constructors.insert(v.text.clone(), name.text.clone());
+                            env.constructors.insert(v.name.text.clone(), name.text.clone());
                         }
                     }
                     TypeDef::Record(record) => members(&mut env, &name.text, record, diags),
@@ -157,6 +160,11 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
                     declares a new type that contains a number";
         diags.push(Diag::new(c.span, message).help(help));
     }
+    // Both build values, and a message could not tell them apart.
+    for c in constructors.iter().filter(|c| env.proofs.contains_key(&c.text)) {
+        let message = format!("`{}` is a record and cannot be a constructor", c.text);
+        diags.push(Diag::new(c.span, message).help("give the constructor another name"));
+    }
     unique(types, "type", diags);
     unique(constructors, "constructor", diags);
     unique(relations, "relation", diags);
@@ -186,6 +194,14 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
                 let tys = resolve(&record.fields);
                 let names = record.fields.iter().map(|f| f.name.text.clone());
                 env.types.insert(name.text.clone(), Some(names.zip(tys).collect()));
+            }
+            Decl::Type { def: TypeDef::Variants(variants), .. } => {
+                for v in variants {
+                    if let Some(ty) = &v.value {
+                        let ty = resolve_type(&env, ty, diags);
+                        env.values.insert(v.name.text.clone(), ty);
+                    }
+                }
             }
             Decl::Input { name, params } => {
                 let params = resolve(params);
@@ -244,10 +260,15 @@ fn reject_infinite_records(program: &Program, env: &Env, diags: &mut Vec<Diag>) 
     loop {
         let before = finite.len();
         for (name, fields) in &env.types {
-            let ok = fields.iter().flatten().all(|(_, t)| match t {
+            let known = |t: &Ty| match t {
                 Ty::Named(n) => finite.contains(n.as_str()),
                 _ => true,
-            });
+            };
+            // One constructor is enough. A type without any is a `symbol` or a record.
+            let mut choices = env.constructors.iter().filter(|(_, ty)| *ty == name).peekable();
+            let ok = fields.iter().flatten().all(|(_, t)| known(t))
+                && (choices.peek().is_none()
+                    || choices.any(|(c, _)| env.values.get(c).is_none_or(known)));
             if ok {
                 finite.insert(name);
             }
@@ -262,7 +283,7 @@ fn reject_infinite_records(program: &Program, env: &Env, diags: &mut Vec<Diag>) 
         {
             diags.push(
                 Diag::new(name.span, format!("no value of type `{}` can be built", name.text))
-                    .help("it always needs another record of a recursive type; use a list, which can be empty"),
+                    .help("it always needs another value of a recursive type; use a list, which can be empty, or add a constructor without a value"),
             );
         }
     }
@@ -561,7 +582,7 @@ impl<'a> Clauses<'a> {
             );
         };
         let plain = |k: &ExprKind| match k {
-            ExprKind::Int(_) | ExprKind::Var(_) | ExprKind::Constructor(_) => true,
+            ExprKind::Int(_) | ExprKind::Var(_) | ExprKind::Constructor(_, None) => true,
             ExprKind::List(items, None) => items.is_empty(),
             ExprKind::Binary(op, ..) => *op != BinOp::Concat,
             _ => false,
@@ -674,13 +695,29 @@ impl<'a> Clauses<'a> {
                 self.vars.insert(name.clone(), Var { ty: ty.clone(), span: e.span, uses: 1 });
                 ty
             }
-            ExprKind::Constructor(name) => match self.env.constructors.get(name) {
-                Some(ty) => Ty::Named(ty.clone()),
-                None => {
+            ExprKind::Constructor(name, value) => {
+                let env = self.env;
+                let found = value.as_deref().map(|v| (v.span, self.expr(v)));
+                let Some(ty) = env.constructors.get(name) else {
                     self.error(e.span, format!("the constructor `{name}` is not declared"));
-                    self.fresh()
+                    return self.fresh();
+                };
+                match (env.values.get(name), found) {
+                    (Some(expected), Some((span, found))) => self.expect(span, expected, &found),
+                    (Some(expected), None) => self.error_help(
+                        e.span,
+                        format!("the constructor `{name}` needs a value of type {expected}"),
+                        format!("write `{name}(...)`, or `{name}(_)` for any value"),
+                    ),
+                    (None, Some((span, _))) => self.error_help(
+                        span,
+                        format!("the constructor `{name}` takes no value"),
+                        format!("write `{name}`"),
+                    ),
+                    (None, None) => {}
                 }
-            },
+                Ty::Named(ty.clone())
+            }
             ExprKind::Symbol(text) => {
                 let ty = self.fresh();
                 self.symbols.push((e.span, text.clone(), ty.clone()));
@@ -976,6 +1013,7 @@ fn find(e: &Expr, test: &dyn Fn(&ExprKind) -> bool) -> Option<Span> {
     match &e.kind {
         ExprKind::Record(fields) => fields.iter().find_map(|(_, e)| find(e, test)),
         ExprKind::Field(e, _) => find(e, test),
+        ExprKind::Constructor(_, value) => value.as_deref().and_then(|e| find(e, test)),
         ExprKind::List(items, rest) => {
             items.iter().chain(rest.as_deref()).find_map(|e| find(e, test))
         }
@@ -995,7 +1033,7 @@ pub fn not_constant(e: &Expr) -> Option<Span> {
             k,
             ExprKind::Int(_)
                 | ExprKind::Symbol(_)
-                | ExprKind::Constructor(_)
+                | ExprKind::Constructor(..)
                 | ExprKind::Record(_)
                 | ExprKind::List(_, None)
         )

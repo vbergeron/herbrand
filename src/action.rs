@@ -370,6 +370,7 @@ fn names(e: &Expr, out: &mut BTreeSet<String>) {
             names(r, out);
         }
         ExprKind::Call(a) => a.args.iter().for_each(|e| names(e, out)),
-        ExprKind::Int(_) | ExprKind::Wildcard | ExprKind::Constructor(_) | ExprKind::Symbol(_) => {}
+        ExprKind::Constructor(_, value) => value.iter().for_each(|e| names(e, out)),
+        ExprKind::Int(_) | ExprKind::Wildcard | ExprKind::Symbol(_) => {}
     }
 }

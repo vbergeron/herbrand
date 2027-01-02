@@ -27,7 +27,7 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 | Need | Today |
 | --- | --- |
 | Use a `[Nat]` where an `[Int]` is expected | Accepted |
-| A choice between values: a rate or an amount | Constructors take no argument |
+| A choice between values: a rate or an amount | A constructor takes a value |
 | `len` for every type of list | One copy for each type |
 | "A rebate that does not exceed the price" | A condition of the record |
 
@@ -218,6 +218,8 @@ every law about it would be proved.
 ```
 type Promo = Rate(Percent) | Amount(Nat) | None
 ```
+
+Implemented: see [language.md](language.md#types).
 
 This is a sigma type too: a tag, then a value whose type depends on the tag. A
 constructor takes at most one value; several values make a record. As for records

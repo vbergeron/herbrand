@@ -48,6 +48,7 @@ A time is `2026-03-01T09:30`, in UTC. A date alone, `2026-03-01`, is the end of 
   table.header([Form], [Meaning]),
   [`symbol Person`], [An identifier from outside],
   [`type Segment = Vip | Standard`], [A choice],
+  [`type Promo = Rate(Percent) | None`], [A choice where a constructor carries a value],
   [`type Line = { qty: Nat, price: Nat }`], [A record],
   [`type Percent = { n: Nat, valid: n <= 100 }`], [A record with a condition],
   [`fact vat(k: Kind): Nat`], [A table, then its lines],
@@ -100,7 +101,7 @@ Tactics are written one per line. The branches of a tactic start with `|`, in th
 #grid-table(
   columns: (auto, 1fr),
   table.header([Form], [Branches]),
-  [`induction x`], [`[]` and `[x, ..r]` for a list; none for an integer. First line only],
+  [`induction x`], [`[]` and `[x, ..r]` for a list, `Rate(r)` and `None` for a choice; none for an integer. First line only],
   [`induction p(x)`], [The cases of the rule `p`. First line only],
   [`cases x` #h(1em) `cases p(x)`], [The shapes of a value, or the cases of the rule],
   [`split condition`], [`yes` and `no`],

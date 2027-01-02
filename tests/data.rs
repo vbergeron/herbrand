@@ -122,7 +122,7 @@ fn a_symbol_is_never_a_constructor() {
     let program = program();
     for name in ["Vip", "nil", "cons", "", "c\"4", "a\nb", "é"] {
         let row = client(&program, name, "Vip");
-        assert_eq!(row.values(), [Value::Symbol(name.into()), Value::Choice("Vip".into())]);
+        assert_eq!(row.values(), [Value::Symbol(name.into()), Value::Choice("Vip".into(), None)]);
         let terms = row.terms();
         assert_ne!(terms[0], terms[1], "{name}");
         assert_ne!(terms[0], Term::Con(name.into(), vec![]), "{name}");
@@ -203,7 +203,8 @@ fn encode(v: &Value) -> Vec<u8> {
         Value::Int(n) if *n >= 0 => [vec![b'i'], number(*n as u128 * 2)].concat(),
         Value::Int(n) => [vec![b'i'], number((-(n + 1)) as u128 * 2 + 1)].concat(),
         Value::Symbol(s) => [vec![b's'], text(s)].concat(),
-        Value::Choice(s) => [vec![b'c'], text(s)].concat(),
+        Value::Choice(s, None) => [vec![b'c'], text(s)].concat(),
+        Value::Choice(s, Some(v)) => [vec![b'v'], text(s), encode(v)].concat(),
         Value::Record(name, fields) => {
             let fields = fields.iter().flat_map(|(n, v)| [text(n), encode(v)].concat()).collect();
             [vec![b'r'], text(name), number(1), fields].concat()
@@ -271,4 +272,28 @@ input sold(day: Int, sales: [Sale])";
     let more =
         analyse(&format!("{source}\nfact f(n: Int): Sale | f(0) = {{ price: 1, rebate: 5 }}"));
     assert!(more.unwrap_err()[0].message.contains("this breaks the condition `Sale.valid`"));
+}
+
+#[test]
+fn a_constructor_can_have_a_value() {
+    let source = "type Percent = { n: Nat, valid: n <= 100 }
+type Promo = Rate(Percent) | Amount(Nat) | None
+input offer(day: Int, promo: Promo)";
+    let program = analyse(source).unwrap();
+    let offer = Schema::new(&program).table("offer").unwrap();
+    let row = |promo: Raw| offer.row([("day", 1.into()), ("promo", promo)]);
+    let rate = |n: i64| Raw::record([("Rate", Raw::record([("n", n.into())]))]);
+    let amount = |n: i64| Raw::record([("Amount", n.into())]);
+    let rows = [row(rate(10)), row(amount(5)), row("None".into())].map(Result::unwrap);
+    let shown = rows.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+    assert_eq!(shown, ["offer(1, Rate({ n: 10 }))", "offer(1, Amount(5))", "offer(1, None)"]);
+    for r in &rows {
+        assert_eq!(Row::read(r.input(), &r.bytes()).as_ref(), Some(r));
+    }
+    let wrong = |promo: Raw| row(promo).unwrap_err()[0].to_string();
+    assert_eq!(wrong(rate(101)), "promo.Rate: the condition `valid` is false: n <= 100");
+    assert_eq!(wrong(amount(-1)), "promo.Amount: expected an integer from 0, found -1");
+    let expected = "promo: expected { Rate: Percent } or { Amount: Nat } or None, found";
+    assert_eq!(wrong("Rate".into()), format!("{expected} \"Rate\""));
+    assert_eq!(wrong(Raw::record([("None", 1.into())])), format!("{expected} a record"));
 }

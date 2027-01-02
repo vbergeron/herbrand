@@ -23,9 +23,11 @@ pub fn lower(source: &ast::Program, types: &Types) -> Result<Program, Vec<Diag>>
             }
             Decl::Type { name, def } => {
                 let def = match def {
-                    ast::TypeDef::Variants(vs) => {
-                        TypeDef::Enum(vs.iter().map(|v| v.text.clone()).collect())
-                    }
+                    ast::TypeDef::Variants(vs) => TypeDef::Enum(
+                        vs.iter()
+                            .map(|v| (v.name.text.clone(), v.value.as_ref().map(lower_type)))
+                            .collect(),
+                    ),
                     ast::TypeDef::Record(r) => TypeDef::Record(Record {
                         span: name.span,
                         fields: lower_params(&r.fields)
@@ -438,7 +440,14 @@ impl<'a> Lowerer<'a> {
                 self.names.insert(name.clone(), self.vars.len() - 1);
                 v
             }
-            ExprKind::Constructor(c) => Term::Con(c.clone(), vec![]),
+            ExprKind::Constructor(c, value) => {
+                let value = value.as_deref().map(|v| {
+                    let (_, ty) = self.program.choice(c).expect("checked by `types`");
+                    let ty = ty.expect("checked by `types`").clone();
+                    self.term_as(v, &ty)
+                });
+                Term::Con(c.clone(), value.into_iter().collect())
+            }
             ExprKind::Symbol(s) => Value::Symbol(s.clone()).term(),
             ExprKind::Record(fields) => {
                 let (name, declared) = self.record(&ty);

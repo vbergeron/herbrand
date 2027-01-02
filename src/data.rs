@@ -80,7 +80,7 @@ pub enum Value {
     /// An identifier from outside. `Symbol("Vip")` is not `Choice("Vip")`.
     Symbol(String),
     /// A constructor of a `type`.
-    Choice(String),
+    Choice(String, Option<Box<Value>>),
     /// The name of the type, and all its fields, in the order of the declaration.
     Record(String, Vec<(String, Value)>),
     List(Vec<Value>),
@@ -99,9 +99,14 @@ impl Value {
                 out.push(b's');
                 text(out, s);
             }
-            Value::Choice(c) => {
+            Value::Choice(c, None) => {
                 out.push(b'c');
                 text(out, c);
+            }
+            Value::Choice(c, Some(v)) => {
+                out.push(b'v');
+                text(out, c);
+                v.write(out);
             }
             Value::Record(name, fields) => {
                 out.push(b'r');
@@ -132,7 +137,11 @@ impl Value {
                 Value::Int((n >> 1) as i128 ^ -((n & 1) as i128))
             }
             b's' => Value::Symbol(read_text(bytes)?),
-            b'c' => Value::Choice(read_text(bytes)?),
+            b'c' => Value::Choice(read_text(bytes)?, None),
+            b'v' => {
+                let name = read_text(bytes)?;
+                Value::Choice(name, Some(Box::new(Value::read(bytes, depth)?)))
+            }
             b'r' => {
                 let name = read_text(bytes)?;
                 let count = read_number(bytes)?;
@@ -153,7 +162,7 @@ impl Value {
         match self {
             Value::Int(n) => Term::Int(*n),
             Value::Symbol(s) => Term::Con(format!("{s:?}"), vec![]),
-            Value::Choice(c) => Term::Con(c.clone(), vec![]),
+            Value::Choice(c, v) => Term::Con(c.clone(), v.iter().map(|v| v.term()).collect()),
             Value::Record(name, fields) => {
                 Term::Con(name.clone(), fields.iter().map(|(_, v)| v.term()).collect())
             }
@@ -209,7 +218,8 @@ impl fmt::Display for Value {
         match self {
             Value::Int(n) => write!(f, "{n}"),
             Value::Symbol(s) => write!(f, "{}", show_symbol(&format!("{s:?}"))),
-            Value::Choice(c) => write!(f, "{c}"),
+            Value::Choice(c, None) => write!(f, "{c}"),
+            Value::Choice(c, Some(v)) => write!(f, "{c}({v})"),
             Value::Record(_, fields) => {
                 write!(f, "{{ ")?;
                 for (i, (name, value)) in fields.iter().enumerate() {
@@ -343,10 +353,27 @@ impl<'a> Schema<'a> {
             (Ty::Named(name), _) => match (&self.program.types[name], raw) {
                 (TypeDef::Symbol, Raw::Text(s)) => Some(Value::Symbol(s.clone())),
                 (TypeDef::Symbol, _) => refuse(format!("a {name}, written as a text")),
-                (TypeDef::Enum(cs), Raw::Text(s)) if cs.contains(s) => {
-                    Some(Value::Choice(s.clone()))
+                (TypeDef::Enum(cs), Raw::Text(s)) if cs.contains(&(s.clone(), None)) => {
+                    Some(Value::Choice(s.clone(), None))
                 }
-                (TypeDef::Enum(cs), _) => refuse(cs.join(" or ")),
+                (TypeDef::Enum(cs), _) => {
+                    // `{"Rate": value}`
+                    let mut with_value = cs.iter().filter_map(|(c, ty)| Some((c, ty.as_ref()?)));
+                    if let Raw::Record(fields) = raw
+                        && let [(name, raw)] = &fields[..]
+                        && let Some((_, ty)) = with_value.find(|(c, _)| *c == name)
+                    {
+                        let path =
+                            if path.is_empty() { name.clone() } else { format!("{path}.{name}") };
+                        let value = self.value(ty, raw, &path, problems)?;
+                        return Some(Value::Choice(name.clone(), Some(Box::new(value))));
+                    }
+                    let written = cs.iter().map(|(c, ty)| match ty {
+                        None => c.clone(),
+                        Some(ty) => format!("{{ {c}: {ty} }}"),
+                    });
+                    refuse(written.collect::<Vec<_>>().join(" or "))
+                }
                 (TypeDef::Record(Record { fields: types, .. }), Raw::Record(fields)) => {
                     let types = types.iter().map(|(name, ty)| (name.as_str(), ty));
                     let values = self.fields(types, fields, path, problems)?;
@@ -386,7 +413,14 @@ impl<'a> Schema<'a> {
             }
             (Ty::Named(ty), Term::Con(name, args)) => match &self.program.types[ty] {
                 TypeDef::Symbol => unquote(name).map(Value::Symbol),
-                TypeDef::Enum(cs) => cs.contains(name).then(|| Value::Choice(name.clone())),
+                TypeDef::Enum(cs) => {
+                    let value = match (&cs.iter().find(|(c, _)| c == name)?.1, args.as_slice()) {
+                        (None, []) => None,
+                        (Some(ty), [t]) => Some(Box::new(self.value_of(t, ty)?)),
+                        _ => return None,
+                    };
+                    Some(Value::Choice(name.clone(), value))
+                }
                 TypeDef::Record(Record { fields, .. })
                     if name == ty
                         && args.len() == fields.len()

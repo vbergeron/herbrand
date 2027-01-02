@@ -149,15 +149,24 @@ impl Runner<'_> {
                 Ok((t, ty))
             }
             ExprKind::Symbol(_) => unreachable!("the parser accepts it in a query only"),
-            ExprKind::Constructor(c) => {
-                let owner = types
-                    .iter()
-                    .find(|(_, def)| matches!(def, TypeDef::Enum(cs) if cs.contains(c)));
-                let Some((ty, _)) = owner else {
+            ExprKind::Constructor(c, value) => {
+                let Some((owner, ty)) = self.program().choice(c) else {
                     let message = format!("the constructor `{c}` is not declared");
                     return Err(Diag::new(e.span, message));
                 };
-                Ok((Term::Con(c.clone(), vec![]), Ty::Named(ty.clone())))
+                let args = match (value, ty) {
+                    (Some(v), Some(ty)) => vec![self.term(node, v, Some(ty))?.0],
+                    (None, None) => vec![],
+                    (None, Some(ty)) => {
+                        let message = format!("the constructor `{c}` needs a value of type {ty}");
+                        return Err(Diag::new(e.span, message));
+                    }
+                    (Some(v), None) => {
+                        let message = format!("the constructor `{c}` takes no value");
+                        return Err(Diag::new(v.span, message));
+                    }
+                };
+                Ok((Term::Con(c.clone(), args), Ty::Named(owner.clone())))
             }
             ExprKind::Record(fields) => {
                 let same = |declared: &[(String, Ty)]| {
@@ -334,14 +343,10 @@ impl Runner<'_> {
                 .map(|t| Ty::List(Box::new(t)))
                 .or_else(|| self.type_of(node, &args[1])),
             Term::Con(c, _) if c == NIL => None,
-            Term::Con(c, _) => {
-                let owner = self.program().types.iter().find(|(n, def)| match def {
-                    TypeDef::Record(_) => *n == c,
-                    TypeDef::Enum(cs) => cs.contains(c),
-                    TypeDef::Symbol => false,
-                });
-                owner.map(|(n, _)| Ty::Named(n.clone()))
-            }
+            Term::Con(c, _) => match self.program().types.get(c) {
+                Some(TypeDef::Record(_)) => Some(Ty::Named(c.clone())),
+                _ => self.program().choice(c).map(|(n, _)| Ty::Named(n.clone())),
+            },
         }
     }
 
@@ -364,6 +369,7 @@ impl Runner<'_> {
             };
             let in_order: Vec<&ast::Expr> = match &e.kind {
                 ExprKind::List(items, rest) => items.iter().chain(rest.as_deref()).collect(),
+                ExprKind::Constructor(_, value) => value.as_deref().into_iter().collect(),
                 _ => fresh.iter().filter_map(|(n, _)| parts.get(n.as_str()).copied()).collect(),
             };
             for ((_, t), e) in fresh.into_iter().zip(in_order) {
@@ -386,7 +392,8 @@ impl Runner<'_> {
                 return Err(Diag::new(new.span, format!("the name `{}` is taken", new.text)));
             }
         }
-        let list_parts = fresh.iter().any(|(n, _)| n.is_empty()) && label == "[x, ..r]";
+        let unnamed = fresh.iter().any(|(n, _)| n.is_empty())
+            && (label == "[x, ..r]" || label.ends_with("(x)"));
         let mut taken = None;
         for (n, t) in fresh {
             let new = renamed.iter().find(|(old, _)| old.text == n).map(|(_, new)| &new.text);
@@ -410,8 +417,13 @@ impl Runner<'_> {
             }
         }
         // The fields of a record can be read from it, so they need no name.
-        if list_parts {
-            return Err(Diag::new(span, "the parts of the list need names")
+        if unnamed {
+            let what = if label.starts_with('[') {
+                "parts of the list need names"
+            } else {
+                "value needs a name"
+            };
+            return Err(Diag::new(span, format!("the {what}"))
                 .help(format!("write a branch: `| {label}:`")));
         }
         match taken {

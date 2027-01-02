@@ -63,7 +63,7 @@ Four rules replace the rest:
 2. **Every branch is written, and ends with `exact`, `absurd`, `arith` or `auto`.** The other
    tactics never close anything. When one of the three first tactics would do, the message
    about the unfinished branch says which.
-3. **The branches are named**, after the cases of the rule or the constructor. Adding a case
+3. **The branches are named**, after the cases of the rule or the constructor, such as `| Rate(r):`. Adding a case
    to a rule thus points to the proofs that must consider it. Only the cases whose values do
    not match are left out: `cases even(1)` has no branch `zero`, and since one branch is left,
    the script continues on the next line.

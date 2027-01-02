@@ -24,7 +24,8 @@ All three are tests: `tests/cases` and `tests/fuzz.rs`.
 ## Now: promises and types
 
 M3 below was moved forward by the owner, and is done, and so are the written proofs of laws and promises,
-in [proofs.md](proofs.md). Next comes the type system, specified in [types.md](types.md), planned in [implementation.md](implementation.md).
+in [proofs.md](proofs.md). The type system is specified in [types.md](types.md) and planned in [implementation.md](implementation.md):
+its steps 1 to 4 are done.
 Real rules can
 be tried now, and will order the rest.
 

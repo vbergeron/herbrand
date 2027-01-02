@@ -1,0 +1,144 @@
+# Constructors with a value.
+
+type Percent = { n: Nat, valid: n <= 100 }
+type Promo = Rate(Percent) | Amount(Nat) | None
+
+# --- The target of the type system ---
+
+=== proved
+type Sale = { price: Nat, rebate: Nat, valid: rebate <= price }
+rule discount(price: Nat, p: Promo): { amount: Nat, valid: amount <= price }?
+| rate: 100 * d = price * r.n -> discount(price, Rate(r)) = { amount: d }
+| amount: a <= price -> discount(price, Amount(a)) = { amount: a }
+| none: discount(_, None) = { amount: 0 }
+rule sale(price: Nat, p: Promo): Sale?
+| only: sale(price, p) = { price: price, rebate: discount(price, p).amount }
+rule paid(ss: [Sale]): Nat
+| none: paid([]) = 0
+| some: paid([s, ..r]) = s.price - s.rebate + paid(r)
+law small(price, p, d): discount(price, p) = d -> d.amount <= price
+proof
+  cases discount(price, p)
+  | rate: auto
+  | amount: exact
+  | none: exact
+law without(price): discount(price, None).amount = 0 proof auto
+
+# --- Every constructor has its case ---
+
+=== proved
+rule most(p: Promo): Nat
+| rate: most(Rate(r)) = r.n
+| amount: most(Amount(a)) = a
+| none: most(None) = 0
+
+=== false: no case covers p = None
+rule most(p: Promo): Nat
+| rate: most(Rate(r)) = r.n
+| amount: most(Amount(a)) = a
+
+=== false: no case covers p = Rate(
+rule most(p: Promo): Nat
+| amount: most(Amount(a)) = a
+| none: most(None) = 0
+
+=== false: two results
+rule most(p: Promo): Nat
+| rate: most(Rate(_)) = 1
+| any: p != None -> most(p) = 2
+| none: most(None) = 0
+
+# --- Laws ---
+
+=== proved
+law inside(a, b): Amount(a) = Amount(b) -> a = b proof auto
+law other(a): Amount(a) != None proof auto
+law other_too(a, r): Amount(a) != Rate(r) proof auto
+
+=== false: the law same is false
+law same(a, b): Amount(a) = Amount(b) proof auto
+
+=== proved
+rule most(p: Promo): Nat
+| rate: most(Rate(r)) = r.n
+| amount: most(Amount(a)) = a
+| none: most(None) = 0
+law rates(r): most(Rate(r)) <= 100 proof auto
+law by_hand(p, n): most(p) = n -> n >= 0
+proof
+  cases p
+  | Rate(r): arith
+  | Amount(a): arith
+  | None: arith
+
+=== unproved: the branch `Rate(x)` is missing
+rule most(p: Promo): Nat
+| rate: most(Rate(r)) = r.n
+| amount: most(Amount(a)) = a
+| none: most(None) = 0
+law by_hand(p, n): most(p) = n -> n >= 0
+proof
+  cases p
+  | Amount(a): arith
+  | None: arith
+
+=== false: the result may not satisfy `Nat`
+rule less(p: Promo): Promo?
+| only: less(Amount(a)) = Amount(a - 1)
+
+=== proved
+rule less(p: Promo): Promo?
+| only: a > 0 -> less(Amount(a)) = Amount(a - 1)
+
+=== false: the result may not satisfy `Percent.valid`
+rule double(p: Promo): Promo?
+| only: double(Rate(r)) = Rate({ n: 2 * r.n })
+
+# --- Recursive types ---
+
+=== proved
+type Expr = Number(Int) | Plus(Pair) | Minus(Expr)
+type Pair = { a: Expr, b: Expr }
+rule value(e: Expr): Int
+| number: value(Number(n)) = n
+| plus: value(Plus({ a: a, b: b })) = value(a) + value(b)
+| minus: value(Minus(e)) = 0 - value(e)
+rule flip(e: Expr): Expr
+| number: flip(Number(n)) = Number(0 - n)
+| plus: flip(Plus({ a: a, b: b })) = Plus({ a: flip(a), b: flip(b) })
+| minus: flip(Minus(e)) = Minus(flip(e))
+law flipped(e): value(flip(e)) = 0 - value(e) proof auto
+
+=== error 1: no value of type `Loop` can be built
+type Loop = More(Loop)
+
+=== valid
+type Chain = More(Chain) | End
+
+=== valid
+type A = One(B)
+type B = { a: [A], n: Int }
+type C = Two(A) | Three
+
+# --- Mistakes ---
+
+=== error 1: the constructor `Amount` needs a value of type Nat
+law l(p): p = Amount
+
+=== error 1: the constructor `None` takes no value
+law l(p): p = None(1)
+
+=== error 1: a value of type
+law l(p): p = Amount(None)
+
+=== error 1: expected a value of type Nat, found -1
+law l(p): p = Amount(-1)
+
+=== error 1: the type `Money` is not declared
+type T = Cash(Money)
+
+=== error 1: `Percent` is a record and cannot be a constructor
+type T = Percent(Percent) | Other
+
+=== error 1: a condition of a record only uses
+type T = { p: Promo, valid: p != Amount(0) }

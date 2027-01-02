@@ -198,17 +198,24 @@ fn emit_question(out: &mut String, program: &Program, vars: &[Var], query: &[Lit
     let names = Names::new(vars, &[], query);
     out.push_str(":- set_stream(user_output, encoding(utf8)).\n");
     let mut printer: Vec<String> = PRINTER.split_terminator(".\n").map(String::from).collect();
-    printer.push("(:- dynamic '$printed'/1, '$name'/2, '$choice'/1, '$record'/2)".into());
+    printer
+        .push("(:- dynamic '$printed'/1, '$name'/2, '$choice'/1, '$record'/2, '$value'/3)".into());
     // The types are written one after the other, so these clauses are mixed.
-    printer.push("(:- discontiguous '$name'/2, '$choice'/1, '$record'/2)".into());
+    printer.push("(:- discontiguous '$name'/2, '$choice'/1, '$record'/2, '$value'/3)".into());
     printer.extend(KEYWORDS.iter().map(|k| format!("'$keyword'('{k}')")));
     for (name, def) in &program.types {
         match def {
             TypeDef::Symbol => {}
             TypeDef::Enum(cs) => {
-                printer.extend(cs.iter().map(|c| format!("'$name'({}, '{c}')", atom(c))));
-                let all: Vec<String> = cs.iter().map(|c| atom(c)).collect();
-                printer.push(format!("'$choice'([{}])", all.join(", ")));
+                printer.extend(cs.iter().map(|(c, value)| match value {
+                    None => format!("'$name'({}, '{c}')", atom(c)),
+                    Some(_) => format!("'$value'({}(V), '{c}', V)", functor_of(c)),
+                }));
+                // A value that is none of these names can still be one of the others.
+                if cs.iter().all(|(_, value)| value.is_none()) {
+                    let all: Vec<String> = cs.iter().map(|(c, _)| atom(c)).collect();
+                    printer.push(format!("'$choice'([{}])", all.join(", ")));
+                }
             }
             TypeDef::Record(Record { fields, .. }) => {
                 let vars: Vec<String> = (0..fields.len()).map(|i| format!("V{i}")).collect();
@@ -358,6 +365,7 @@ const PRINTER: &str = r#"'$answers'(Vars, Goal, Limit) :-
     findall(P, ( member(F-V, Fs), '$show'(V, S0), atomic_list_concat([F, ': ', S0], P) ), Ps),
     atomic_list_concat(Ps, ', ', S1), atomic_list_concat(['{ ', S1, ' }'], S).
 '$show'(T, S) :- '$name'(T, S), !.
+'$show'(T, S) :- '$value'(T, C, V), !, '$show'(V, S0), atomic_list_concat([C, '(', S0, ')'], S).
 '$show'(T, S) :-
     atom(T), atom_concat('"', S0, T), atom_concat(S, '"', S0),
     atom_codes(S, [C|Cs]), C >= 0'a, C =< 0'z, \+ '$keyword'(S),

@@ -296,7 +296,8 @@ impl<'a> Runner<'a> {
         match &b.label {
             Label::Case(name) => name.clone(),
             Label::Shape(e) => match &e.kind {
-                ExprKind::Constructor(c) => c.clone(),
+                ExprKind::Constructor(c, None) => c.clone(),
+                ExprKind::Constructor(c, Some(_)) => format!("{c}(x)"),
                 ExprKind::List(items, _) if items.is_empty() => "[]".into(),
                 ExprKind::List(..) => "[x, ..r]".into(),
                 ExprKind::Record(fields) => {
@@ -318,7 +319,10 @@ impl<'a> Runner<'a> {
                 names.sort();
                 format!("{{ {} }}", names.join(", "))
             }
-            _ => constructor.into(),
+            _ => match self.program().choice(constructor) {
+                Some((_, Some(_))) => format!("{constructor}(x)"),
+                _ => constructor.into(),
+            },
         }
     }
 

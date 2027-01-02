@@ -29,7 +29,8 @@ two `###`.
 
 - A *symbol* is an identifier that means nothing to the program, like a customer number. Two
   of them can only be compared.
-- A *choice* lists its values: a `Segment` is `Vip` or `Standard`, and nothing else.
+- A *choice* lists its values: a `Segment` is `Vip` or `Standard`, and nothing else. Each one can
+  carry a value, as in `type Promo = Rate(Percent) | Amount(Nat) | None`.
 - A *record* groups values under names. The fields of a line `l` are `l.qty` and `l.price`.
 
 `Int` is the type of the integers and `Nat` of those from 0. `[Line]` is a list of lines.
