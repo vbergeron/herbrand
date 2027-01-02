@@ -17,17 +17,17 @@ contexts:
       push: declared
     - match: '{{declaration}}'
       scope: keyword.declaration.herbrand
-    - match: '\b(proof)\s+({{name}})(?=\s*:)'
-      captures:
-        1: keyword.declaration.herbrand
-        2: entity.name.function.herbrand
-      push: proof
     - match: '\bproof\b'
       scope: keyword.declaration.herbrand
       push: proof
     - include: terms
 
   declared:
+    - match: '({{name}})\s+(is\s+(?:defined|unique))\b'
+      captures:
+        1: entity.name.function.herbrand
+        2: keyword.declaration.herbrand
+      pop: true
     - match: '{{name}}'
       scope: entity.name.function.herbrand
       pop: true
@@ -35,10 +35,8 @@ contexts:
   # The tactics are ordinary names outside a proof. They start a line, or follow
   # the label of a branch.
   proof:
-    - match: '(?={{declaration}}|\bproof\b)'
+    - match: '(?={{declaration}})'
       pop: true
-    - match: '(?<=: )(?:exists|unique)\b'
-      scope: keyword.control.tactic.herbrand
     - match: '(?:^\s*|(?<=proof )|(?<=: ))(induction|cases|split|use|have|compute|exact|absurd|arith|auto)\b'
       captures:
         1: keyword.control.tactic.herbrand

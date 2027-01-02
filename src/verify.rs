@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ast::{Half, LawProof, PromiseProof, Script, Tactic, TacticKind};
+use crate::ast::{Half, LawProof, Script, Tactic, TacticKind};
 use crate::core::*;
 use crate::diag::{Diag, Severity};
 use crate::eval::{Evaluator, World};
@@ -24,8 +24,6 @@ pub enum Mode {
 pub struct Report {
     pub kernel: Kernel,
     pub laws: Vec<LawReport>,
-    /// The promises that have a written proof. Their names are like `total: exists`.
-    pub proofs: Vec<LawReport>,
     pub warnings: Vec<Diag>,
 }
 
@@ -64,54 +62,14 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     }
     diags.extend(empty_inputs(&program, &kernel));
     let mut laws = Vec::new();
-    let mut proofs = Vec::new();
-    for (i, law) in program.laws.iter().enumerate() {
-        for (_, proof) in program.proofs.iter().filter(|(before, _)| *before == i) {
-            proofs.push(promises.proof(&mut kernel, proof, &mut diags));
+    for law in &program.laws {
+        let report = judge(&mut kernel, law, mode);
+        diags.extend(report.problems.iter().cloned());
+        if let Some((rule, half)) = &law.promise {
+            promises.written(rule, *half);
+            promises.search(&mut kernel, &mut diags);
         }
-        let from = diags.len();
-        let status = match &law.proof {
-            LawProof::Admitted => {
-                if mode == Mode::Strict {
-                    let message = format!("the law {} is admitted without a proof", law.name);
-                    diags.push(Diag::new(law.span, message).help("strict mode needs a proof"));
-                }
-                kernel.admit(law);
-                Status::Admitted
-            }
-            LawProof::Missing => {
-                let message = format!("the law {} has no proof", law.name);
-                let d = Diag::new(law.span, message).warning().help(
-                    "write `proof` and its tactics after the law, or `proof auto` to search for one",
-                );
-                let hole = Tactic { span: law.span, kind: TacticKind::Hole };
-                let empty = Script { tactics: vec![hole], branches: vec![] };
-                let detail =
-                    script::run(&kernel, law, &empty).problems.pop().and_then(|p| p.detail);
-                diags.push(Diag { detail, ..d });
-                Status::Unproved
-            }
-            LawProof::Script(script) => {
-                let outcome = script::run(&kernel, law, script);
-                if let Some(proof) = outcome.proof {
-                    let id = kernel.prove(&law.name, law.statement.clone(), &proof).expect(REFUSED);
-                    diags.extend(outcome.superfluous.into_iter().map(|d| about(&law.name, d)));
-                    let on = kernel.theorem(id).admitted().clone();
-                    if on.is_empty() && is_absurd(&law.statement) {
-                        let message = format!("the law {} proves a contradiction", law.name);
-                        diags.push(Diag::new(law.span, message).help(CONTRADICTORY));
-                    }
-                    Status::Proved(on)
-                } else {
-                    diags.extend(outcome.problems.into_iter().map(|d| about(&law.name, d)));
-                    Status::Unproved
-                }
-            }
-        };
-        laws.push(LawReport { name: law.name.clone(), status, problems: diags[from..].to_vec() });
-    }
-    for (_, proof) in program.proofs.iter().filter(|(before, _)| *before == program.laws.len()) {
-        proofs.push(promises.proof(&mut kernel, proof, &mut diags));
+        laws.push(report);
     }
     if mode == Mode::Strict {
         diags.iter_mut().for_each(|d| d.severity = Severity::Error);
@@ -121,7 +79,52 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     }
     // Even in strict mode: the author cannot prove that some data exists, only give it.
     diags.extend(doubt);
-    Ok(Report { kernel, laws, proofs, warnings: diags })
+    Ok(Report { kernel, laws, warnings: diags })
+}
+
+/// Checks the proof of a law.
+fn judge(kernel: &mut Kernel, law: &Law, mode: Mode) -> LawReport {
+    let about =
+        |d: Diag| Diag { message: format!("{}: {}", law.title(), d.message), ..d }.warning();
+    let mut problems = Vec::new();
+    let status = match &law.proof {
+        LawProof::Admitted => {
+            if mode == Mode::Strict {
+                let message = format!("{} is admitted without a proof", law.title());
+                problems.push(Diag::new(law.span, message).help("strict mode needs a proof"));
+            }
+            kernel.admit(law);
+            Status::Admitted
+        }
+        LawProof::Missing => {
+            let message = format!("{} has no proof", law.title());
+            let d = Diag::new(law.span, message).warning().help(
+                "write `proof` and its tactics after the law, or `proof auto` to search for one",
+            );
+            let hole = Tactic { span: law.span, kind: TacticKind::Hole };
+            let empty = Script { tactics: vec![hole], branches: vec![] };
+            let detail = script::run(kernel, law, &empty).problems.pop().and_then(|p| p.detail);
+            problems.push(Diag { detail, ..d });
+            Status::Unproved
+        }
+        LawProof::Script(script) => {
+            let outcome = script::run(kernel, law, script);
+            if let Some(proof) = outcome.proof {
+                let id = kernel.prove(&law.name, law.statement.clone(), &proof).expect(REFUSED);
+                problems.extend(outcome.superfluous.into_iter().map(about));
+                let on = kernel.theorem(id).admitted().clone();
+                if on.is_empty() && is_absurd(&law.statement) {
+                    let message = format!("{} proves a contradiction", law.title());
+                    problems.push(Diag::new(law.span, message).help(CONTRADICTORY));
+                }
+                Status::Proved(on)
+            } else {
+                problems.extend(outcome.problems.into_iter().map(about));
+                Status::Unproved
+            }
+        }
+    };
+    LawReport { name: law.name.clone(), status, problems }
 }
 
 const CONTRADICTORY: &str = "from these hypotheses, everything can be proved: correct one `given`";
@@ -130,17 +133,14 @@ struct Obligation {
     name: String,
     half: Half,
     statement: Statement,
-    /// Its proof is written: the search does not try it.
+    /// A law states it: the search does not try it.
     written: bool,
 }
 
 impl Obligation {
-    /// The name of the theorem.
+    /// The name of the theorem, the same as that of the written law.
     fn title(&self) -> String {
-        match self.half {
-            Half::Exists => format!("{}, a result", self.name),
-            Half::Unique => search::one_result(&self.name),
-        }
+        self.half.law(&self.name)
     }
 }
 
@@ -170,13 +170,13 @@ impl<'a> Promises<'a> {
                     continue;
                 }
                 let mut add = |half, statement| {
-                    let same = |p: &PromiseProof| p.rule.text == *name && p.half == half;
-                    let written = program.proofs.iter().any(|(_, p)| same(p));
+                    let law = Some((name.clone(), half));
+                    let written = program.laws.iter().any(|l| l.promise == law);
                     left.push(Obligation { name: name.clone(), half, statement, written });
                 };
                 add(Half::Unique, uniqueness(name, pred));
                 if pred.promise == Promise::ExactlyOne {
-                    add(Half::Exists, totality(name, pred));
+                    add(Half::Defined, totality(name, pred));
                 }
             }
             let names: BTreeSet<String> = names.into_iter().collect();
@@ -206,7 +206,7 @@ impl<'a> Promises<'a> {
                 let mut failed = Vec::new();
                 for o in searched {
                     let simple = match o.half {
-                        Half::Exists => None,
+                        Half::Defined => None,
                         Half::Unique => search::compose(kernel, &o.name, &o.statement).ok(),
                     };
                     if let Some(proof) = simple {
@@ -226,7 +226,7 @@ impl<'a> Promises<'a> {
             }
             for (o, stuck) in failed {
                 let describe = match o.half {
-                    Half::Exists => no_result,
+                    Half::Defined => no_result,
                     Half::Unique => two_results,
                 };
                 let d = describe(&o.name, &self.program.preds[&o.name]);
@@ -235,35 +235,13 @@ impl<'a> Promises<'a> {
         }
     }
 
-    /// Runs a written proof, then searches what was waiting for it.
-    fn proof(
-        &mut self,
-        kernel: &mut Kernel,
-        proof: &PromiseProof,
-        diags: &mut Vec<Diag>,
-    ) -> LawReport {
-        let same = |o: &Obligation| o.name == proof.rule.text && o.half == proof.half;
-        let mut groups = self.groups.iter_mut();
-        let (group, i) = groups
-            .find_map(|g| g.left.iter().position(same).map(|i| (g, i)))
-            .expect("each promise has at most one proof");
-        let o = group.left.remove(i);
-        group.changed = true;
-        let outcome = script::run_promise(kernel, proof, &o.statement);
-        let name = proof.name();
-        let about = |d: Diag| Diag { message: format!("{name}: {}", d.message), ..d }.warning();
-        let (status, problems) = match outcome.proof {
-            Some(p) => {
-                let id = kernel.prove(&o.title(), o.statement, &p).expect(REFUSED);
-                let on = kernel.theorem(id).admitted().clone();
-                (Status::Proved(on), outcome.superfluous)
-            }
-            None => (Status::Unproved, outcome.problems),
-        };
-        let problems: Vec<Diag> = problems.into_iter().map(about).collect();
-        diags.extend(problems.iter().cloned());
-        self.search(kernel, diags);
-        LawReport { name, status, problems }
+    /// The law that states this promise has been judged.
+    fn written(&mut self, rule: &str, half: Half) {
+        for group in &mut self.groups {
+            let before = group.left.len();
+            group.left.retain(|o| o.name != rule || o.half != half);
+            group.changed |= group.left.len() < before;
+        }
     }
 }
 
@@ -418,7 +396,7 @@ fn two_results(name: &str, pred: &Pred) -> Diag {
     let message = format!("cannot prove that {} gives at most one result", title(name, pred));
     Diag::new(pred.span, message)
         .help(format!(
-            "make the cases exclude each other, state a `given` about the inputs, or write `proof {name}: unique`"
+            "make the cases exclude each other, state a `given` about the inputs, or write `law {name} is unique`"
         ))
         .warning()
 }
@@ -428,11 +406,6 @@ fn no_result(name: &str, pred: &Pred) -> Diag {
     let title = title(name, pred);
     let message = format!("{title} promises a result (: {ty}), but this could not be proved");
     Diag::new(pred.span, message)
-        .help(format!("add a case, declare the result as {ty}?, or write `proof {name}: exists`"))
+        .help(format!("add a case, declare the result as {ty}?, or write `law {name} is defined`"))
         .warning()
-}
-
-/// A remark on the proof of a law.
-fn about(law: &str, d: Diag) -> Diag {
-    Diag { message: format!("the law {law}: {}", d.message), ..d }.warning()
 }

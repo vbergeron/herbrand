@@ -91,7 +91,7 @@ The part after the parameters is the promise.
 Herbrand tries to prove these promises. `discount` keeps its promise only thanks to
 `not client(c, Vip)`, or to the hypothesis `one_segment`. Without either, a customer who is
 both `Vip` and `Standard` would get two discounts, and Herbrand would show that customer.
-When Herbrand finds no proof, write one: `proof discount: unique`, then the tactics of @proofs.
+When Herbrand finds no proof, write one: `law discount is unique`, then a `proof` as in @proofs.
 
 A rule is always a relation, even with a result. `discount(c) = 10` is true or false for
 each `c`, and can be asked in both directions.

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::Decl;
 use crate::diag::Diag;
 use crate::lexer::{Tok, Token, lex, scan};
-use crate::parser::{self, starts_declaration};
+use crate::parser::{self, DECL_START};
 
 /// In the order in which [`join`] writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -22,9 +22,8 @@ pub enum Sort {
     Fact,
     Rule,
     Action,
+    /// The name of a promise is like `total is unique`.
     Law,
-    /// Of a promise. Its name is `total: exists`.
-    Proof,
 }
 
 /// Only [`split`] makes one, so it contains one declaration, and its name is the right one.
@@ -61,7 +60,7 @@ pub fn split(source: &str) -> Result<BTreeSet<Declaration>, Vec<Diag>> {
     let mut starts = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
         let previous = i.checked_sub(1).map(|i| &tokens[i]);
-        let first = starts_declaration(&tokens, i)
+        let first = matches!(t.tok, Tok::Keyword(k) if DECL_START.contains(&k))
             && previous.is_none_or(|p| p.tok != Tok::Keyword("admit"));
         if first {
             starts.push(match previous {
@@ -84,7 +83,7 @@ pub fn split(source: &str) -> Result<BTreeSet<Declaration>, Vec<Diag>> {
             text.push('\n');
         }
         let (sort, name) = match decl {
-            Decl::Proof(p) => (Sort::Proof, p.name()),
+            Decl::Promise { rule, half, .. } => (Sort::Law, half.law(&rule.text)),
             Decl::Symbol(name) | Decl::Type { name, .. } => (Sort::Type, name.text.clone()),
             Decl::Input { name, .. } => (Sort::Input, name.text.clone()),
             Decl::Given { name, .. } => (Sort::Given, name.text.clone()),
@@ -103,7 +102,7 @@ pub fn split(source: &str) -> Result<BTreeSet<Declaration>, Vec<Diag>> {
 /// laws that it uses, and after the promises of the rules that it is about.
 pub fn join<'a>(declarations: impl IntoIterator<Item = &'a Declaration>) -> String {
     let sorted: BTreeSet<&Declaration> = declarations.into_iter().collect();
-    let proved = |d: &&Declaration| matches!(d.sort, Sort::Law | Sort::Proof);
+    let proved = |d: &&Declaration| d.sort == Sort::Law;
     let (proofs, mut out): (Vec<_>, Vec<_>) = sorted.into_iter().partition(proved);
     let words: BTreeMap<&str, BTreeSet<String>> = (out.iter())
         .filter(|d| matches!(d.sort, Sort::Fact | Sort::Rule))
@@ -114,9 +113,7 @@ pub fn join<'a>(declarations: impl IntoIterator<Item = &'a Declaration>) -> Stri
             // The rules that it mentions, directly or not.
             let mut about = BTreeSet::new();
             let mut todo = calls(&declaration.text);
-            if declaration.sort == Sort::Proof {
-                todo.extend(rule(&declaration.name).map(String::from));
-            }
+            todo.extend(rule(&declaration.name).map(String::from));
             while let Some(name) = todo.pop_first() {
                 if let Some(called) = words.get(name.as_str())
                     && about.insert(name)
@@ -134,7 +131,6 @@ pub fn join<'a>(declarations: impl IntoIterator<Item = &'a Declaration>) -> Stri
         };
         let about = |a: &Proof, b: &Proof| {
             a.declaration != b.declaration
-                && b.declaration.sort == Sort::Proof
                 && rule(b.declaration.name()).is_some_and(|r| a.about.contains(r))
                 // The promise may need this law itself, or another one.
                 && !needs(b, a, &left)
@@ -148,7 +144,7 @@ pub fn join<'a>(declarations: impl IntoIterator<Item = &'a Declaration>) -> Stri
     out.iter().map(|d| format!("{}\n", d.text)).collect::<Vec<_>>().join("\n")
 }
 
-/// A law or the proof of a promise, not written yet.
+/// A law that is not written yet.
 struct Proof<'a> {
     declaration: &'a Declaration,
     /// The names after `use`.
@@ -172,9 +168,9 @@ fn needs(a: &Proof, b: &Proof, all: &[Proof]) -> bool {
     false
 }
 
-/// The rule of the promise `total: exists`.
+/// The rule of the promise `total is unique`.
 fn rule(promise: &str) -> Option<&str> {
-    promise.split_once(':').map(|(rule, _)| rule)
+    promise.split_once(" is ").map(|(rule, _)| rule)
 }
 
 /// The names after `use` in the proof of a law.
@@ -212,7 +208,7 @@ pub fn environment(source: &str, text: &str, usable: &dyn Fn(&str) -> bool) -> V
                 Sort::Input | Sort::Fact | Sort::Rule => about.contains(&d.name),
                 Sort::Given => !calls(statement).is_disjoint(&about),
                 Sort::Law => usable(&d.name) && !calls(statement).is_disjoint(&about),
-                Sort::Type | Sort::Action | Sort::Proof => false,
+                Sort::Type | Sort::Action => false,
             };
             useful.then(|| statement.trim_end().to_string())
         })

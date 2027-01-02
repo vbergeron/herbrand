@@ -140,7 +140,7 @@ law independent(n): f(n) = 1 -> n * n >= 0 proof auto",
     let proved = Status::Proved(Default::default());
     assert_eq!(status, [&Status::Unproved, &Status::Unproved, &Status::Unproved, &proved]);
     let names: Vec<&str> = report.kernel.theorems().map(|(_, t)| t.name()).collect();
-    assert_eq!(names, ["f, one result", "independent"]);
+    assert_eq!(names, ["f is unique", "independent"]);
 }
 
 /// A false law must not prove the next one.
@@ -185,4 +185,21 @@ fn a_missing_proof_shows_where_it_stops() {
     let report = herbrand::check(source, Mode::Normal).unwrap();
     let detail = report.warnings[0].detail.as_deref().unwrap();
     assert_eq!(detail, "facts\n  i(x)\ngoal\n  x * x >= 0");
+}
+
+/// An admitted promise is like any admitted law: what uses it depends on it.
+#[test]
+fn a_promise_can_be_admitted() {
+    let source = "rule f(n: Nat): Nat?
+| one: f(_) = 1
+| two: n * n < 0 -> f(n) = 2
+admit law f is unique
+law same(n, a, b): f(n) = a, f(n) = b -> a = b
+proof
+  exact
+";
+    let report = check(source).unwrap();
+    let status: Vec<&Status> = report.laws.iter().map(|l| &l.status).collect();
+    assert_eq!(status, [&Status::Admitted, &Status::Proved(["f is unique".to_string()].into())]);
+    assert!(herbrand::check(source, Mode::Strict).is_err());
 }

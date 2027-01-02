@@ -17,7 +17,7 @@ rule gift(n: Nat): Nat?
 | pair:  even(n) -> gift(n) = 0
 | other: odd(n)  -> gift(n) = 1
 
-# With these laws, the search is enough. It only tries again where a proof is written.
+# With these laws, the search is enough. It only tries again where a law is written.
 === proved
 law one_of(n): not even(n) -> odd(n)
 proof
@@ -47,9 +47,11 @@ proof auto
 rule gift(n: Nat): Nat
 | pair:  even(n) -> gift(n) = 0
 | other: odd(n)  -> gift(n) = 1
-proof gift: exists
+law gift is defined
+proof
   auto
-proof gift: unique
+law gift is unique
+proof
   auto
 
 === proved
@@ -81,7 +83,8 @@ proof auto
 rule gift(n: Nat): Nat
 | pair:  even(n) -> gift(n) = 0
 | other: odd(n)  -> gift(n) = 1
-proof gift: exists
+law gift is defined
+proof
   split even(n)
   | yes:
     use gift.pair(n)
@@ -90,7 +93,8 @@ proof gift: exists
     use one_of(n)
     use gift.other(n)
     exact
-proof gift: unique
+law gift is unique
+proof
   cases first
   | pair:
     use not_both(n)
@@ -136,7 +140,8 @@ proof auto
 rule gift(n: Nat): Nat
 | pair:  even(n) -> gift(n) = 0
 | other: odd(n)  -> gift(n) = 1
-proof gift: exists
+law gift is defined
+proof
   split even(n)
   | yes:
     use gift.pair(n)
@@ -145,7 +150,8 @@ proof gift: exists
     use one_of(n)
     use gift.other(n)
     exact
-proof gift: unique
+law gift is unique
+proof
   cases first
   | pair:
     use not_both(n)
@@ -166,7 +172,8 @@ law at_least(n): price(n) >= 10 proof auto
 rule steps(n: Nat): Nat
 | small: n <= 1 -> steps(n) = 0
 | more: n >= 2 -> steps(n) = steps(n - 2) + 1
-proof steps: exists
+law steps is defined
+proof
   induction n
   split n <= 1
   | yes:
@@ -183,7 +190,8 @@ rule level(n: Nat): Nat?
 | zero: level(0) = 0
 | pair: n >= 1, even(n) -> level(n) = level(n - 1) + 2
 | other: odd(n) -> level(n) = level(n - 1) + 1
-proof level: unique
+law level is unique
+proof
   induction n
   cases first
   | zero:
@@ -217,7 +225,8 @@ rule level(n: Nat): Nat?
 | zero: level(0) = 0
 | pair: n >= 1, even(n) -> level(n) = level(n - 1) + 2
 | other: odd(n) -> level(n) = level(n - 1) + 1
-proof level: unique
+law level is unique
+proof
   induction first
   | zero:
     cases second
@@ -246,7 +255,8 @@ proof level: unique
 === unproved: cannot show that `n` is at least 0 and less than `n`
 rule f(n: Nat): Nat
 | only: n * n >= 0 -> f(n) = 0
-proof f: exists
+law f is defined
+proof
   induction n
   use f(n)
   exact
@@ -254,7 +264,8 @@ proof f: exists
 === unproved: is used in its own proof
 rule f(n: Nat): Nat
 | only: n * n >= 0 -> f(n) = 0
-proof f: exists
+law f is defined
+proof
   use f(n)
   exact
 
@@ -262,7 +273,8 @@ proof f: exists
 rule f(n: Nat): Nat?
 | a: f(_) = 0
 | b: n * n < 0 -> f(n) = 1
-proof f: unique
+law f is unique
+proof
   induction n
   use f(n - 1)
   arith
@@ -273,7 +285,8 @@ proof f: unique
 rule f(n: Nat): Nat?
 | a: even(n) -> f(n) = 0
 | b: n <= 4 -> f(n) = 1
-proof f: unique
+law f is unique
+proof
   cases first
   | a:
     cases second
@@ -284,7 +297,8 @@ proof f: unique
 === false: `f` promises a result
 rule f(n: Nat): Nat
 | only: even(n) -> f(n) = 0
-proof f: exists
+law f is defined
+proof
   use f.only(n)
   exact
 
@@ -293,36 +307,46 @@ proof f: exists
 === error 3: does not promise that a result exists
 rule f(n: Nat): Nat?
 | only: even(n) -> f(n) = 0
-proof f: exists
+law f is defined
+proof
   auto
 
 === error 1: no rule `even` promises a result
-proof even: unique
+law even is unique
+proof
   auto
 
 === error 1: no rule `g` promises a result
-proof g: exists
+law g is defined
+proof
   auto
 
-=== error 5: the proof of `f: exists` is already declared
+=== error 6: the law `f is defined` is already declared
 rule f(n: Nat): Nat
 | only: f(n) = n
-proof f: exists
+law f is defined
+proof
   auto
-proof f: exists
-  auto
-
-=== error 3: expected `exists` or `unique`
-rule f(n: Nat): Nat
-| only: f(n) = n
-proof f: total
+law f is defined
+proof
   auto
 
-# After a law without a proof, this is another declaration.
-=== unproved: the law l has no proof
+=== error 3: expected `defined` or `unique`
 rule f(n: Nat): Nat
 | only: f(n) = n
-law l(n): f(n) = n
-proof f: exists
-  use f.only(n)
-  exact
+law f is total
+proof
+  auto
+
+=== error 4: an admitted law has no proof
+rule f(n: Nat): Nat
+| only: f(n) = n
+admit law f is unique
+proof
+  auto
+
+# Like any law, it is not searched by itself.
+=== unproved: the law `f is unique` has no proof
+rule f(n: Nat): Nat
+| only: f(n) = n
+law f is unique

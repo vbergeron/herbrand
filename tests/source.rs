@@ -11,9 +11,7 @@ fn verdict(source: &str) -> Result<Vec<String>, Vec<String>> {
         v
     };
     match check(source, Mode::Normal) {
-        Ok(r) => Ok(sorted(
-            r.laws.iter().chain(&r.proofs).map(|l| format!("{}: {:?}", l.name, l.status)).collect(),
-        )),
+        Ok(r) => Ok(sorted(r.laws.iter().map(|l| format!("{}: {:?}", l.name, l.status)).collect())),
         Err(diags) => Err(sorted(diags.into_iter().map(|d| d.message).collect())),
     }
 }
@@ -128,7 +126,8 @@ fn a_proof_comes_after_the_promises_that_it_needs() {
 law y(n): n >= 2 -> n > 1
 proof
   arith
-proof bit: exists
+law bit is defined
+proof
   split n >= 2
   | yes:
     use y(n)
@@ -141,7 +140,8 @@ law z_one(n): bit(n) >= 0
 proof auto
 rule gift(n: Nat): Nat
 | only: bit(n) >= 0 -> gift(n) = bit(n)
-proof gift: exists
+law gift is defined
+proof
   use z_one(n)
   use gift.only(n)
   exact
@@ -150,15 +150,15 @@ proof auto
 ";
     let set = split(source).unwrap();
     let joined = join(&set);
-    let proofs = |l: &&str| l.starts_with("law ") || l.starts_with("proof ") && l.contains(':');
+    let proofs = |l: &&str| l.starts_with("law ");
     let names: Vec<&str> = joined.lines().filter(proofs).collect();
     assert_eq!(
         names,
         [
             "law y(n): n >= 2 -> n > 1",
-            "proof bit: exists",
+            "law bit is defined",
             "law z_one(n): bit(n) >= 0",
-            "proof gift: exists",
+            "law gift is defined",
             "law a(n): gift(n) >= 0"
         ]
     );

@@ -137,11 +137,11 @@ fn fail(diags: &[Diag], path: &str, source: &str) -> ExitCode {
 
 /// The state of one law, for the person or the agent who writes its proof.
 fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> ExitCode {
-    let Some(law) = report.laws.iter().chain(&report.proofs).find(|l| l.name == name) else {
+    let Some(law) = report.laws.iter().find(|l| l.name == name) else {
         eprintln!("error: there is no law `{name}` in {path}");
         if report.kernel.program().preds.contains_key(name) {
             eprintln!(
-                "  help: for the written proof of a promise, `{name}: exists` or `{name}: unique`"
+                "  help: for a promise that is written as a law: `{name} is defined` or `{name} is unique`"
             );
         }
         return ExitCode::from(2);
@@ -149,10 +149,7 @@ fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> E
     let proved = matches!(law.status, Status::Proved(_));
     let states: Vec<&str> = law.problems.iter().filter_map(|d| d.detail.as_deref()).collect();
     // The laws before this one, which a proof can use.
-    let proofs = &report.kernel.program().proofs;
-    let promise = proofs.iter().find(|(_, p)| p.name() == name);
-    let count = promise.map_or(report.laws.len(), |(before, _)| *before);
-    let before: Vec<&str> = (report.laws[..count].iter().take_while(|l| l.name != name))
+    let before: Vec<&str> = (report.laws.iter().take_while(|l| l.name != name))
         .filter(|l| matches!(l.status, Status::Proved(_) | Status::Admitted))
         .map(|l| l.name.as_str())
         .collect();
@@ -223,7 +220,7 @@ fn print_law(law: &LawReport) {
 }
 
 fn print_report(report: &Report) {
-    report.proofs.iter().chain(&report.laws).for_each(print_law);
+    report.laws.iter().for_each(print_law);
     match report.warnings.len() {
         0 => println!("ok"),
         n => println!("ok, with {n} warning{}", if n == 1 { "" } else { "s" }),

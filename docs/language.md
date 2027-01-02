@@ -121,7 +121,7 @@ The result type states a promise, and the compiler derives the obligations:
 | `rule r(x: A, y: B)` | Plain relation, any number of answers |
 
 The search proves the promise. When it does not find a proof, write one with tactics, as
-`proof f: exists` or `proof f: unique`: see [proofs.md](proofs.md#promises).
+`law f is defined` or `law f is unique`: see [proofs.md](proofs.md#promises).
 
 The functional notation is still a relation: `f(x) = y` can be queried for `x`.
 
@@ -219,7 +219,7 @@ decl     = "symbol" Upper
          | "action" lower "(" params ")" { "|" lower ":" [ literals "->" ] effects }
          | "given" lower "(" vars ")" ":" clause
          | "law" lower "(" vars ")" ":" clause [ "proof" script ]
-         | "proof" lower ":" ( "exists" | "unique" ) script
+         | [ "admit" ] "law" lower "is" ( "defined" | "unique" ) [ "proof" script ]
          | "admit" "law" lower "(" vars ")" ":" clause ;
 effects  = effect { "," effect } ;   effect = ( "+" | "-" ) atom ;
 header   = lower "(" params ")" [ ":" type [ "?" ] ] ;

@@ -48,8 +48,12 @@ pub enum Decl {
         params: Vec<Param>,
         cases: Vec<ActionCase>,
     },
-    /// The proof of one promise of a rule.
-    Proof(PromiseProof),
+    /// `law total is unique`: what the result type of a rule promises.
+    Promise {
+        rule: Name,
+        half: Half,
+        proof: LawProof,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,34 +153,26 @@ pub enum LawProof {
     Script(Script),
 }
 
-/// `proof total: exists`, then tactics.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PromiseProof {
-    pub rule: Name,
-    pub half: Half,
-    pub script: Script,
-}
-
-impl PromiseProof {
-    /// Its name among the proofs: `total: exists`.
-    pub fn name(&self) -> String {
-        format!("{}: {}", self.rule.text, self.half.word())
-    }
-}
-
 /// What a result type says: `B?` promises the second half only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Half {
-    Exists,
+    /// There is a result.
+    Defined,
+    /// There is only one.
     Unique,
 }
 
 impl Half {
     pub fn word(self) -> &'static str {
         match self {
-            Half::Exists => "exists",
+            Half::Defined => "defined",
             Half::Unique => "unique",
         }
+    }
+
+    /// The name of the law: `total is unique`.
+    pub fn law(self, rule: &str) -> String {
+        format!("{rule} is {}", self.word())
     }
 }
 

@@ -123,7 +123,7 @@ warning: `shipping` promises a result (: Int), but this could not be proved
   |
 1 | rule shipping(t: Int): Int
   |      ^^^^^^^^
-  help: add a case, declare the result as Int?, or write `proof shipping: exists`
+  help: add a case, declare the result as Int?, or write `law shipping is defined`
 
 stuck, knowing
     t <= 50

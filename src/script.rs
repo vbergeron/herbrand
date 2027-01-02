@@ -16,13 +16,11 @@ use crate::diag::{Diag, Span};
 use crate::kernel::arith::Poly;
 use crate::kernel::*;
 use crate::linear;
+use crate::lower::RESULTS;
 use crate::search::*;
 
 /// Facts opened by one `compute`.
 const MAX_OPENED: usize = 50;
-
-/// The two results of a rule that must be equal, in the proof that it has only one.
-const RESULTS: [&str; 2] = ["first", "second"];
 
 type Res<T> = Result<T, Diag>;
 
@@ -36,42 +34,9 @@ pub struct Outcome {
 }
 
 pub fn run(kernel: &Kernel, law: &Law, script: &Script) -> Outcome {
-    run_on(kernel, law, None, script)
-}
-
-/// The proof of a promise. Its statement has the form given by `verify`.
-pub fn run_promise(kernel: &Kernel, promise: &ast::PromiseProof, statement: &Statement) -> Outcome {
-    let params = &kernel.program().preds[&promise.rule.text].params;
-    let n = params.len() - 1;
-    let mut header: Vec<(String, Term)> =
-        params[..n].iter().enumerate().map(|(i, p)| (p.name.clone(), Term::Var(i))).collect();
-    if promise.half == Half::Unique {
-        // A parameter of the same name wins: it is the one that the user sees.
-        for (i, result) in RESULTS.iter().enumerate() {
-            if !header.iter().any(|(name, _)| name == result) {
-                header.push((result.to_string(), Term::Var(n + i)));
-            }
-        }
-    }
-    let law = Law {
-        name: promise.name(),
-        span: promise.rule.span,
-        statement: statement.clone(),
-        header,
-        proof: ast::LawProof::Missing,
-    };
-    run_on(kernel, &law, Some(promise), &promise.script)
-}
-
-fn run_on(
-    kernel: &Kernel,
-    law: &Law,
-    promise: Option<&ast::PromiseProof>,
-    script: &Script,
-) -> Outcome {
     let mut search = Search::new(kernel, true);
     search.arithmetic = false;
-    let mut r = Runner { kernel, law, promise, search, problems: vec![], superfluous: vec![] };
+    let mut r = Runner { kernel, law, search, problems: vec![], superfluous: vec![] };
     let proof = r.start(script);
     let proof = if r.problems.is_empty() { proof } else { None };
     Outcome { proof, problems: r.problems, superfluous: r.superfluous }
@@ -133,8 +98,6 @@ struct Child {
 struct Runner<'a> {
     kernel: &'a Kernel,
     law: &'a Law,
-    /// The law says this about a rule.
-    promise: Option<&'a ast::PromiseProof>,
     search: Search<'a>,
     problems: Vec<Diag>,
     superfluous: Vec<Diag>,
@@ -143,6 +106,11 @@ struct Runner<'a> {
 impl<'a> Runner<'a> {
     fn program(&self) -> &'a Program {
         self.kernel.program()
+    }
+
+    /// Is this `law f is unique`?
+    fn is_unique(&self) -> bool {
+        matches!(self.law.promise, Some((_, Half::Unique)))
     }
 
     fn start(&mut self, script: &Script) -> Option<Proof> {
@@ -710,7 +678,7 @@ impl<'a> Runner<'a> {
     /// The fact that gives `first` or `second`. A step of the kernel never moves a fact.
     fn result_fact(&self, name: &str) -> Option<usize> {
         let i = RESULTS.iter().position(|r| *r == name)?;
-        let unique = self.promise.is_some_and(|p| p.half == Half::Unique);
+        let unique = self.is_unique();
         let (_, t) = self.law.header.iter().find(|(n, _)| n == name)?;
         let parameters = self.law.statement.vars.len() - RESULTS.len();
         let all = self.kernel.start(&self.law.statement).hyps().len();
@@ -784,8 +752,7 @@ impl<'a> Runner<'a> {
         };
         let (source, mut header) = self.source(node, name, case)?;
         // Two results for the same arguments, when the promise is used in its own proof.
-        let one_result = matches!(source, Source::Induction(_))
-            && self.promise.is_some_and(|p| p.half == Half::Unique);
+        let one_result = matches!(source, Source::Induction(_)) && self.is_unique();
         if one_result {
             header.truncate(self.law.statement.vars.len() - RESULTS.len());
         }
@@ -983,7 +950,7 @@ impl<'a> Runner<'a> {
             let header = pred.clauses[i].head[..pred.inputs()].to_vec();
             return Ok((Source::Clause(text.clone(), i), header));
         }
-        let own = self.promise.is_some_and(|p| p.rule.text == *text);
+        let own = self.law.promise.as_ref().is_some_and(|(rule, _)| rule == text);
         let law = if own { Some(self.law) } else { None };
         let Some(law) =
             law.or_else(|| program.givens.iter().chain(&program.laws).find(|l| l.name == *text))
