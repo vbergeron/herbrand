@@ -144,10 +144,13 @@ law total_concat(a, b):
   total(a ++ b) = total(a) + total(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [x, ..r]:
     use total_concat(r, b)
     compute
+    arith
 
 admit law discount_bounded(c, d):
   discount(c) = d -> d <= 10
@@ -170,8 +173,7 @@ silent assumption.
 
 1. Usable as a lemma, like `Admitted` in Rocq.
 2. Contagious: every law that depends on it is reported as such.
-3. Still tested: a counterexample on small inputs is an error.
-4. Refused with `--strict`, intended for releases.
+3. Refused with `--strict`, intended for releases.
 
 ## Queries
 

@@ -3,21 +3,18 @@
 
 use std::collections::BTreeSet;
 
-use crate::ast::LawProof;
+use crate::ast::{LawProof, Script, Tactic, TacticKind};
 use crate::core::*;
 use crate::diag::{Diag, Severity};
-use crate::eval::Evaluator;
+use crate::eval::{Evaluator, World};
 use crate::kernel::Kernel;
 use crate::script;
 use crate::search::{self, Stuck};
 use crate::statics::dependency_order;
 
-/// What to do with a statement that has neither a proof nor a counterexample.
+/// What to do with a statement that is not proved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// To ask questions: a false law is only a warning, because it does not
-    /// change what the rules compute. A false promise stays an error.
-    Explore,
     /// It is a warning. Nothing relies on it: it is not a theorem.
     Normal,
     /// It is an error, and so is an admitted law. For releases.
@@ -42,29 +39,21 @@ pub enum Status {
     /// With the admitted laws the proof depends on.
     Proved(BTreeSet<String>),
     Admitted,
-    /// Neither proved nor refuted: see the warnings.
+    /// This does not say that it is false: see the warnings.
     Unproved,
-    /// A counterexample exists. Only in `Mode::Explore`: otherwise it is an error.
-    Refuted,
 }
 
 /// Proves every promise and every law.
 pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     let mut kernel = Kernel::new(program.clone());
-    let evaluator = Evaluator::new(&program);
     let mut diags = Vec::new();
-    // From hypotheses that contradict each other, everything could be proved.
-    if let Some(g) = program.givens.first()
-        && !evaluator.has_world()
-    {
-        let message = "no small data satisfies the hypotheses of this program";
-        return Err(vec![
-            Diag::new(g.span, message).help("one `given` may contradict another one, or a fact"),
-        ]);
-    }
     for g in &program.givens {
         kernel.assume_given(g);
     }
+    let doubt = match contradiction(&program, &kernel) {
+        Some(d) if d.is_error() => return Err(vec![d]),
+        doubt => doubt,
+    };
     for group in dependency_order(&program) {
         let mut promises = Vec::new();
         for name in group {
@@ -86,7 +75,13 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
             for (name, pred, total, statement) in promises {
                 let title =
                     if total { format!("{name}, a result") } else { search::one_result(&name) };
-                if let Err(stuck) = establish(&mut kernel, &title, &statement) {
+                let simple = match total {
+                    true => None,
+                    false => search::compose(&kernel, &name, &statement).ok(),
+                };
+                if let Some(proof) = simple {
+                    kernel.prove(&title, statement, &proof).expect(REFUSED);
+                } else if let Err(stuck) = establish(&mut kernel, &title, &statement) {
                     left.push(((name, pred, total, statement), stuck));
                 }
             }
@@ -96,7 +91,7 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
             if left.len() == before {
                 for ((name, pred, total, statement), stuck) in left {
                     let describe = if total { no_result } else { two_results };
-                    let d = describe(&program, &evaluator, &name, pred, &statement);
+                    let d = describe(&name, pred);
                     diags.push(explain(d, &program, &statement, &stuck));
                 }
                 break;
@@ -113,46 +108,43 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     for law in &program.laws {
         let from = diags.len();
         let status = match &law.proof {
-            LawProof::Admitted => match evaluator.counterexample(&law.statement) {
-                Some(c) => {
-                    let example = c.show(&program, &law.statement);
-                    let message = format!("the admitted law {} is false: {example}", law.name);
-                    diags.push(Diag::new(law.span, message));
-                    Status::Refuted
+            LawProof::Admitted => {
+                if mode == Mode::Strict {
+                    let message = format!("the law {} is admitted without a proof", law.name);
+                    diags.push(Diag::new(law.span, message).help("strict mode needs a proof"));
                 }
-                None => {
-                    if mode == Mode::Strict {
-                        let message = format!("the law {} is admitted without a proof", law.name);
-                        diags.push(Diag::new(law.span, message).help("strict mode needs a proof"));
-                    }
-                    kernel.admit(law);
-                    Status::Admitted
-                }
-            },
-            LawProof::Missing => refuted(&program, &evaluator, law, &mut diags).unwrap_or_else(|| {
+                kernel.admit(law);
+                Status::Admitted
+            }
+            LawProof::Missing => {
                 let message = format!("the law {} has no proof", law.name);
-                diags.push(Diag::new(law.span, message).warning().help(
+                let d = Diag::new(law.span, message).warning().help(
                     "write `proof` and its tactics after the law, or `proof auto` to search for one",
-                ));
+                );
+                let hole = Tactic { span: law.span, kind: TacticKind::Hole };
+                let empty = Script { tactics: vec![hole], branches: vec![] };
+                let detail =
+                    script::run(&kernel, law, &empty).problems.pop().and_then(|p| p.detail);
+                diags.push(Diag { detail, ..d });
                 Status::Unproved
-            }),
+            }
             LawProof::Script(script) => {
                 let outcome = script::run(&kernel, law, script);
                 if let Some(proof) = outcome.proof {
                     let id = kernel.prove(&law.name, law.statement.clone(), &proof).expect(REFUSED);
                     diags.extend(outcome.superfluous.into_iter().map(|d| about(law, d)));
-                    Status::Proved(kernel.theorem(id).admitted().clone())
+                    let on = kernel.theorem(id).admitted().clone();
+                    if on.is_empty() && is_absurd(&law.statement) {
+                        let message = format!("the law {} proves a contradiction", law.name);
+                        diags.push(Diag::new(law.span, message).help(CONTRADICTORY));
+                    }
+                    Status::Proved(on)
                 } else {
-                    refuted(&program, &evaluator, law, &mut diags).unwrap_or_else(|| {
-                        diags.extend(outcome.problems.into_iter().map(|d| about(law, d)));
-                        Status::Unproved
-                    })
+                    diags.extend(outcome.problems.into_iter().map(|d| about(law, d)));
+                    Status::Unproved
                 }
             }
         };
-        if mode == Mode::Explore {
-            diags[from..].iter_mut().for_each(|d| d.severity = Severity::Warning);
-        }
         laws.push(LawReport { name: law.name.clone(), status, problems: diags[from..].to_vec() });
     }
     if mode == Mode::Strict {
@@ -161,7 +153,59 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
     if diags.iter().any(Diag::is_error) {
         return Err(diags);
     }
+    // Even in strict mode: the author cannot prove that some data exists, only give it.
+    diags.extend(doubt);
     Ok(Report { kernel, laws, warnings: diags })
+}
+
+const CONTRADICTORY: &str = "from these hypotheses, everything can be proved: correct one `given`";
+
+/// A law without premises, whose conclusion is never true, such as `0 = 1`.
+fn is_absurd(s: &Statement) -> bool {
+    let never = |l: &Lit| {
+        matches!(l, Lit::Cmp(..)) && crate::linear::absurd(std::slice::from_ref(l)).is_some()
+    };
+    s.hyps.is_empty() && s.goals.iter().any(never)
+}
+
+/// From hypotheses that contradict each other, everything could be proved.
+///
+/// When they hold without any data, they do not. Otherwise, one `given` is broken by the facts
+/// of the program: if the kernel shows that its premises always hold, and that they are absurd,
+/// no data can help.
+fn contradiction(program: &Program, kernel: &Kernel) -> Option<Diag> {
+    let evaluator = Evaluator::new(program);
+    let empty = World::new();
+    let mut doubt = None;
+    for g in &program.givens {
+        let broken = evaluator.broken(&empty, &g.statement, 20_000);
+        if let Ok(None) = broken {
+            continue;
+        }
+        if let Ok(Some(values)) = broken {
+            let value = |v: usize| values.get(&v).cloned().unwrap_or(Term::Var(v));
+            let premises: Vec<Lit> = g.statement.all_hyps().iter().map(|l| l.map(&value)).collect();
+            let closed = |hyps: Vec<Lit>, goal: Lit| Statement {
+                vars: vec![],
+                hyps,
+                ex: vec![],
+                goals: vec![goal],
+            };
+            let holds = |s: Statement| establish(&mut kernel.clone(), "contradiction", &s).is_ok();
+            let never = Lit::Cmp(Cmp::Eq, Expr::int(0), Expr::int(1));
+            if premises.iter().all(|l| holds(closed(vec![], l.clone())))
+                && holds(closed(premises, never))
+            {
+                let message = format!("the hypothesis {} contradicts the program", g.name);
+                return Some(Diag::new(g.span, message).help(CONTRADICTORY));
+            }
+        }
+        let message = format!("the hypothesis {} does not hold without data", g.name);
+        doubt.get_or_insert(Diag::new(g.span, message).warning().help(
+            "nothing shows that some data satisfies it: if none does, every law would be proved",
+        ));
+    }
+    doubt
 }
 
 /// The inputs that no data can fill, according to the `given`s. Any law about
@@ -203,11 +247,8 @@ fn establish(kernel: &mut Kernel, name: &str, s: &Statement) -> Result<(), Box<S
     Ok(())
 }
 
-/// Adds the situation in which the search stopped, unless the statement is false.
+/// Adds the situation in which the search stopped.
 fn explain(d: Diag, program: &Program, s: &Statement, stuck: &Stuck) -> Diag {
-    if d.is_error() {
-        return d;
-    }
     let name = |v: usize| match s.vars.iter().chain(&s.ex).nth(v) {
         Some(var) if !var.name.is_empty() => var.name.clone(),
         _ => format!("_{v}"),
@@ -235,7 +276,7 @@ fn explain(d: Diag, program: &Program, s: &Statement, stuck: &Stuck) -> Diag {
 }
 
 /// Two results for the same arguments are equal.
-fn uniqueness(name: &str, pred: &Pred) -> Statement {
+pub fn uniqueness(name: &str, pred: &Pred) -> Statement {
     let n = pred.inputs();
     let result = &pred.params[n];
     let mut vars = pred.params[..n].to_vec();
@@ -251,7 +292,7 @@ fn uniqueness(name: &str, pred: &Pred) -> Statement {
 }
 
 /// There is a result for all arguments.
-fn totality(name: &str, pred: &Pred) -> Statement {
+pub fn totality(name: &str, pred: &Pred) -> Statement {
     let n = pred.inputs();
     Statement {
         vars: pred.params[..n].to_vec(),
@@ -262,51 +303,24 @@ fn totality(name: &str, pred: &Pred) -> Statement {
 }
 
 /// The name of a relation as the user knows it.
-fn title(name: &str, pred: &Pred) -> String {
+pub fn title(name: &str, pred: &Pred) -> String {
     if pred.kind == Kind::Append { "`++`".into() } else { format!("`{name}`") }
 }
 
-fn two_results(program: &Program, e: &Evaluator, name: &str, pred: &Pred, s: &Statement) -> Diag {
-    let title = title(name, pred);
-    let Some(c) = e.counterexample(s) else {
-        return Diag::new(pred.span, format!("cannot prove that {title} gives at most one result"))
-            .help("make the cases exclude each other, or state a `given` about the inputs")
-            .warning();
-    };
-    let n = pred.inputs();
-    let show = |v: usize| program.show(&c.values[&v], &|_| "_".into());
-    Diag::new(
-        pred.span,
-        format!(
-            "{title} gives two results, {} and {}, for {}",
-            show(n),
-            show(n + 1),
-            c.show(program, s)
-        ),
-    )
-    .help("make the cases exclude each other, or state a `given` about the inputs")
+fn two_results(name: &str, pred: &Pred) -> Diag {
+    let message = format!("cannot prove that {} gives at most one result", title(name, pred));
+    Diag::new(pred.span, message)
+        .help("make the cases exclude each other, or state a `given` about the inputs")
+        .warning()
 }
 
-fn no_result(program: &Program, e: &Evaluator, name: &str, pred: &Pred, s: &Statement) -> Diag {
-    let title = title(name, pred);
+fn no_result(name: &str, pred: &Pred) -> Diag {
     let ty = &pred.params[pred.inputs()].ty;
-    let help = format!("add a case, or declare the result as {ty}?");
-    let promise = format!("{title} promises a result (: {ty}), but");
-    match e.counterexample(s) {
-        Some(c) => Diag::new(pred.span, format!("{promise} no case covers {}", c.show(program, s))),
-        None => Diag::new(pred.span, format!("{promise} this could not be proved")).warning(),
-    }
-    .help(help)
-}
-
-/// Reports a law that has a counterexample.
-fn refuted(program: &Program, e: &Evaluator, law: &Law, diags: &mut Vec<Diag>) -> Option<Status> {
-    let mut example = e.counterexample(&law.statement)?.show(program, &law.statement);
-    if example.is_empty() {
-        example = "it has no variable to blame".into();
-    }
-    diags.push(Diag::new(law.span, format!("the law {} is false: {example}", law.name)));
-    Some(Status::Refuted)
+    let title = title(name, pred);
+    let message = format!("{title} promises a result (: {ty}), but this could not be proved");
+    Diag::new(pred.span, message)
+        .help(format!("add a case, or declare the result as {ty}?"))
+        .warning()
 }
 
 /// A remark on the proof of a law.

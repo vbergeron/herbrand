@@ -40,6 +40,8 @@ law formula(n): 6 * squares(n) = 2 * n * n * n + 3 * n * n + n proof auto
 law square(n): n * n >= 0
 proof
   split n >= 0
+  | yes: arith
+  | no: arith
 law expand(a, b): (a + b) * (a - b) = a * a - b * b proof auto
 law through(a, b, c): a = b + 1 -> a * c = b * c + c proof auto
 law more(a, b, c): a <= b, c >= 0 -> a * c <= b * c proof auto

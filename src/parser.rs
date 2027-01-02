@@ -11,7 +11,8 @@ type Res<T> = Result<T, Diag>;
 const MAX_DEPTH: usize = 64;
 
 /// Names with a special meaning inside a proof only.
-pub const TACTICS: &[&str] = &["induction", "cases", "split", "use", "have", "compute", "auto"];
+pub const TACTICS: &[&str] =
+    &["induction", "cases", "split", "use", "have", "compute", "exact", "absurd", "arith", "auto"];
 
 pub const DECL_START: &[&str] =
     &["symbol", "type", "fact", "input", "given", "rule", "action", "law", "admit"];
@@ -541,6 +542,9 @@ impl Parser {
                 TacticKind::Use { name, case, args: self.args()?.0 }
             }
             "compute" => TacticKind::Compute,
+            "exact" => TacticKind::Exact,
+            "absurd" => TacticKind::Absurd,
+            "arith" => TacticKind::Arith,
             "auto" => TacticKind::Auto,
             _ => return Err(unknown),
         };

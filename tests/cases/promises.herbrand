@@ -10,13 +10,54 @@ law smaller(x): mystery(x) -> x <= 4 proof auto
 
 # --- Contradictory hypotheses are refused ---
 
-=== false: no small data satisfies
+=== false: the hypothesis g contradicts the program
 fact f(x: Int)
 | f(1)
 given g(x): f(x) -> x = 2
 law l(x): x = 3 proof auto
 
-=== proved
+# Two hypotheses that no data can satisfy together.
+=== false: the hypothesis a contradicts the program
+input i(x: Int)
+fact f(x: Int)
+| f(1)
+given a(x): f(x) -> i(x)
+given b(x): i(x) -> x = 2
+law l(x): x = 3 proof auto
+
+# The search does not find this one: tactics show it.
+=== unproved: the hypothesis g does not hold without data
+fact f(x: Nat)
+| f(60)
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+given g(n): f(n), even(n) -> n = 0
+
+=== false: the law absurd proves a contradiction
+fact f(x: Nat)
+| f(60)
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+given g(n): f(n), even(n) -> n = 0
+law jump(n): even(n) -> even(n + 20)
+proof
+  auto
+law start(n): n = 0 -> even(n) proof auto
+law only(n): n = 60 -> f(n) proof auto
+law absurd(n): n = n + 1
+proof
+  use start(0)
+  use only(60)
+  use jump(0)
+  use jump(20)
+  use jump(40)
+  use g(60)
+  arith
+
+# Some data satisfies this one, but nothing shows it: without data, `i(Red)` is missing.
+=== unproved: the hypothesis g does not hold without data
 type C = Red | Blue
 input i(x: C)
 fact f(x: C)

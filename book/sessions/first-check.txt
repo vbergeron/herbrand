@@ -1,6 +1,16 @@
 $ herbrand check first.herbrand
-error: the law fair is false: a = 49, b = 50
-  --> first.herbrand:10:5
+warning: the law fair: this part of the proof is left to write
+  --> first.herbrand:13:3
    |
-10 | law fair(a, b):
-   |     ^^^^
+13 |   ?
+   |   ^
+
+facts
+  a >= 0
+  b >= 0
+  a <= b
+goal
+  to_pay(a) <= to_pay(b)
+
+UNPROVED  fair
+ok, with 1 warning

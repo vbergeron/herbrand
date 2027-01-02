@@ -8,3 +8,4 @@ law shifted(n):
   square(n) + 1 > 0
 proof
   use never_negative(n)
+  exact

@@ -1,7 +1,16 @@
 $ herbrand check gap.herbrand
-error: `shipping` promises a result (: Nat), but no case covers t = 50
+warning: `shipping` promises a result (: Nat), but this could not be proved
  --> gap.herbrand:1:6
   |
 1 | rule shipping(t: Nat): Nat
   |      ^^^^^^^^
   help: add a case, or declare the result as Nat?
+
+stuck, knowing
+    t >= 0
+    t <= 50
+    t >= 50
+when looking for
+    shipping(t) = result
+
+ok, with 1 warning

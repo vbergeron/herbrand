@@ -167,6 +167,11 @@ pub enum TacticKind {
     },
     Have(Literal),
     Compute,
+    /// The goal is among the facts.
+    Exact,
+    /// Two facts contradict each other.
+    Absurd,
+    Arith,
     Auto,
     /// `?`
     Hole,

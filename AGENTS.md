@@ -27,6 +27,7 @@ You do not know this language: it is not Prolog, nor Datalog. Read
 | What a program means, what is refused | `docs/semantics.md` | `src/statics.rs` |
 | Prove a law | `docs/proofs.md` | The `proof` in the program, and nothing else |
 | A tactic | `docs/proofs.md` | `src/parser.rs`, `src/script.rs`, `formal/Script.v`, the syntax file of the book |
+| Arithmetic | `docs/kernel.md` | `src/linear.rs`, and `src/kernel/arith.rs` **and** `formal/Arith.v` for a new rule |
 | A rule of the kernel | `docs/kernel.md`, `formal/README.md` | `src/kernel/mod.rs` **and** `formal/Kernel.v`, `formal/Soundness.v`; a forged proof in `tests/kernel.rs` |
 | `action` and `change` | `docs/actions.md` | `src/action.rs` |
 | Checking and storing data | `docs/connectors.md`, `docs/versions.md` | `src/rules.rs`, `history/src/lib.rs`, `base/src/lib.rs` |
@@ -63,7 +64,7 @@ You do not know this language: it is not Prolog, nor Datalog. Read
 - Examples live in `tests/cases/*.herbrand`, not in Rust. Add one there for each
   bug or rejected program; `tests/cases.rs` describes the format.
 - `CASE=text cargo test --test cases` runs the examples that contain `text`.
-- Try a new example with `herbrand check --explain` before writing what you expect
+- Try a new example with `herbrand check` before writing what you expect
   from it. If the result is a surprise, find out why: never copy it blindly.
 - Rust tests are for what a case cannot say: wrong proofs given to the kernel,
   random programs, comparison with SWI-Prolog.

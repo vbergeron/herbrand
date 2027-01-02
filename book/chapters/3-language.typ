@@ -169,9 +169,10 @@ Sometimes a law is needed before anyone can prove it. `admit law` says so openly
 #session("admitted")
 
 An admitted law can be used in other proofs, but it is contagious: the report tells which
-laws depend on it. It is also tested. If a counterexample exists among small values, the
-program is refused:
+laws depend on it. Nothing checks that it is true. This one is accepted, and a question shows
+that it is false for 1:
 
+#code("admitted-false", "growing")
 #session("admitted-false")
 
 A strict check accepts no admitted law. The debt can exist, but it cannot be forgotten.

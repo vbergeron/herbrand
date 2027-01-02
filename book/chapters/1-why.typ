@@ -34,8 +34,8 @@ No list of examples can establish this sentence, because there are infinitely ma
 orders. One example can refute it, but only an argument can prove it.
 
 Herbrand is a language in which this sentence is written next to the rules. The computer
-then answers in one of three ways: _it is false, and here are two orders that show it_;
-_it is proved_; or _this part of the proof is missing_.
+then answers in one of two ways: _it is proved_; or _this part of the proof is missing, and
+here is what is known at this point_.
 
 == Three uses of one definition
 

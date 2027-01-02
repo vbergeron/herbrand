@@ -6,12 +6,16 @@ law positive(l):
   len(l) >= 0
 proof
   induction l
-  | []: compute
+  | []:
+    compute
+    exact
   | [_, ..r]:
     use positive(r)
     compute
+    arith
 
 law never_minus_one(l):
   len(l) != -1
 proof
   use positive(l)
+  arith

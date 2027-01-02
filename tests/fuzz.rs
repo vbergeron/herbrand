@@ -6,12 +6,15 @@ use std::collections::BTreeSet;
 use herbrand::analyse;
 use herbrand::ast::LawProof;
 use herbrand::core::*;
-use herbrand::eval::{Evaluator, Gen, Random};
+use herbrand::eval::{Evaluator, Random};
 use herbrand::kernel::{Kernel, Measure};
 use herbrand::verify::Mode;
 use herbrand::{check, prolog, script, search};
 
 mod swipl;
+mod worlds;
+
+use worlds::{Gen, counterexample};
 
 const PROGRAM: &str = "
 symbol Person
@@ -249,8 +252,21 @@ impl Writer {
                 _ => "compute\n ".into(),
             };
         }
-        out + self.pick(&["auto", "compute"])
+        let last = self.pick(&["auto", "exact", "absurd", "arith"]);
+        // Nothing closes by itself: a case analysis needs its two or more branches.
+        if out.contains("split") && self.0.below(2) == 0 {
+            let close = self.pick(&["auto", "exact", "absurd", "arith"]);
+            return format!("{}| yes: {last}\n | no: {close}", split_last(&out));
+        }
+        out + last
     }
+}
+
+/// The tactics up to the last `split`.
+fn split_last(script: &str) -> String {
+    let at = script.rfind("split").expect("checked by the caller");
+    let end = script[at..].find('\n').map_or(script.len(), |i| at + i);
+    format!("{}\n ", &script[..end])
 }
 
 fn fuzz(seed: u64, count: usize, on_derivations: bool) {
@@ -292,7 +308,7 @@ fn fuzz(seed: u64, count: usize, on_derivations: bool) {
         let Some(proof) = proof else { continue };
         k.clone().prove("fuzz", law.statement.clone(), &proof).expect("the kernel accepts it");
         proved += 1;
-        let example = Evaluator::new(&program).counterexample(&law.statement);
+        let example = counterexample(&program, &law.statement);
         if let Some(c) = example {
             panic!("UNSOUND: {text}\nfalse for {}", c.show(&program, &law.statement));
         }
@@ -440,6 +456,28 @@ fn queries_run_in_both_directions() {
             "a? ++ b? = [{ qty: 1, price: 2 }]",
             "a? = [], b? = [{ qty: 1, price: 2 }]\na? = [{ qty: 1, price: 2 }], b? = []\n",
         ),
+    ] {
+        let program = herbrand::query(source, query, 10).unwrap();
+        assert_eq!(swipl::run(&program), answer, "{query}");
+    }
+}
+
+/// The clauses for several types are mixed, which is a warning of SWI-Prolog by default.
+#[test]
+fn a_query_works_with_several_types() {
+    if !swipl::available() {
+        return;
+    }
+    let source = "type A = X | Y
+type B = Z | W
+type P = { a: A, b: B }
+type Q = { p: P }
+rule f(a: A): B
+| x: f(X) = Z
+| y: f(Y) = W";
+    for (query, answer) in [
+        ("f(a?) = b?", "a? = X, b? = Z\na? = Y, b? = W\n"),
+        ("q? = { p: { a: X, b: f(X) } }", "q? = { p: { a: X, b: Z } }\n"),
     ] {
         let program = herbrand::query(source, query, 10).unwrap();
         assert_eq!(swipl::run(&program), answer, "{query}");
@@ -597,5 +635,117 @@ rule call(x: Int): Int
         ("mod(a?) = 1", "not is(a?, Mod)\n"),
     ] {
         assert_eq!(swipl::run(&no_rows(source, "is", query)), answer, "{query}");
+    }
+}
+
+/// The solver against a list of every value. What it refutes must have no solution, and the
+/// kernel must accept its certificate. With cases, it finds everything
+/// here; without, it may miss something, but not often.
+#[test]
+fn arithmetic_agrees_with_enumeration() {
+    use herbrand::kernel::arith::is_absurd;
+    let (mut without, mut refuted) = (0, [0, 0]);
+    for seed in 0..3_000 {
+        let mut rng = Random(seed * 7919 + 1);
+        let unknowns = 2 + rng.below(2);
+        let int = |n: i128| Expr::Term(Term::Int(n));
+        let var = |v| Expr::Term(Term::Var(v));
+        let bin = |op, a, b| Expr::Bin(op, Box::new(a), Box::new(b));
+        // Each unknown is between 0 and 4.
+        let mut facts: Vec<Lit> = (0..unknowns)
+            .flat_map(|v| [Lit::Cmp(Cmp::Ge, var(v), int(0)), Lit::Cmp(Cmp::Le, var(v), int(4))])
+            .collect();
+        for _ in 0..1 + rng.below(3) {
+            let sum = (0..unknowns).fold(int(0), |sum, v| {
+                bin(Arith::Add, sum, bin(Arith::Mul, int(rng.below(13) as i128 - 6), var(v)))
+            });
+            let op = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge][rng.below(6)];
+            facts.push(Lit::Cmp(op, sum, int(rng.below(25) as i128 - 12)));
+        }
+        let solution = (0..5i128.pow(unknowns as u32)).find(|n| {
+            let values: Vec<i128> = (0..unknowns).map(|v| n / 5i128.pow(v as u32) % 5).collect();
+            facts.iter().all(|f| holds(f, &values))
+        });
+        let found = [herbrand::linear::absurd(&facts), herbrand::linear::absurd_hard(&facts)];
+        for (c, refuted) in found.iter().zip(&mut refuted) {
+            if let Some(c) = c {
+                assert!(solution.is_none(), "seed {seed} has a solution");
+                assert!(is_absurd(&facts, None, c), "seed {seed}: wrong certificate");
+                *refuted += 1;
+            }
+        }
+        without += usize::from(solution.is_none());
+    }
+    eprintln!("{refuted:?} refuted out of {without} without solution");
+    assert_eq!(refuted[1], without);
+    assert!(refuted[0] * 100 >= without * 90);
+}
+
+/// Products: whatever the solver writes, the kernel must accept it, and a small value of the
+/// unknowns must not contradict it.
+#[test]
+fn products_have_correct_certificates() {
+    use herbrand::kernel::arith::is_absurd;
+    let one = |seed: u64| {
+        let mut rng = Random(seed * 7919 + 1);
+        let bin = |op, a, b| Expr::Bin(op, Box::new(a), Box::new(b));
+        let mut facts = Vec::new();
+        for _ in 0..2 + rng.below(3) {
+            let mut sum = Expr::Term(Term::Int(rng.below(7) as i128 - 3));
+            for _ in 0..1 + rng.below(3) {
+                let factor = Expr::Term(Term::Int(rng.below(7) as i128 - 3));
+                let product = (0..[1, 1, 2, 2, 2, 3][rng.below(6)])
+                    .fold(factor, |p, _| bin(Arith::Mul, p, Expr::Term(Term::Var(rng.below(3)))));
+                sum = bin(Arith::Add, sum, product);
+            }
+            let op = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge][rng.below(6)];
+            facts.push(Lit::Cmp(op, sum, Expr::Term(Term::Int(0))));
+        }
+        let Some(c) = herbrand::linear::absurd_hard(&facts) else { return false };
+        assert!(is_absurd(&facts, None, &c), "seed {seed}: wrong certificate");
+        let solution = (0..11usize.pow(3)).find(|n| {
+            let values = [n % 11, n / 11 % 11, n / 121].map(|v| v as i128 - 5);
+            facts.iter().all(|f| holds(f, &values))
+        });
+        assert_eq!(solution, None, "seed {seed} has a solution");
+        true
+    };
+    let refuted: usize = std::thread::scope(|scope| {
+        let parts = (0..4).map(|part| {
+            scope.spawn(move || (part..400).step_by(4).filter(|seed| one(*seed)).count())
+        });
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().map(|p| p.join().unwrap()).sum()
+    });
+    eprintln!("{refuted} refuted");
+    assert!(refuted > 70, "{refuted}");
+}
+
+fn value(e: &Expr, values: &[i128]) -> i128 {
+    match e {
+        Expr::Term(Term::Int(n)) => *n,
+        Expr::Term(Term::Var(v)) => values[*v],
+        Expr::Bin(op, a, b) => {
+            let (a, b) = (value(a, values), value(b, values));
+            match op {
+                Arith::Add => a + b,
+                Arith::Sub => a - b,
+                Arith::Mul => a * b,
+            }
+        }
+        _ => unreachable!("only numbers here"),
+    }
+}
+
+fn holds(l: &Lit, values: &[i128]) -> bool {
+    let Lit::Cmp(op, a, b) = l else { unreachable!("only comparisons here") };
+    let (a, b) = (value(a, values), value(b, values));
+    match op {
+        Cmp::Eq => a == b,
+        Cmp::Ne => a != b,
+        Cmp::Lt => a < b,
+        Cmp::Le => a <= b,
+        Cmp::Gt => a > b,
+        Cmp::Ge => a >= b,
     }
 }

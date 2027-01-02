@@ -6,5 +6,10 @@ warning: the law small has no proof
   |     ^^^^^
   help: write `proof` and its tactics after the law, or `proof auto` to search for one
 
+facts
+  t >= 0
+goal
+  shipping(t) <= 5
+
 UNPROVED  small
 ok, with 1 warning

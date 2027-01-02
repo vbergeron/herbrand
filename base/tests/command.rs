@@ -206,7 +206,7 @@ fn actions_choose_rows_and_changes_follow_each_other() {
     assert_eq!(changes(place.ok(&["log", "again"])), changes(log));
 }
 
-/// The search for counterexamples stops after some work. An action must not.
+/// Checking a `given` stops after some work. An action must not.
 #[test]
 fn an_action_reads_all_the_data() {
     let place = Place::new("many");
@@ -310,4 +310,17 @@ fn an_option_without_meaning_is_refused() {
     place.fails(&["query", "shop", "1 = 1", "--data-at", "today"], "`today` is not a time");
     place.fails(&["log", "nothing"], "there is no folder nothing");
     place.fails(&["log", "shop", "--branch", "other"], "there is no branch `other`");
+}
+
+/// Rules without data. Their proofs rely a lot on arithmetic.
+#[test]
+fn the_larger_examples_are_proved() {
+    for (name, laws) in [("exchange", 10), ("income_tax", 19)] {
+        let file = format!("{}/../examples/{name}/rules.herbrand", env!("CARGO_MANIFEST_DIR"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_herbrand"));
+        let out = command.args(["check", "--strict", &file]).output().unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{name}\n{text}");
+        assert_eq!(text.matches("proved ").count(), laws, "{name}\n{text}");
+    }
 }

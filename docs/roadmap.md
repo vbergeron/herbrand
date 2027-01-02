@@ -34,6 +34,13 @@ Port 5 to 10 representative predicates from an existing cut-free Prolog rule
 base, and prove one theorem that matters there. Record everything the language
 rejects without good reason. This is the real test of the design.
 
+First notes, from `examples/air`, which does not replace these rules:
+
+- A percentage that is rounded is rejected: in `100 * q + m = x * r, m < 100`, nothing gives a
+  single value to `q`. The example counts in cents to avoid it. Real prices will need it.
+- A law has one conclusion, so a range takes two laws.
+- A query with several `type`s failed on a folder. Corrected.
+
 ## M3. Loading data (done)
 
 Done: [actions.md](actions.md) describes how data is written and changed, and
@@ -46,10 +53,9 @@ Nested values, such as a tree of categories, already work by structural recursio
 This step is about links stored as data, `input parent(a: Node, b: Node)`:
 recursion over facts, with tabling in SWI and a matching proof rule.
 
-## M5. Explanations and counterexamples
+## M5. Explanations
 
-`why`, `why-not`, and a search for small worlds that violate a law. A first
-version of that search exists: it explains the laws that fail.
+`why` and `why-not`.
 
 ## Later
 

@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use herbrand::diag::Diag;
+use herbrand::source::environment;
 use herbrand::verify::{LawReport, Mode, Report, Status};
 use herbrand::{check, prolog, query};
 
@@ -29,7 +30,6 @@ const USAGE: &str = r#"usage:
   herbrand merge FOLDER NAME   bring back what a branch has changed
 
   --strict                     refuse what is not proved, instead of a warning
-  --explain                    show where each missing proof stops
   --json                       with `prove`, print the same content as JSON
   --branch NAME                in a folder, work on this branch instead of `main`
   --note TEXT                  with `new` and `rules`, say why
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         args.retain(|a| *a != name);
         args.len() < before
     };
-    let (strict, explain, json) = (flag("--strict"), flag("--explain"), flag("--json"));
+    let (strict, json) = (flag("--strict"), flag("--json"));
     let mut value = |name: &str| {
         let i = args.iter().position(|a| *a == name)?;
         // Without a value, the name stays and the command is not understood.
@@ -99,42 +99,39 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mode = match command {
-        "prove" => Mode::Explore,
-        _ if strict => Mode::Strict,
-        "query" => Mode::Explore,
-        _ => Mode::Normal,
-    };
+    // To see what is left to prove, the other laws do not have to be proved.
+    let mode = if strict && command != "prove" { Mode::Strict } else { Mode::Normal };
     let report = match check(&source, mode) {
         Ok(report) => report,
-        Err(diags) => return fail(&diags, path, &source, explain),
+        Err(diags) => return fail(&diags, path, &source),
     };
     if command == "prove" {
         return prove(&report, text, path, &source, json);
     }
-    show(&report.warnings, path, &source, explain);
+    // To run a program, where each proof stops does not matter.
+    show(&report.warnings, path, &source, command == "check");
     match command {
         "check" => print_report(&report),
         "emit" => print!("{}", prolog::emit(report.kernel.program())),
         _ => match query(&source, text, LIMIT) {
             Ok(program) => return run(&program),
-            Err(diags) => return fail(&diags, "query", text, false),
+            Err(diags) => return fail(&diags, "query", text),
         },
     }
     ExitCode::SUCCESS
 }
 
-fn show(diags: &[Diag], path: &str, source: &str, explain: bool) {
+fn show(diags: &[Diag], path: &str, source: &str, details: bool) {
     for d in diags {
         eprintln!("{}", d.render(path, source));
-        if let Some(detail) = d.detail.as_ref().filter(|_| explain) {
+        if let Some(detail) = d.detail.as_ref().filter(|_| details) {
             eprintln!("{detail}\n");
         }
     }
 }
 
-fn fail(diags: &[Diag], path: &str, source: &str, explain: bool) -> ExitCode {
-    show(diags, path, source, explain);
+fn fail(diags: &[Diag], path: &str, source: &str) -> ExitCode {
+    show(diags, path, source, true);
     ExitCode::FAILURE
 }
 
@@ -145,6 +142,16 @@ fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> E
         return ExitCode::from(2);
     };
     let proved = matches!(law.status, Status::Proved(_));
+    let states: Vec<&str> = law.problems.iter().filter_map(|d| d.detail.as_deref()).collect();
+    // The laws before this one, which a proof can use.
+    let before: Vec<&str> = (report.laws.iter().take_while(|l| l.name != name))
+        .filter(|l| matches!(l.status, Status::Proved(_) | Status::Admitted))
+        .map(|l| l.name.as_str())
+        .collect();
+    let environment = match proved {
+        true => vec![],
+        false => environment(source, &states.join("\n"), &|l| before.contains(&l)),
+    };
     if json {
         let text = |s: &str| {
             let mut out = String::from('"');
@@ -174,9 +181,10 @@ fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> E
             })
             .collect();
         println!(
-            "{{\"law\": {}, \"proved\": {proved}, \"problems\": [{}]}}",
+            "{{\"law\": {}, \"proved\": {proved}, \"problems\": [{}], \"environment\": [{}]}}",
             text(name),
-            problems.join(", ")
+            problems.join(", "),
+            environment.iter().map(|d| text(d)).collect::<Vec<_>>().join(", ")
         );
     } else {
         for d in &law.problems {
@@ -184,6 +192,10 @@ fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> E
             if let Some(state) = &d.detail {
                 println!("{state}\n");
             }
+        }
+        if !environment.is_empty() {
+            println!("environment\n");
+            environment.iter().for_each(|d| println!("{d}\n"));
         }
         print_law(law);
     }
@@ -193,7 +205,6 @@ fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> E
 fn print_law(law: &LawReport) {
     match &law.status {
         Status::Admitted => println!("ADMITTED  {} (no proof)", law.name),
-        Status::Refuted => println!("FALSE     {}", law.name),
         Status::Unproved => println!("UNPROVED  {}", law.name),
         Status::Proved(on) if on.is_empty() => println!("proved    {}", law.name),
         Status::Proved(on) => {

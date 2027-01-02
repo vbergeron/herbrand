@@ -40,7 +40,7 @@ A program is rejected unless all of these hold.
 
    Neither can go on for ever. An `Int` can, so `f(n - 1)` is rejected on an
    `Int`, even under a condition such as `n > 0`.
-6. **Cases.** The promise made by the result type is not refuted. Without a proof,
+6. **Cases.** The promise made by the result type is proved. Without a proof,
    it is a warning, or an error with `--strict`.
 7. **Hypotheses.** The premises of a `given` list the values of its variables, so
    that it can be checked on the data.
@@ -67,10 +67,13 @@ determined.
 
 ## Known limits
 
-- **Contradictory hypotheses** would make every law provable. A program is
-  rejected when no small random world satisfies its `given`s; this is a test, not
-  a proof. Hypotheses that hold only when an `input` is empty give a warning, when
-  the search can prove it.
+- **Contradictory hypotheses** would make every law provable. `given`s that
+  hold without any data do not contradict each other. Otherwise the program is rejected when
+  the kernel checks a proof of the contradiction. The search looks for one. The author can also
+  write it with tactics, as a law without conditions whose conclusion is never true:
+  `law absurd(n): n = n + 1`. Without a proof it is a warning, even in strict mode, because
+  nothing in a program can show that some data exists. Hypotheses that hold only when an
+  `input` is empty give a warning, when the search can prove it.
 - **Recursion over facts is rejected**, for example reachability in a graph: the
   data may contain a cycle. Tabling is the likely answer.
 - **Recursion with a term of the same size** is rejected, even when the next call

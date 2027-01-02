@@ -14,3 +14,4 @@ law food_is_cheap(p):
   tax({ kind: Food, price: p }) <= tax({ kind: Other, price: p })
 proof
   compute
+  arith

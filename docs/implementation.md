@@ -133,11 +133,11 @@ check and messages, every case of `tests/cases` gives the same answer unless mar
 - `types`: a condition only uses what is on its left, and calls nothing.
 - `cond` already does the rest. A result adds its condition to each case.
 - `verify`: for each case, do the conditions imply the type of the result? This is
-  one more statement for the search, and `eval` looks for a counterexample.
+  one more statement for the search.
 - An empty type is an error when the search proves it.
 
 **Done when** `Percent`, `Sale`, `sale` and `paid` work, with `discount` limited to a
-`Percent`; `{ price: 1, rebate: 5 }` is refused as a `Sale`; and `paid` is refuted
+`Percent`; `{ price: 1, rebate: 5 }` is refused as a `Sale`; and `paid` is not proved
 when the `where` of `Sale` is removed.
 
 ## Step 4. Choices

@@ -32,7 +32,7 @@ contexts:
   proof:
     - match: '(?={{declaration}})'
       pop: true
-    - match: '(?:^\s*|(?<=proof )|(?<=: ))(induction|cases|split|use|have|compute|auto)\b'
+    - match: '(?:^\s*|(?<=proof )|(?<=: ))(induction|cases|split|use|have|compute|exact|absurd|arith|auto)\b'
       captures:
         1: keyword.control.tactic.herbrand
     - match: '\?'

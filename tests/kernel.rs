@@ -3,7 +3,7 @@
 
 use herbrand::analyse;
 use herbrand::core::*;
-use herbrand::kernel::arith::{Part, Poly, Used, times};
+use herbrand::kernel::arith::{Cases, Certificate, Part, Poly, Split, Used, times};
 use herbrand::kernel::{Evidence, Kernel, Measure, Proof, Sequent, Source, Step};
 use herbrand::search;
 use herbrand::verify::Mode;
@@ -117,7 +117,10 @@ fn certificates_are_checked() {
         "law bad(x, y): x <= y, y <= x + 3 -> x = y\nlaw good(x, y): x <= y, y <= x -> x = y",
     );
     let exact = |a, b| {
-        end(Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![a, b])] })
+        end(Step::Exact {
+            witness: vec![],
+            evidence: vec![Evidence::Arithmetic(vec![vec![a].into(), vec![b].into()])],
+        })
     };
     let first = vec![times(Used::Hyp(1), 1), times(Used::Assumed, 1)];
     let second = vec![times(Used::Hyp(0), 1), times(Used::Assumed, 1)];
@@ -127,13 +130,16 @@ fn certificates_are_checked() {
     let negative = vec![times(Used::Hyp(0), -1), times(Used::Assumed, 1)];
     refuse(&mut k, &laws[1], exact(negative, second.clone()), "does not prove");
     // Both sides of an equality are needed.
-    let half = Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(vec![first])] };
+    let half = Step::Exact {
+        witness: vec![],
+        evidence: vec![Evidence::Arithmetic(vec![vec![first].into()])],
+    };
     refuse(&mut k, &laws[1], end(half), "does not prove");
-    refuse(&mut k, &laws[1], end(Step::Absurd(vec![])), "certificate is wrong");
+    refuse(&mut k, &laws[1], end(Step::Absurd(vec![].into())), "certificate is wrong");
     refuse(
         &mut k,
         &laws[1],
-        end(Step::Absurd(vec![times(Used::Hyp(9), 1)])),
+        end(Step::Absurd(vec![vec![times(Used::Hyp(9), 1)]].into())),
         "certificate is wrong",
     );
     let overflow = vec![
@@ -141,7 +147,7 @@ fn certificates_are_checked() {
         times(Used::Hyp(1), i128::MAX),
         times(Used::Assumed, i128::MAX),
     ];
-    refuse(&mut k, &laws[1], end(Step::Absurd(overflow)), "certificate is wrong");
+    refuse(&mut k, &laws[1], end(Step::Absurd(vec![overflow].into())), "certificate is wrong");
 }
 
 #[test]
@@ -187,7 +193,7 @@ rule sum(n: Nat): Nat
 /// Each hypothesis with its coefficient, and the opposite of the goal.
 fn sum(parts: &[(usize, i128)]) -> Evidence {
     let hyps = parts.iter().map(|(h, k)| times(Used::Hyp(*h), *k));
-    Evidence::Arithmetic(vec![hyps.chain([times(Used::Assumed, 1)]).collect()])
+    Evidence::Arithmetic(vec![vec![hyps.chain([times(Used::Assumed, 1)]).collect()].into()])
 }
 
 fn minus(a: Term, n: i128) -> Expr {
@@ -258,7 +264,7 @@ fn induction_only_on_derivations_inside() {
     let zero =
         Step::Use { source: Source::Clause("even".into(), 0), instance: vec![], evidence: vec![] };
     for sign in [1, -1] {
-        let absurd = end(Step::Absurd(vec![times(Used::Hyp(3), sign)]));
+        let absurd = end(Step::Absurd(vec![vec![times(Used::Hyp(3), sign)]].into()));
         let made = then(use_it(Term::Int(0), 2), vec![absurd]);
         refuse(&mut k, &laws[0], start(then(zero.clone(), vec![made])), "strictly smaller");
     }
@@ -318,7 +324,10 @@ law good(x, y): stock(x), stock(y) -> x * y >= 0
 law square(x, y): x = y + 1 -> x * x = x * y + x",
     );
     let exact = |cs: Vec<Vec<Part>>| {
-        end(Step::Exact { witness: vec![], evidence: vec![Evidence::Arithmetic(cs)] })
+        end(Step::Exact {
+            witness: vec![],
+            evidence: vec![Evidence::Arithmetic(cs.into_iter().map(|c| vec![c].into()).collect())],
+        })
     };
     let part = |product: &[usize], by: Poly| Part {
         product: product.iter().map(|i| Used::Hyp(*i)).collect(),
@@ -342,11 +351,16 @@ law square(x, y): x = y + 1 -> x * x = x * y + x",
         refuse(&mut k, &laws[1], proof, "does not prove");
     }
     // The empty product would be `-1 <= 0`, or worse with another sign.
-    refuse(&mut k, &laws[1], end(Step::Absurd(vec![part(&[], one())])), "certificate is wrong");
     refuse(
         &mut k,
         &laws[1],
-        end(Step::Absurd(vec![part(&[], Poly::constant(-1))])),
+        end(Step::Absurd(vec![vec![part(&[], one())]].into())),
+        "certificate is wrong",
+    );
+    refuse(
+        &mut k,
+        &laws[1],
+        end(Step::Absurd(vec![vec![part(&[], Poly::constant(-1))]].into())),
         "certificate is wrong",
     );
     // An equality can be multiplied by an unknown, with either sign. Here
@@ -358,4 +372,82 @@ law square(x, y): x = y + 1 -> x * x = x * y + x",
     let results = [both, swapped]
         .map(|cs| k.clone().prove("square", laws[2].statement.clone(), &exact(cs)).is_ok());
     assert_eq!(results.iter().filter(|ok| **ok).count(), 1);
+}
+
+#[test]
+fn rounding_is_checked() {
+    let (mut k, laws) = setup(
+        "law bad(x): 2 * x >= 1, x <= 1 -> 1 = 2
+law good(x): 2 * x >= 1, x <= 0 -> 1 = 2
+law parity(x): 2 * x = 1 -> 1 = 2
+law even(x): 2 * x = 2 -> 1 = 2",
+    );
+    let hyp = |i, by| times(Used::Hyp(i), by);
+    let line = |i, by| times(Used::Line(i), by);
+    let wrong = "certificate is wrong";
+    let rounded = vec![vec![hyp(0, 1)], vec![line(0, 1), hyp(1, 1)]];
+    let absurd = |lines: &Vec<Vec<Part>>| end(Step::Absurd(lines.clone().into()));
+    k.prove("good", laws[1].statement.clone(), &absurd(&rounded)).unwrap();
+    refuse(&mut k, &laws[0], absurd(&rounded), wrong);
+    // A rounded inequality is still an inequality.
+    refuse(&mut k, &laws[1], absurd(&vec![vec![hyp(0, 1)], vec![line(0, -1), hyp(1, 1)]]), wrong);
+    // A line uses only those before it, and the last one is what counts.
+    for lines in [
+        vec![vec![line(0, 1)]],
+        vec![vec![line(1, 1)], vec![hyp(0, 1)]],
+        vec![rounded[0].clone(), rounded[1].clone(), vec![hyp(0, 1)]],
+        vec![vec![]],
+    ] {
+        refuse(&mut k, &laws[1], absurd(&lines), wrong);
+    }
+    for by in [1, -1, 3] {
+        k.prove("parity", laws[2].statement.clone(), &absurd(&vec![vec![hyp(0, by)]])).unwrap();
+        refuse(&mut k, &laws[3], absurd(&vec![vec![hyp(0, by)]]), wrong);
+    }
+}
+
+#[test]
+fn cases_and_squares_are_checked() {
+    let (mut k, laws) = setup(
+        "law bad(x): x != 0, x >= 0 -> 1 = 2
+law good(x): x != 0, x >= 0, x <= 0 -> 1 = 2
+law square(x): x * x < 0, x = 3 -> 1 = 2
+law cube(x): x * x * x < 0, x = -1 -> 1 = 2",
+    );
+    let wrong = "certificate is wrong";
+    let hyp = |i| times(Used::Hyp(i), 1);
+    let line = |i| times(Used::Line(i), 1);
+    let close = |h| Certificate::from(vec![vec![line(0), hyp(h)]]);
+    let cases = |split, low, high| {
+        let cases = Some(Box::new(Cases { split, low, high }));
+        end(Step::Absurd(Certificate { lines: vec![], cases }))
+    };
+    let x = || Poly::monomial(&vec![0]);
+    let unequal = |i| Split::Unequal(Used::Hyp(i));
+    let good = cases(unequal(0), close(1), close(2));
+    k.prove("good", laws[1].statement.clone(), &good).unwrap();
+    // Each side needs its own reason, and only `!=` has two sides.
+    let none = Certificate::default;
+    for (split, low, high) in [
+        (unequal(0), close(1), close(1)),
+        (unequal(0), close(2), close(1)),
+        (unequal(0), close(1), none()),
+        (unequal(0), none(), close(2)),
+        (unequal(1), close(1), close(2)),
+        (unequal(9), close(1), close(2)),
+        (Split::Unequal(Used::Line(0)), close(1), close(2)),
+        // `x <= 0` or `x >= 1`: the first one is possible.
+        (Split::Integer(x()), close(1), close(2)),
+    ] {
+        refuse(&mut k, &laws[1], cases(split, low, high), wrong);
+    }
+    refuse(&mut k, &laws[0], cases(unequal(0), close(1), close(1)), wrong);
+    // What one side supposes is not known on the other, nor after.
+    let inner = Certificate { lines: vec![], cases: None };
+    refuse(&mut k, &laws[1], cases(unequal(0), close(1), inner), wrong);
+    // A square is not negative. Its opposite, or a cube, can be.
+    let with_square = |by| vec![vec![hyp(0), times(Used::Square(x()), by)]].into();
+    k.prove("square", laws[2].statement.clone(), &end(Step::Absurd(with_square(1)))).unwrap();
+    refuse(&mut k, &laws[2], end(Step::Absurd(with_square(-1))), wrong);
+    refuse(&mut k, &laws[3], end(Step::Absurd(with_square(1))), wrong);
 }

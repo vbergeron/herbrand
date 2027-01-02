@@ -38,41 +38,61 @@ proof
   induction even(n)
   | zero:
     split even(1)
-    cases even(1)
+    | yes:
+      cases even(1)
+      arith
+    | no: exact
   | next:
     use alternate(n - 2)
     split even(n + 1)
-    cases even(n + 1)
+    | yes:
+      cases even(n + 1)
+      | zero: arith
+      | next: absurd
+    | no: exact
 
 # The search does not find this one.
 === proved
 law difference(a, b): even(a), even(a + b), b >= 0 -> even(b)
 proof
   induction even(a)
+  | zero: exact
   | next:
     cases even(a + b)
-    use difference(a - 2, b)
+    | zero: arith
+    | next:
+      use difference(a - 2, b)
+      exact
 
 === proved
 law shipping_bounded(t): shipping(t) <= 5
 proof
   split t >= 50
-  | yes: compute
-  | no: compute
+  | yes:
+    compute
+    exact
+  | no:
+    compute
+    exact
 
 === proved
 law by_the_rule(t): shipping(t) <= 5
 proof
   cases shipping(t)
+  | free: exact
+  | paid: exact
 
 === proved
 law total_concat(a, b): total(a ++ b) = total(a) + total(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [x, ..r]:
     use total_concat(r, b)
     compute
+    arith
 
 # On an integer there is no branch: the hypothesis is about all the smaller ones.
 === proved
@@ -80,16 +100,22 @@ law gauss(n): 2 * sum(n) = n * n + n
 proof
   induction n
   split n = 0
-  | yes: compute
+  | yes:
+    compute
+    exact
   | no:
+    have n >= 1
     use gauss(n - 1)
     compute
+    arith
 
 === proved
 law trans(a, b, c): prefix(a, b), prefix(b, c) -> prefix(a, c)
 proof
   induction a
-  | []: use prefix.none([], c)
+  | []:
+    use prefix.none([], c)
+    exact
   | [x, ..r]:
     cases prefix([x, ..r], b)
     | next with b = s:
@@ -97,12 +123,15 @@ proof
       | next with b = t:
         use trans(r, s, t)
         use prefix.next([x, ..r], [x, ..t])
+        exact
 
 === unproved: the case `next` has a variable `b`, already used
 law trans(a, b, c): prefix(a, b), prefix(b, c) -> prefix(a, c)
 proof
   induction a
-  | []: use prefix.none([], c)
+  | []:
+    use prefix.none([], c)
+    exact
   | [x, ..r]:
     cases prefix([x, ..r], b)
     auto
@@ -110,45 +139,59 @@ proof
 === proved
 law two_more(n): even(n) -> even(n + 2)
 proof
+  have n + 2 >= 2
   use even.next(n + 2)
+  exact
 
 # A case of a rule, with the condition that it needs.
 === proved
 law ten(c): client(c, Vip) -> discount(c) = 10
 proof
   use discount.vip(c)
+  exact
 
 === proved
 law one_line(q, p): q >= 1, p >= 0 -> total([{ qty: q, price: p }]) >= p
 proof
   compute
+  arith
 
 === proved
 law sixteen(a, b, c, d): a >= 2, b >= 2, c >= 2, d >= 2 -> a * b * c * d >= 16
 proof
   have a * b >= 4
+  arith
 
 # A law about the fields of a record, used on a whole record.
 === proved
 law of_line(l): total([l]) = l.qty * l.price
 proof
   compute
+  exact
 law of_vip(l): l.qty = 2 -> total([l]) = 2 * l.price
 proof
   use of_line(l)
+  exact
 
 === proved
 law known(s): rate(s) <= 20
 proof
   cases s
-  | Vip: compute
-  | Standard: compute
-  | Other: compute
+  | Vip:
+    compute
+    exact
+  | Standard:
+    compute
+    exact
+  | Other:
+    compute
+    exact
 
 === proved
 law inside(t): weight(t) = t.size
 proof
   compute
+  exact
 
 # --- Without a proof ---
 
@@ -173,7 +216,9 @@ proof ?
 law l(t): shipping(t) <= 5
 proof
   split t >= 50
-  | yes: compute
+  | yes:
+    compute
+    exact
 
 === unproved: this branch is not finished
 law l(n): even(n) -> even(n + 2)
@@ -188,14 +233,19 @@ proof
   induction even(n)
   | zero:
     split even(1)
-    cases even(1)
+    | yes:
+      cases even(1)
+      arith
+    | no: exact
   | next: use alternate(n)
 
 === unproved: `[x, ..r]` is not a part of `[x, ..r]`
 law l(a, b): total(a ++ b) = total(a) + total(b)
 proof
   induction a
-  | []: compute
+  | []:
+    compute
+    exact
   | [x, ..r]: use l([x, ..r], b)
 
 === unproved: at least 0 and less than `n`
@@ -272,7 +322,9 @@ law l(n): even(n) -> even(n + 2)
 proof
   split n = 0
   | yes: induction n
-  | no: use even.next(n + 2)
+  | no:
+    use even.next(n + 2)
+    exact
 
 === unproved: not a premise of the law
 law l(n): even(n) -> even(n + 2)
@@ -313,19 +365,28 @@ proof
   | zero:
     use even.zero(0)
     use even.next(2)
-  | next: use even.next(n + 2)
+    exact
+  | next:
+    use even.next(n + 2)
+    exact
   | last: compute
 
 === unproved: the branch `next` is written twice
 law l(n): even(n) -> even(n + 2)
 proof
   split n = 7
-  | yes: use even.next(9)
+  | yes:
+    use even.next(9)
+    exact
   | no:
     cases even(n)
-    | zero: use even.next(2)
-    | next: use even.next(n + 2)
-    | next: use even.next(n + 2)
+    | zero:
+      use even.next(2)
+      exact
+    | next:
+      use even.next(n + 2)
+      exact
+    | next: exact
 
 === unproved: the name `b` is taken
 law l(a, b): total(a ++ b) = total(a) + total(b)
@@ -345,14 +406,102 @@ proof
 === unproved: nothing is left to prove here
 law l(n): n >= 3 -> n >= 2
 proof
-  split n = 4
+  arith
+  compute
 
-=== unproved: the branch `no` closes by itself
+=== unproved: the case `zero` is impossible here
+law l(n): even(n + 1) -> not even(1)
+proof
+  split even(1)
+  | no: exact
+  | yes:
+    cases even(1)
+    | zero: absurd
+    | next: arith
+
+# --- Nothing closes without being written ---
+
+=== unproved: the branch `no` is missing
 law l(t): t >= 10 -> shipping(t) <= 5
 proof
   split t >= 5
   | yes: auto
-  | no: auto
+
+=== unproved: this branch is not finished
+law l(t): t >= 10 -> t >= 10
+proof
+  have t >= 9
+
+=== unproved: this branch is not finished
+law l(n): even(n) -> even(n + 2)
+proof
+  use even.next(n + 2)
+
+# A condition of `use` is not looked for either.
+=== unproved: `shipping.free` needs `t >= 50`
+law l(t): t >= 60 -> shipping(t) = 0
+proof
+  use shipping.free(t)
+  exact
+
+=== proved
+law l(t): t >= 60 -> shipping(t) = 0
+proof
+  have t >= 50
+  use shipping.free(t)
+  exact
+
+# Each of these three closes only what it says.
+=== unproved: `exact` does not close this branch
+law l(n): n >= 3 -> n >= 2
+proof
+  exact
+
+=== unproved: `exact` does not close this branch
+law l(n): n = 3, n = 4 -> n = 5
+proof
+  exact
+
+=== unproved: `absurd` does not close this branch
+law l(n): n >= 3, n < 2 -> n = 7
+proof
+  absurd
+
+=== unproved: `arith` does not close this branch
+law l(n): even(n), not even(n) -> n = 7
+proof
+  arith
+
+=== false: the law l is false
+law l(n): n >= 3 -> n >= 4
+proof
+  arith
+
+# The value of `x` contains `x`: it is not a name to replace.
+=== proved
+law l(x, y): x + x * y = 3, y = 2 -> x = 1
+proof
+  arith
+
+# The same product, with names given in another order.
+=== proved
+rule twice(x: Int): Int
+| only: twice(x) = 2 * x
+law l(x, y): total([{ qty: twice(x), price: y }]) = 2 * total([{ qty: x, price: y }])
+proof
+  compute
+  arith
+
+=== proved
+law first(n): n != 0, n = 0 -> n = 7
+proof
+  absurd
+law second(n): n >= 0, n != 0 -> n >= 1
+proof
+  arith
+law third(s): s = Vip, s = Other -> s = Standard
+proof
+  absurd
 
 # --- Form ---
 
@@ -392,3 +541,161 @@ law l(t): t = 1
 proof
   split t = 1
   | [1, ..r]: auto
+
+# --- Integers are not fractions ---
+
+=== proved
+law parity(x): 2 * x != 1
+proof
+  arith
+law half(x): 2 * x >= 1 -> x >= 1
+proof
+  arith
+law half_below(x): 2 * x <= -1 -> x <= -1
+proof
+  arith
+# Each fact can be rounded only after the two are added.
+law together(x, y): x + y = 2 * y + 1, x + y = 2 * x - 2 -> 1 = 2
+proof
+  arith
+law thirds(x, y): 3 * x + 6 * y != 4
+proof
+  arith
+law between(x, y): 4 * x - 2 * y > 0, 4 * x - 2 * y < 2 -> 1 = 2
+proof
+  arith
+law even_and_odd(x, y, z): y = 2 * x, y = 2 * z + 1 -> 1 = 2
+proof
+  arith
+law coins(x, y): x >= 0, y >= 0, 3 * x + 5 * y = 7 -> 1 = 2
+proof
+  arith
+
+=== false: the law l is false
+law l(x): 2 * x >= -1 -> x >= 1
+proof
+  arith
+
+=== false: the law l is false
+law l(x): 2 * x <= 1 -> x <= -1
+proof
+  arith
+
+=== false: the law l is false
+law l(x): 2 * x != 2
+proof
+  arith
+
+=== false: the law l is false
+law l(x, y): x >= 0, y >= 0, 3 * x + 5 * y = 8 -> 1 = 2
+proof
+  arith
+
+# --- Cases, squares and products that `arith` finds alone ---
+
+=== proved
+law pugh(x, y): 27 <= 11 * x + 13 * y, 11 * x + 13 * y <= 45, 0 - 10 <= 7 * x - 9 * y, 7 * x - 9 * y <= 4 -> 1 = 2
+proof
+  arith
+law not_zero(x): x != 0, x >= 0 -> x >= 1
+proof
+  arith
+law only_two(x): x >= 0, x <= 2, x != 1, x != 0 -> x = 2
+proof
+  arith
+law apart(x, y): x != y, x + 1 > y, y + 1 > x -> 1 = 2
+proof
+  arith
+law coins(x, y): 3 * x + 5 * y = 4, x >= 0, y >= 0 -> 1 = 2
+proof
+  arith
+
+=== proved
+law square(n): n * n >= 0
+proof
+  arith
+law at_least(n): n * n >= n
+proof
+  arith
+law twice(a, b): a * a + b * b >= 2 * a * b
+proof
+  arith
+law area(a, b): a >= 2, b >= 3 -> a * b >= 6
+proof
+  arith
+law zero(n): n * n <= 0 -> n = 0
+proof
+  arith
+law not_zero(a): a != 0 -> a * a >= 1
+proof
+  arith
+law inside(a, c): c * a * c > 0, a <= 0 -> 1 = 2
+proof
+  arith
+law round_first(a): 2 * a < 0 -> a * a * a <= 0 - a * a
+proof
+  arith
+law sign(a, b): a * b > 0, a > 0 -> b > 0
+proof
+  arith
+# A fact multiplied by the square of `2 * a + 1`.
+law flat(a, b): b >= 0, b <= 0, b * b - 3 * a * b > 2 -> 1 = 2
+proof
+  arith
+# A fact multiplied by an equality that is already multiplied by an unknown.
+law factor(a, b, c): c <= 0 - 1, c + 2 * c * b - 2 * a * b <= c * b, 3 * c * a * b = 2 * a * a - c - a * c + 2, b * a + 3 * a = 0 -> 1 = 2
+proof
+  arith
+# The least value of `a * a - 3 * a` is -2, by the square of `2 * a - 3`.
+law least(a): a * a + 3 > 3 * a
+proof
+  arith
+law between(a, b): a >= 0, b >= 0, a < b -> a * a < b * b
+proof
+  arith
+
+# False for `x = 1, y = 2`, which the random search of the tests does not meet.
+=== unproved: `arith` does not close this branch
+law l(x, y): 27 <= 11 * x + 13 * y, 11 * x + 13 * y <= 45, 0 - 11 <= 7 * x - 9 * y, 7 * x - 9 * y <= 4 -> 1 = 2
+proof
+  arith
+
+=== false: the law l is false
+law l(x): x >= 0, x <= 2, x != 1 -> x = 2
+proof
+  arith
+
+=== false: the law l is false
+law l(n): n * n > n
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a * a + b * b >= 2 * a * b + 1
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a >= 2, b >= 3 -> a * b >= 7
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a <= 2, b <= 3 -> a * b <= 6
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a * b > 0 -> b > 0
+proof
+  arith
+
+=== false: the law l is false
+law l(a, b): a < b -> a * a < b * b
+proof
+  arith
+
+=== false: the law l is false
+law l(a): a != 0 -> a * a >= 2
+proof
+  arith

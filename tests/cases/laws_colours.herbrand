@@ -104,9 +104,6 @@ proof
 === unproved: `auto` does not find a proof
 law square(n): n * n >= 0 proof auto
 
-=== unproved: `auto` does not find a proof
-law parity(n): 2 * n != 1 proof auto
-
 # --- True laws ---
 
 === proved

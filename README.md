@@ -25,6 +25,7 @@ law vip_gets_ten(c):
   client(c, Vip) -> discount(c) = 10
 proof
   use discount.vip(c)
+  exact
 ```
 
 ## Why
@@ -58,6 +59,9 @@ t? >= 50
 
 `check` needs only Rust. `query` also needs SWI-Prolog. `emit` prints the Prolog
 program, to load in your own.
+
+[examples/air](examples/air/README.md) is larger: the rights of air passengers in Europe, with its
+laws, its data, and what the Court of Justice decided.
 
 Agents start with [AGENTS.md](AGENTS.md). `./setup.sh` says which tools are missing.
 

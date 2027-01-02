@@ -56,6 +56,7 @@ law one(n): n * n >= 0 -> n * n > -1 proof auto
 law two(n): n * n > -5, shipping(n) = 5 -> n * n + 5 >= shipping(n)
 proof
   split n >= 50
+  | yes: auto
   | no: auto
 law three(n): shipping(n) >= 0 proof auto",
     );
@@ -103,17 +104,17 @@ fn what_is_not_proved_is_a_warning_or_an_error() {
         assert_eq!(outcome(unproved, Mode::Normal), (0, 1), "{unproved}");
         assert_eq!(outcome(unproved, Mode::Strict), (1, 0), "{unproved}");
     }
+    // False ones are not proved either. Nothing more is said about them.
     for refuted in [
         "law l(n): n > 0",
         "law l(n): n > 0 proof auto",
-        "admit law l(n): n > 0",
         "rule f(n: Int): Int\n| only: n > 0 -> f(n) = 1",
         "rule f(n: Int): Int?\n| one: f(_) = 1\n| two: n > 0 -> f(n) = 2",
     ] {
         // The program itself is well formed: only the proof fails.
         herbrand::analyse(refuted).expect(refuted);
-        assert_eq!(outcome(refuted, Mode::Normal), (1, 0), "{refuted}");
-        assert!(outcome(refuted, Mode::Strict).0 >= 1, "{refuted}");
+        assert_eq!(outcome(refuted, Mode::Normal), (0, 1), "{refuted}");
+        assert_eq!(outcome(refuted, Mode::Strict), (1, 0), "{refuted}");
     }
     let admitted = "admit law square(n): n * n >= 0";
     assert_eq!(outcome(admitted, Mode::Normal), (0, 0));
@@ -142,20 +143,40 @@ law independent(n): f(n) = 1 -> n * n >= 0 proof auto",
     assert_eq!(names, ["f, one result", "independent"]);
 }
 
-/// Asking questions is allowed when a law is false, not when a rule is.
+/// A false law must not prove the next one.
 #[test]
-fn a_query_needs_well_defined_rules_only() {
-    let rule = "rule f(n: Int): Int\n| only: f(n) = n\n";
-    for law in ["law l(n): f(n) > 0", "admit law l(n): f(n) > 0"] {
-        let source = format!("{rule}{law}\nlaw next(n): f(n) >= 1 proof auto");
-        let report = herbrand::check(&source, Mode::Explore).unwrap();
-        assert_eq!(report.warnings.len(), 2);
-        // A false law must not prove the next one, admitted or not.
-        assert!(report.laws.iter().all(|l| l.status == Status::Refuted));
-        assert!(herbrand::check(&source, Mode::Normal).is_err());
-    }
-    let two = "rule f(n: Int): Int?\n| one: f(_) = 1\n| two: n > 0 -> f(n) = 2";
-    assert_eq!(outcome(two, Mode::Explore), (1, 0));
+fn a_false_law_proves_nothing() {
+    let source = "rule f(n: Int): Int
+| only: f(n) = n
+law l(n): f(n) > 0
+law next(n): f(n) >= 1 proof auto";
+    let report = herbrand::check(source, Mode::Normal).unwrap();
+    assert!(report.laws.iter().all(|l| l.status == Status::Unproved));
+    // An admitted one does, and it is said.
+    let report = herbrand::check(&source.replace("law l", "admit law l"), Mode::Normal).unwrap();
+    assert_eq!(report.laws[1].status, Status::Proved(["l".to_string()].into()));
+}
+
+#[test]
+fn the_environment_contains_what_a_proof_can_use() {
+    let source = "input i(x: Int)
+input j(x: Int)
+given small(x): i(x) -> x <= 3
+given other(x): j(x) -> x <= 3
+rule f(x: Int): Int
+| only: f(x) = x
+law first(x): f(x) = x
+proof auto
+law later(x): f(x) = x
+proof auto";
+    let found = herbrand::source::environment(source, "i(x)\nf(x) = 2", &|l| l == "first");
+    let expected = [
+        "input i(x: Int)",
+        "given small(x): i(x) -> x <= 3",
+        "rule f(x: Int): Int\n| only: f(x) = x",
+        "law first(x): f(x) = x",
+    ];
+    assert_eq!(found, expected);
 }
 
 #[test]

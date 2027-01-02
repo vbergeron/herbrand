@@ -1,6 +1,6 @@
 $ herbrand check admitted-false.herbrand
-error: the admitted law growing is false: n = 1
- --> admitted-false.herbrand:4:11
-  |
-4 | admit law growing(n):
-  |           ^^^^^^^
+ADMITTED  growing (no proof)
+ok
+
+$ herbrand query admitted-false.herbrand 'square(1) = r?'
+r? = 1

@@ -1,7 +1,19 @@
 $ herbrand check overlap.herbrand
-error: `shipping` gives two results, 0 and 5, for t = 50
+warning: cannot prove that `shipping` gives at most one result
  --> overlap.herbrand:1:6
   |
 1 | rule shipping(t: Nat): Nat
   |      ^^^^^^^^
   help: make the cases exclude each other, or state a `given` about the inputs
+
+stuck, knowing
+    _4 >= 0
+    5 >= 0
+    shipping(_4) = 5
+    shipping(_4) = 0
+    _4 <= 50
+    _4 >= 50
+when looking for
+    5 = 0
+
+ok, with 1 warning

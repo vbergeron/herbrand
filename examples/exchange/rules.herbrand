@@ -1,0 +1,284 @@
+# An exchange: orders wait in a book, and meet by price, then by time.
+# Prices and quantities are natural numbers: ticks and lots.
+
+symbol Order
+symbol Stock
+
+type Side = Buy | Sell
+# An order that waits, and a part of it that was executed.
+type Quote = { order: Order, price: Nat, qty: Nat }
+
+# The best quote comes first: the lowest price to buy from, the highest to sell to.
+input book(of: Stock, side: Side, quotes: [Quote])
+input execution(order: Order, stock: Stock, side: Side, limit: Nat, qty: Nat, trades: [Quote])
+
+given one_book(s, d, a, b): book(s, d, a), book(s, d, b) -> a = b
+
+# ## Meeting
+
+rule opposite(s: Side): Side
+| buy:  opposite(Buy) = Sell
+| sell: opposite(Sell) = Buy
+
+# An order of this side, with this limit, accepts this price.
+rule accepts(s: Side, limit: Nat, price: Nat)
+| buy:  price <= limit -> accepts(Buy, limit, price)
+| sell: price >= limit -> accepts(Sell, limit, price)
+
+# What an order that arrives takes from the other side.
+rule trades(s: Side, limit: Nat, n: Nat, b: [Quote]): [Quote]
+| empty:  trades(_, _, _, []) = []
+| done:   trades(_, _, 0, [_, .._]) = []
+| apart:  n > 0, not accepts(s, limit, q.price) -> trades(s, limit, n, [q, .._]) = []
+| part:   n > 0, accepts(s, limit, q.price), n < q.qty
+          -> trades(s, limit, n, [q, .._]) = [{ order: q.order, price: q.price, qty: n }]
+| whole:  n > 0, accepts(s, limit, q.price), n >= q.qty
+          -> trades(s, limit, n, [q, ..b]) = [q, ..trades(s, limit, n - q.qty, b)]
+
+# What it leaves there.
+rule left(s: Side, limit: Nat, n: Nat, b: [Quote]): [Quote]
+| empty:  left(_, _, _, []) = []
+| done:   left(_, _, 0, [q, ..b]) = [q, ..b]
+| apart:  n > 0, not accepts(s, limit, q.price) -> left(s, limit, n, [q, ..b]) = [q, ..b]
+| part:   n > 0, accepts(s, limit, q.price), n < q.qty
+          -> left(s, limit, n, [q, ..b]) = [{ order: q.order, price: q.price, qty: q.qty - n }, ..b]
+| whole:  n > 0, accepts(s, limit, q.price), n >= q.qty
+          -> left(s, limit, n, [q, ..b]) = left(s, limit, n - q.qty, b)
+
+# ## Waiting
+
+# After the quotes as good as this one, which came first.
+rule insert(s: Side, q: Quote, b: [Quote]): [Quote]
+| empty:  insert(_, q, []) = [q]
+| before: not accepts(opposite(s), q.price, h.price) -> insert(s, q, [h, ..b]) = [q, h, ..b]
+| after:  accepts(opposite(s), q.price, h.price) -> insert(s, q, [h, ..b]) = [h, ..insert(s, q, b)]
+
+# ## Measures
+
+rule volume(b: [Quote]): Nat
+| none: volume([]) = 0
+| some: volume([q, ..b]) = q.qty + volume(b)
+
+rule value(b: [Quote]): Nat
+| none: value([]) = 0
+| some: value([q, ..b]) = q.qty * q.price + value(b)
+
+# The first quote is not better than this price.
+rule behind(s: Side, price: Nat, b: [Quote])
+| none: behind(_, _, [])
+| some: accepts(opposite(s), q.price, price) -> behind(s, price, [q, .._])
+
+rule sorted(s: Side, b: [Quote])
+| none: sorted(_, [])
+| some: behind(s, q.price, b), sorted(s, b) -> sorted(s, [q, ..b])
+
+# ## The day
+
+# Three cases, because an effect that changes nothing is an error.
+action submit(o: Order, s: Stock, d: Side, limit: Nat, n: Nat)
+| records: n > 0, book(s, opposite(d), b)
+           -> + execution(o, s, d, limit, n, trades(d, limit, n, b))
+| takes:   book(s, opposite(d), b), volume(trades(d, limit, n, b)) > 0
+           -> - book(s, opposite(d), b), + book(s, opposite(d), left(d, limit, n, b))
+| waits:   book(s, opposite(d), b), book(s, d, own), m = n - volume(trades(d, limit, n, b)), m > 0
+           -> - book(s, d, own), + book(s, d, insert(d, { order: o, price: limit, qty: m }, own))
+
+law conserved(s, l, n, b):
+  volume(trades(s, l, n, b)) + volume(left(s, l, n, b)) = volume(b)
+proof
+  induction b
+  | []:
+    compute
+    exact
+  | [q, ..r]:
+    split n = 0
+    | yes:
+      compute
+      exact
+    | no:
+      split accepts(s, l, q.price)
+      | yes:
+        split n < q.qty
+        | yes:
+          compute
+          exact
+        | no:
+          use conserved(s, l, n - q.qty, r)
+          compute
+          exact
+      | no:
+        compute
+        exact
+
+law at_most(s, l, n, b):
+  volume(trades(s, l, n, b)) <= n
+proof auto
+
+law insert_volume(s, q, b):
+  volume(insert(s, q, b)) = q.qty + volume(b)
+proof auto
+
+law never_above_limit(l, n, b):
+  value(trades(Buy, l, n, b)) <= l * volume(trades(Buy, l, n, b))
+proof
+  induction b
+  | []:
+    compute
+    exact
+  | [q, ..r]:
+    split n = 0
+    | yes:
+      compute
+      exact
+    | no:
+      split accepts(Buy, l, q.price)
+      | yes:
+        cases accepts(Buy, l, q.price)
+        split n < q.qty
+        | yes:
+          compute
+          arith
+        | no:
+          use never_above_limit(l, n - q.qty, r)
+          compute
+          arith
+      | no:
+        compute
+        exact
+
+law never_below_limit(l, n, b):
+  value(trades(Sell, l, n, b)) >= l * volume(trades(Sell, l, n, b))
+proof
+  induction b
+  | []:
+    compute
+    exact
+  | [q, ..r]:
+    split n = 0
+    | yes:
+      compute
+      exact
+    | no:
+      split accepts(Sell, l, q.price)
+      | yes:
+        cases accepts(Sell, l, q.price)
+        split n < q.qty
+        | yes:
+          compute
+          arith
+        | no:
+          use never_below_limit(l, n - q.qty, r)
+          compute
+          arith
+      | no:
+        compute
+        exact
+
+# Of two prices, one at least is as good as the other.
+law comparable(s, a, b):
+  a >= 0, b >= 0, not accepts(s, a, b) -> accepts(s, b, a)
+proof auto
+
+law left_sorted(s, l, n, b):
+  sorted(s, b) -> sorted(s, left(opposite(s), l, n, b))
+proof
+  induction b
+  | []:
+    compute
+    exact
+  | [q, ..r]:
+    cases sorted(s, [q, ..r])
+    split n = 0
+    | yes:
+      compute
+      exact
+    | no:
+      split accepts(opposite(s), l, q.price)
+      | yes:
+        split n < q.qty
+        | yes:
+          compute
+          use sorted.some(s, [{ order: q.order, price: q.price, qty: q.qty - n }, ..r])
+          exact
+        | no:
+          use left_sorted(s, l, n - q.qty, r)
+          compute
+          exact
+      | no:
+        compute
+        exact
+
+law behind_insert(s, p, q, b):
+  behind(s, p, b), accepts(opposite(s), q.price, p) -> behind(s, p, insert(s, q, b))
+proof
+  cases b
+  | []:
+    compute
+    use behind.some(s, p, [q])
+    exact
+  | [h, ..r]:
+    cases behind(s, p, [h, ..r])
+    split accepts(opposite(s), q.price, h.price)
+    | yes:
+      compute
+      use behind.some(s, p, [h, ..insert(s, q, r)])
+      exact
+    | no:
+      compute
+      use behind.some(s, p, [q, h, ..r])
+      exact
+
+law insert_sorted(s, q, b):
+  sorted(s, b) -> sorted(s, insert(s, q, b))
+proof
+  induction b
+  | []:
+    compute
+    use behind.none(s, q.price, [])
+    use sorted.some(s, [q])
+    exact
+  | [h, ..r]:
+    cases sorted(s, [h, ..r])
+    split accepts(opposite(s), q.price, h.price)
+    | yes:
+      compute
+      use insert_sorted(s, q, r)
+      use behind_insert(s, h.price, q, r)
+      use sorted.some(s, [h, ..insert(s, q, r)])
+      exact
+    | no:
+      compute
+      use comparable(opposite(s), q.price, h.price)
+      use behind.some(s, q.price, [h, ..r])
+      use sorted.some(s, [q, h, ..r])
+      exact
+
+# After an order, no quote that it accepts is left, unless it got all it wanted.
+rule satisfied(s: Side, limit: Nat, b: [Quote])
+| empty: satisfied(_, _, [])
+| apart: not accepts(s, limit, q.price) -> satisfied(s, limit, [q, .._])
+
+law never_crossed(s, l, n, b):
+  volume(trades(s, l, n, b)) < n -> satisfied(s, l, left(s, l, n, b))
+proof
+  induction b
+  | []:
+    compute
+    use satisfied.empty(s, l, [])
+    exact
+  | [q, ..r]:
+    split accepts(s, l, q.price)
+    | yes:
+      split n < q.qty
+      | yes:
+        compute
+        arith
+      | no:
+        compute
+        have volume(trades(s, l, n - q.qty, r)) < n - q.qty
+        use never_crossed(s, l, n - q.qty, r)
+        exact
+    | no:
+      compute
+      use satisfied.apart(s, l, [q, ..r])
+      exact

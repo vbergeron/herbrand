@@ -12,26 +12,41 @@ proof
   induction even(n)
   | zero:
     split even(1)
-    cases even(1)
+    | yes:
+      cases even(1)
+      arith
+    | no: exact
   | next:
     use alternate(n - 2)
     split even(n + 1)
-    cases even(n + 1)
+    | yes:
+      cases even(n + 1)
+      | zero: arith
+      | next: absurd
+    | no: exact
 
 law difference(a, b):
   even(a), even(a + b), b >= 0 -> even(b)
 proof
   induction even(a)
+  | zero: exact
   | next:
     cases even(a + b)
-    use difference(a - 2, b)
+    | zero: arith
+    | next:
+      use difference(a - 2, b)
+      exact
 
 law gauss(n):
   2 * sum(n) = n * n + n
 proof
   induction n
   split n = 0
-  | yes: compute
+  | yes:
+    compute
+    exact
   | no:
+    have n >= 1
     use gauss(n - 1)
     compute
+    arith

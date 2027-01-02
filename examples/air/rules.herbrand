@@ -1,0 +1,433 @@
+# The rights of air passengers in Europe: Regulation (EC) No 261/2004, as of its 2004 text.
+# What is modelled, and what is not, is in README.md. Times are in minutes, money in euros.
+
+# ## The world
+
+symbol Airport
+symbol Carrier
+symbol Flight
+symbol Booking
+
+# `Overseas` is a French overseas department: in the Union, but not for a downgrade.
+type Zone = Europe | Overseas | Third
+type Territory = Union | Outside
+type Licence = Community | Foreign
+type Fare = Public | Loyalty | Staff | Free
+
+input airport(id: Airport, zone: Zone)
+input carrier(id: Carrier, licence: Licence)
+input distance(from: Airport, to: Airport, km: Nat)
+
+# From the first departure to the final destination, whatever the connections.
+input booking(id: Booking, by: Carrier, from: Airport, to: Airport, fare: Fare)
+input leg(of: Booking, on: Flight)
+
+given one_zone(a, x, y): airport(a, x), airport(a, y) -> x = y
+given one_licence(c, x, y): carrier(c, x), carrier(c, y) -> x = y
+given one_distance(a, b, m, n): distance(a, b, m), distance(a, b, n) -> m = n
+given one_carrier(k, c, d): booking(k, c, _, _, _), booking(k, d, _, _, _) -> c = d
+given one_origin(k, a, b): booking(k, _, a, _, _), booking(k, _, b, _, _) -> a = b
+given one_destination(k, a, b): booking(k, _, _, a, _), booking(k, _, _, b, _) -> a = b
+given one_fare(k, x, y): booking(k, _, _, _, x), booking(k, _, _, _, y) -> x = y
+
+# ## What happened
+
+type Event = Delayed | Cancelled | Denied
+type Cause = Weather | Airspace | BirdStrike | OutsideStrike | StaffStrike | Technical | Overbooking
+type Boarding = Volunteer | Justified | Refused
+
+input incident(on: Booking, event: Event)
+input cause(of: Booking, cause: Cause)
+# The carrier has shown that it took all reasonable measures.
+input measures(on: Booking)
+# How long before departure the passenger was at the check-in.
+input presented(on: Booking, before: Nat)
+# Delays at departure, and at the final destination when the doors open.
+input times(of: Booking, departure: Nat, arrival: Nat)
+# Days between the announcement of a cancellation and the departure.
+input notice(of: Booking, days: Nat)
+# The new flight leaves `early` minutes before the first one, and arrives `late` minutes after.
+input rerouted(on: Booking, early: Nat, late: Nat)
+input boarding(on: Booking, how: Boarding)
+# The passenger has to wait for one night or more.
+input overnight(on: Booking)
+input helped_abroad(on: Booking)
+input downgraded(on: Booking, price: Nat)
+
+given one_event(k, x, y): incident(k, x), incident(k, y) -> x = y
+given one_cause(k, x, y): cause(k, x), cause(k, y) -> x = y
+given one_presentation(k, m, n): presented(k, m), presented(k, n) -> m = n
+given one_departure(k, m, n): times(k, m, _), times(k, n, _) -> m = n
+given one_arrival(k, m, n): times(k, _, m), times(k, _, n) -> m = n
+given one_notice(k, m, n): notice(k, m), notice(k, n) -> m = n
+given one_early(k, m, n): rerouted(k, m, _), rerouted(k, n, _) -> m = n
+given one_late(k, m, n): rerouted(k, _, m), rerouted(k, _, n) -> m = n
+given one_boarding(k, x, y): boarding(k, x), boarding(k, y) -> x = y
+given one_price(k, m, n): downgraded(k, m), downgraded(k, n) -> m = n
+
+# ## Article 3: who is protected
+
+fact territory(z: Zone): Territory
+| territory(Europe) = Union
+| territory(Overseas) = Union
+| territory(Third) = Outside
+
+rule covered(k: Booking)
+| leaves: booking(k, _, a, _, _), airport(a, x), territory(x) = Union -> covered(k)
+| enters: booking(k, c, a, b, _), airport(a, x), airport(b, y), carrier(c, Community),
+          territory(x) = Outside, territory(y) = Union, not helped_abroad(k) -> covered(k)
+
+rule open_fare(f: Fare)
+| public: open_fare(Public)
+| loyalty: open_fare(Loyalty)
+
+# A passenger learns of a cancellation before going to the airport.
+rule showed_up(k: Booking)
+| present: presented(k, n), n >= 45 -> showed_up(k)
+| useless: incident(k, Cancelled) -> showed_up(k)
+
+rule protected(k: Booking)
+| only: covered(k), booking(k, _, _, _, f), open_fare(f), showed_up(k) -> protected(k)
+
+# ## Article 7: amounts
+
+type Route = Inside | Crossing
+type Band = Short | Medium | Long
+
+rule route(a: Territory, b: Territory): Route
+| inside: route(Union, Union) = Inside
+| from:   route(Outside, _) = Crossing
+| to:     route(Union, Outside) = Crossing
+
+rule band(km: Nat, r: Route): Band
+| short:  km <= 1500 -> band(km, _) = Short
+| inside: km > 1500 -> band(km, Inside) = Medium
+| medium: km > 1500, km <= 3500 -> band(km, Crossing) = Medium
+| long:   km > 3500 -> band(km, Crossing) = Long
+
+rule band_of(k: Booking): Band?
+| only: booking(k, _, a, b, _), airport(a, x), airport(b, y), distance(a, b, km)
+        -> band_of(k) = band(km, route(territory(x), territory(y)))
+
+fact amount(b: Band): Nat
+| amount(Short) = 250
+| amount(Medium) = 400
+| amount(Long) = 600
+
+fact half(b: Band): Nat
+| half(Short) = 125
+| half(Medium) = 200
+| half(Long) = 300
+
+# Article 7(2): a new flight that arrives in this time halves the amount.
+fact soon(b: Band): Nat
+| soon(Short) = 120
+| soon(Medium) = 180
+| soon(Long) = 240
+
+rule rerouted_amount(b: Band, late: Nat): Nat
+| soon:  late <= soon(b) -> rerouted_amount(b, late) = half(b)
+| later: late > soon(b)  -> rerouted_amount(b, late) = amount(b)
+
+# The Court, Sturgeon, C-402/07: a delay of three hours is compensated as a cancellation.
+rule delay_amount(b: Band, late: Nat): Nat
+| small:  late < 180 -> delay_amount(_, late) = 0
+| short:  late >= 180 -> delay_amount(Short, late) = 250
+| medium: late >= 180 -> delay_amount(Medium, late) = 400
+| halved: late >= 180, late < 240 -> delay_amount(Long, late) = 300
+| long:   late >= 240 -> delay_amount(Long, late) = 600
+
+# ## Article 5: cancellation
+
+type Blame = Exempt | Liable
+
+# Airspace: McDonagh, C-12/11. Birds: Pešková, C-315/15. Strike of the staff after a surprise
+# announcement: Krüsemann, C-195/17. Technical problem: Wallentin-Hermann, C-549/07.
+fact blame(c: Cause): Blame
+| blame(Weather) = Exempt
+| blame(Airspace) = Exempt
+| blame(BirdStrike) = Exempt
+| blame(OutsideStrike) = Exempt
+| blame(StaffStrike) = Liable
+| blame(Technical) = Liable
+| blame(Overbooking) = Liable
+
+# Article 5(3). The carrier has to prove both: without data, it is not excused.
+rule excused(k: Booking)
+| only: cause(k, c), blame(c) = Exempt, measures(k) -> excused(k)
+
+type Warning = Early | Middle | Last
+
+rule warning(days: Nat): Warning
+| early:  days >= 14 -> warning(days) = Early
+| middle: days >= 7, days < 14 -> warning(days) = Middle
+| last:   days < 7 -> warning(days) = Last
+
+# Article 5(1)(c): the new flight is close enough to the first one.
+rule close_enough(w: Warning, early: Nat, late: Nat)
+| middle: early <= 120, late < 240 -> close_enough(Middle, early, late)
+| last:   early <= 60, late < 120 -> close_enough(Last, early, late)
+
+rule warned(k: Booking)
+| early: notice(k, d), warning(d) = Early -> warned(k)
+| moved: notice(k, d), rerouted(k, e, l), close_enough(warning(d), e, l) -> warned(k)
+
+# ## What is owed
+
+rule moved(k: Booking)
+| only: rerouted(k, _, _) -> moved(k)
+
+# The amount after a cancellation or a refusal: a good new flight halves it.
+rule full_or_half(k: Booking): Nat?
+| moved: rerouted(k, _, l) -> full_or_half(k) = rerouted_amount(band_of(k), l)
+| stuck: not moved(k) -> full_or_half(k) = amount(band_of(k))
+
+# The reasons to give nothing. Several can hold at once.
+type Reason = NotProtected | TooShort | Excused | Warned | Agreed | GoodReason
+
+rule refusal(k: Booking, why: Reason)
+| scope:     incident(k, _), not protected(k) -> refusal(k, NotProtected)
+| on_time:   incident(k, Delayed), times(k, _, l), l < 180 -> refusal(k, TooShort)
+| delay:     incident(k, Delayed), excused(k) -> refusal(k, Excused)
+| cancelled: incident(k, Cancelled), excused(k) -> refusal(k, Excused)
+| warned:    incident(k, Cancelled), warned(k) -> refusal(k, Warned)
+| volunteer: incident(k, Denied), boarding(k, Volunteer) -> refusal(k, Agreed)
+| justified: incident(k, Denied), boarding(k, Justified) -> refusal(k, GoodReason)
+
+rule refused(k: Booking)
+| only: refusal(k, _) -> refused(k)
+
+# Articles 4(3), 5(1)(c) and 6. Without a result, something is missing in the file.
+rule compensation(k: Booking): Nat?
+| nothing:   refused(k) -> compensation(k) = 0
+| delayed:   incident(k, Delayed), not refused(k), times(k, _, l)
+             -> compensation(k) = delay_amount(band_of(k), l)
+| cancelled: incident(k, Cancelled), not refused(k) -> compensation(k) = full_or_half(k)
+| denied:    incident(k, Denied), not refused(k), boarding(k, Refused)
+             -> compensation(k) = full_or_half(k)
+
+# ## Articles 6 and 9: care
+
+type Service = Meals | Calls | Hotel | Transfer
+
+fact patience(b: Band): Nat
+| patience(Short) = 120
+| patience(Medium) = 180
+| patience(Long) = 240
+
+# What the carrier is not excused from: see the law `care_has_no_excuse`.
+rule waiting(k: Booking)
+| delayed:   incident(k, Delayed), times(k, d, _), d >= patience(band_of(k)) -> waiting(k)
+| cancelled: incident(k, Cancelled) -> waiting(k)
+| denied:    incident(k, Denied), boarding(k, Refused) -> waiting(k)
+
+rule care(k: Booking, s: Service)
+| meals:    protected(k), waiting(k) -> care(k, Meals)
+| calls:    protected(k), waiting(k) -> care(k, Calls)
+| hotel:    protected(k), waiting(k), overnight(k) -> care(k, Hotel)
+| transfer: protected(k), waiting(k), overnight(k) -> care(k, Transfer)
+
+# ## Article 8: the choice of the passenger
+
+type Option = Refund | Rerouting
+
+# Volunteers give up their seat, and not their journey.
+rule stranded(k: Booking)
+| cancelled: incident(k, Cancelled) -> stranded(k)
+| volunteer: boarding(k, Volunteer), incident(k, Denied) -> stranded(k)
+| refused:   boarding(k, Refused), incident(k, Denied) -> stranded(k)
+
+rule choice(k: Booking, o: Option)
+| refund:    protected(k), stranded(k) -> choice(k, Refund)
+| rerouting: protected(k), stranded(k) -> choice(k, Rerouting)
+| late:      protected(k), incident(k, Delayed), times(k, d, _), d >= 300 -> choice(k, Refund)
+
+# ## Article 10: a lower class
+
+# Overseas departments count as far away here, but not in article 7.
+rule seat_band(km: Nat, a: Zone, b: Zone): Band
+| short:    km <= 1500 -> seat_band(km, _, _) = Short
+| europe:   km > 1500 -> seat_band(km, Europe, Europe) = Medium
+| overseas: km > 1500 -> seat_band(km, Overseas, Overseas) = Medium
+| there:    km > 1500 -> seat_band(km, Europe, Overseas) = Long
+| back:     km > 1500 -> seat_band(km, Overseas, Europe) = Long
+| enters:   km > 1500 -> seat_band(km, Third, _) = band(km, Crossing)
+| leaves:   km > 1500, a != Third -> seat_band(km, a, Third) = band(km, Crossing)
+
+fact percent(b: Band): Nat
+| percent(Short) = 30
+| percent(Medium) = 50
+| percent(Long) = 75
+
+# In cents: a percentage of a price in euros is then always exact.
+rule seat_refund(k: Booking): Nat?
+| only: protected(k), downgraded(k, p), booking(k, _, a, b, _), airport(a, x), airport(b, y),
+        distance(a, b, km) -> seat_refund(k) = p * percent(seat_band(km, x, y))
+
+# ## What the staff writes
+
+action cancel_flight(f: Flight, days: Nat, c: Cause)
+| each: leg(k, f), not incident(k, Cancelled)
+        -> + incident(k, Cancelled), + notice(k, days), + cause(k, c)
+
+action delay_flight(f: Flight, departure: Nat, arrival: Nat, c: Cause)
+| each: leg(k, f) -> + incident(k, Delayed), + times(k, departure, arrival), + cause(k, c)
+
+action reroute(k: Booking, early: Nat, late: Nat)
+| only: stranded(k), not moved(k) -> + rerouted(k, early, late)
+
+action prove_measures(f: Flight)
+| each: leg(k, f), cause(k, c), blame(c) = Exempt -> + measures(k)
+
+# ## What is always true
+
+law amount_grows(a, b, r):
+  a <= b -> amount(band(a, r)) <= amount(band(b, r))
+proof auto
+
+law half_is_half(b):
+  2 * half(b) = amount(b)
+proof auto
+
+law longer_never_less(b, l, m):
+  l <= m -> delay_amount(b, l) <= delay_amount(b, m)
+proof auto
+
+law later_never_less(b, l, m):
+  l <= m -> rerouted_amount(b, l) <= rerouted_amount(b, m)
+proof auto
+
+# A journey inside the Union never gives 600 euros, however long.
+law inside_capped(km):
+  amount(band(km, Inside)) <= 400
+proof auto
+
+law three_hours(b, l):
+  delay_amount(b, l) > 0 -> l >= 180
+proof auto
+
+# A delay never gives more than a new flight as late, except exactly at the limit: the Court
+# says "less than four hours", and article 7(2) "does not exceed". Without this condition, `check`
+# answers that the law is false: three hours for `Medium`, four for `Long`.
+law delay_below_rerouting(b, l):
+  l != soon(b) -> delay_amount(b, l) <= rerouted_amount(b, l)
+proof auto
+
+law two_weeks_are_enough(k, d):
+  notice(k, d), d >= 14 -> warned(k)
+proof auto
+
+# With the same new flight, an earlier warning never helps the passenger less.
+law last_then_middle(e, l):
+  close_enough(Last, e, l) -> close_enough(Middle, e, l)
+proof auto
+
+law delay_range(b, l, n):
+  delay_amount(b, l) = n -> n <= 600
+proof auto
+
+law full_or_half_most(k, n):
+  full_or_half(k) = n -> n <= 600
+proof auto
+
+law full_or_half_least(k, n):
+  full_or_half(k) = n -> n >= 125
+proof auto
+
+law compensation_capped(k, n):
+  compensation(k) = n -> n <= 600
+proof
+  cases compensation(k)
+  | delayed:
+    use delay_range(band_of(k), l, n)
+    exact
+  | cancelled:
+    use full_or_half_most(k, n)
+    exact
+  | denied:
+    use full_or_half_most(k, n)
+    exact
+  | nothing: exact
+
+law only_protected(k, n):
+  incident(k, _), compensation(k) = n, n > 0 -> protected(k)
+proof
+  split protected(k)
+  | yes: exact
+  | no:
+    cases compensation(k)
+    | delayed:
+      use refusal.scope(k, NotProtected)
+      use refused.only(k)
+      absurd
+    | cancelled:
+      use refusal.scope(k, NotProtected)
+      use refused.only(k)
+      absurd
+    | denied:
+      use refusal.scope(k, NotProtected)
+      use refused.only(k)
+      absurd
+    | nothing: arith
+
+law excuse_for_cancellation(k):
+  incident(k, Cancelled), excused(k) -> compensation(k) = 0
+proof auto
+
+law excuse_for_delay(k):
+  incident(k, Delayed), excused(k) -> compensation(k) = 0
+proof auto
+
+# Article 4 knows no excuse: a refused passenger gets at least half of the smallest amount.
+law refusal_has_no_excuse(k, n):
+  incident(k, Denied), boarding(k, Refused), protected(k), compensation(k) = n -> n >= 125
+proof
+  cases compensation(k)
+  | nothing:
+    cases refused(k)
+    cases refusal(k, x1)
+    | on_time:
+      use one_event(k, Denied, Delayed)
+      absurd
+    | delay:
+      use one_event(k, Denied, Delayed)
+      absurd
+    | cancelled:
+      use one_event(k, Denied, Cancelled)
+      absurd
+    | warned:
+      use one_event(k, Denied, Cancelled)
+      absurd
+    | volunteer:
+      use one_boarding(k, Refused, Volunteer)
+      absurd
+    | justified:
+      use one_boarding(k, Refused, Justified)
+      absurd
+    | scope: absurd
+  | delayed:
+    use one_event(k, Denied, Delayed)
+    absurd
+  | cancelled:
+    use full_or_half_least(k, n)
+    exact
+  | denied:
+    use full_or_half_least(k, n)
+    exact
+
+# McDonagh, C-12/11: whatever the cause, and even when nothing else is owed.
+law care_has_no_excuse(k):
+  protected(k), incident(k, Cancelled) -> care(k, Meals)
+proof auto
+
+law hotel_with_transfer(k):
+  care(k, Hotel) -> care(k, Transfer)
+proof auto
+
+law cancelled_can_choose(k):
+  protected(k), incident(k, Cancelled) -> choice(k, Refund)
+proof auto
+
+law seat_refund_below_price(k, p, n):
+  downgraded(k, p), seat_refund(k) = n -> n <= 75 * p
+proof auto

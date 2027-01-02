@@ -31,7 +31,6 @@ These work on a folder, with its rules, its data and their history:
   columns: (auto, 1fr),
   table.header([Option], [Effect]),
   [`--strict`], [Refuses what is not proved, and every `admit law`],
-  [`--explain`], [Shows where each missing proof stops],
   [`--json`], [With `prove`, prints the same content as data],
   [`--branch NAME`], [Works on this branch of a folder, instead of `main`],
   [`--note TEXT`], [With `new` and `rules`, says why],
@@ -107,10 +106,12 @@ Tactics are written one per line. The branches of a tactic start with `|`, in th
   [`use name(x, y)`], [None. A law, a `given`, or the law itself on something smaller],
   [`use rule.case(x)`], [None. One case of a rule],
   [`have condition`], [None],
-  [`compute` #h(1em) `auto` #h(1em) `?`], [None],
+  [`compute`], [None],
+  [`exact` #h(1em) `absurd` #h(1em) `arith` #h(1em) `auto`], [None: they close the branch],
+  [`?`], [None],
 )
 
-A branch that closes by itself is not written. A branch can rename a variable whose name is
+Every branch is written, and ends with a tactic that closes it. A branch can rename a variable whose name is
 taken: `| next with b = s:`.
 
 == Words

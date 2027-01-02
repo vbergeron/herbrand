@@ -99,7 +99,7 @@ by hand, is noticed when it is read.
   table.header([It does not say that...], [Because...]),
   [the law is the one you wanted], [Only a person can compare a sentence with an intention. Read the laws.],
   [the data is right], [Each `given` is checked on the data. A wrong price that respects them all is still wrong.],
-  [the hypotheses make sense], [If no data satisfies them, everything is proved. Herbrand looks for this, without a guarantee.],
+  [the hypotheses make sense], [If no data satisfies them, everything is proved. Herbrand refuses a contradiction that is proved, by its search or with tactics. It may miss one.],
   [the Prolog program is right], [The proof is about the Herbrand rules. The emitter, SWI-Prolog and its constraint library are trusted.],
   [the program is fast], [It ends. Nothing is said about when.],
 )
@@ -108,8 +108,8 @@ The checks made before any proof are trusted too: the parser, the types, the end
 recursions and the use of `not`. If they let a bad program through, a proof about it would
 mean little.
 
-And if a law is _not_ proved, it is not false either. Herbrand says `FALSE` only when it holds
-a counterexample. Otherwise it says `UNPROVED`, which means "I do not know".
+And if a law is _not_ proved, it is not false either. Herbrand says `UNPROVED`, which means "I
+do not know".
 
 #key[A proof moves the question from "are all these rules right?" to "are these few sentences
 the ones we want?". The second one can be answered in a meeting.]

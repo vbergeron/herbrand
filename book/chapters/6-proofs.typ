@@ -8,9 +8,9 @@ A proof is a sequence of steps that leaves no case aside. In Herbrand, each step
 _tactic_: a word that says how to look at the question.
 
 At any moment, there is a list of _facts_, which are known, and a _goal_, which is wanted. A
-tactic changes them, or splits the work into several branches. A branch closes by itself
-when the goal is among the facts, when the facts contradict each other, or when arithmetic
-is enough. The proof is finished when all the branches are closed.
+tactic changes them, or splits the work into several branches. Each branch
+ends with a tactic that closes it, and says why nothing is left to prove. The proof is finished
+when all the branches are closed.
 
 #grid-table(
   columns: (auto, 1fr),
@@ -21,6 +21,9 @@ is enough. The proof is finished when all the branches are closed.
   [`use fair(a, b)`], ["Apply this law, this hypothesis or this case of a rule, to these values."],
   [`induction ls`], ["Assume that the law holds for what is smaller."],
   [`have x <= y`], ["This follows from the facts, by arithmetic."],
+  [`exact`], ["This is the goal: it is among the facts."],
+  [`absurd`], ["Two facts contradict each other, so this cannot happen."],
+  [`arith`], ["The numbers are enough."],
   [`auto`], ["Search alone."],
   [`?`], ["I am not finished: show me what is left."],
 )
@@ -31,20 +34,20 @@ The simplest proof looks at each case of a rule.
 
 #code("shop", "shipping_bounded")
 
-`shipping(t)` was given by `free`, `close` or `full`. The result is 0, `50 - t` or 5. In the
-second case, `t >= 45`, so `50 - t` is at most 5. The three branches close by themselves, so
-none is written.
+`shipping(t)` was given by `free`, `close` or `full`. The result is 0, `50 - t` or 5.
+0 and 5 are at most 5. In the second case, one of the facts is `t >= 45`, which is another way to
+write `50 - t <= 5`. So the three branches end with `exact`.
 
-When a branch does not close, it must be written, under the name of the case. This is
-deliberate. Suppose that a fourth case is added to the rule. If it makes the law false, Herbrand
-shows a counterexample when it finds one. If the law still holds, but needs one more argument,
-the message names the branch to write.
+Every branch is written, under the name of its case, even when it is easy. This is deliberate.
+Suppose that a fourth case is added to the rule: the message names the branch to write, and shows
+what is known there.
 
 == Using a rule or a law
 
 #code("shop", "vip_gets_ten")
 
-This law is exactly what the case `vip` of `discount` says. One step is enough.
+This law is exactly what the case `vip` of `discount` says. After one step, the goal is among the
+facts.
 
 Laws are built on other laws. Here, the search does not find why a length is never -1:
 
@@ -70,9 +73,9 @@ this with a simple idea. Prove the law for the empty list. Then prove it for a l
 starts with `x` and goes on with `r`, _assuming that it already holds for_ `r`. Since every
 list is built from the empty one, by adding elements, the law then holds for all.
 
-- `| []:` the first basket is empty. `compute` is enough.
+- `| []:` the first basket is empty. `compute` opens the totals, and the goal is there.
 - `| [x, ..r]:` the line `use total_concat(r, b)` applies the law to the shorter list `r`. Then
-  `compute` opens the totals, and arithmetic does the rest.
+  `compute` opens the totals, and `arith` does the rest.
 
 A law used in its own proof looks like cheating. It is not, because `r` is strictly shorter.
 The kernel checks this at each use, and it is one of its most important tasks.
@@ -112,7 +115,7 @@ itself:
 
 #session("attempt2")
 
-The message says what is wrong, and what would be accepted. Two more lines finish the branch:
+The message says what is wrong, and what would be accepted. A few more lines finish the branch:
 either `n + 1` is not even, which is the goal, or it is, and then `n - 1` was even too, which
 contradicts what the law says of `n - 2`.
 
@@ -146,7 +149,7 @@ How far this goes on hundreds of real rules is not known yet, and is the next ex
 runs unless it is written: whoever reads the file knows how each law is proved.
 
 It also has clear limits. It invents no intermediate law, as seen above. And it does not find
-the next proof, which takes four lines:
+the next proof, which takes a few lines:
 
 #code("even", "difference")
 
