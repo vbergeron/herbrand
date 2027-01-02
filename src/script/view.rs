@@ -76,6 +76,10 @@ impl View<'_> {
                             continue;
                         }
                         let text = self.lit(&Lit::Atom(p.clone(), args[..n].to_vec()));
+                        // Not yet known to be equal: each result needs a name of its own.
+                        if self.texts.values().any(|t| *t == text) {
+                            continue;
+                        }
                         self.texts.insert(v, text);
                     }
                     Lit::Cmp(Cmp::Eq, a, b) => {
@@ -224,7 +228,14 @@ impl<'a> Runner<'a> {
         }
         let goals = |all: bool| -> Vec<String> {
             let shown = |l: &&Lit| all || !view.definitions.contains(l);
-            s.goals().iter().filter(shown).map(|l| view.lit(l)).collect()
+            let text = |l: &Lit| match l {
+                Lit::Atom(p, args) if view.definitions.contains(l) => {
+                    let call = Lit::Atom(p.clone(), args[..args.len() - 1].to_vec());
+                    format!("{} has a result", view.lit(&call))
+                }
+                _ => view.lit(l),
+            };
+            s.goals().iter().filter(shown).map(text).collect()
         };
         let goal = match goals(false) {
             shown if shown.is_empty() => goals(true),

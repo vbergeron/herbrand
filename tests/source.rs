@@ -11,7 +11,9 @@ fn verdict(source: &str) -> Result<Vec<String>, Vec<String>> {
         v
     };
     match check(source, Mode::Normal) {
-        Ok(r) => Ok(sorted(r.laws.iter().map(|l| format!("{}: {:?}", l.name, l.status)).collect())),
+        Ok(r) => Ok(sorted(
+            r.laws.iter().chain(&r.proofs).map(|l| format!("{}: {:?}", l.name, l.status)).collect(),
+        )),
         Err(diags) => Err(sorted(diags.into_iter().map(|d| d.message).collect())),
     }
 }
@@ -115,6 +117,56 @@ proof
         joined.lines().filter_map(|l| l.strip_prefix("law ")).map(|l| &l[..1]).collect();
     assert_eq!(names, ["m", "z", "a"]);
     assert_eq!(verdict(&joined), verdict(source));
+}
+
+/// The proof of `gift` uses `z_one`, which needs the proof of `bit`. The law `a` needs both.
+#[test]
+fn a_proof_comes_after_the_promises_that_it_needs() {
+    let source = "rule bit(n: Nat): Nat
+| small: n <= 1 -> bit(n) = 0
+| large: n >= 2 -> bit(n) = 1
+law y(n): n >= 2 -> n > 1
+proof
+  arith
+proof bit: exists
+  split n >= 2
+  | yes:
+    use y(n)
+    use bit.large(n)
+    exact
+  | no:
+    use bit.small(n)
+    exact
+law z_one(n): bit(n) >= 0
+proof auto
+rule gift(n: Nat): Nat
+| only: bit(n) >= 0 -> gift(n) = bit(n)
+proof gift: exists
+  use z_one(n)
+  use gift.only(n)
+  exact
+law a(n): gift(n) >= 0
+proof auto
+";
+    let set = split(source).unwrap();
+    let joined = join(&set);
+    let proofs = |l: &&str| l.starts_with("law ") || l.starts_with("proof ") && l.contains(':');
+    let names: Vec<&str> = joined.lines().filter(proofs).collect();
+    assert_eq!(
+        names,
+        [
+            "law y(n): n >= 2 -> n > 1",
+            "proof bit: exists",
+            "law z_one(n): bit(n) >= 0",
+            "proof gift: exists",
+            "law a(n): gift(n) >= 0"
+        ]
+    );
+    assert!(check(source, Mode::Strict).is_ok());
+    assert_eq!(verdict(&joined), verdict(source));
+    for d in &set {
+        assert_eq!(split(d.text()).unwrap(), [d.clone()].into());
+    }
 }
 
 /// This is what makes a conflict when two branches change the same declaration.

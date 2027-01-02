@@ -4,7 +4,7 @@ warning: `shipping` promises a result (: Nat), but this could not be proved
   |
 1 | rule shipping(t: Nat): Nat
   |      ^^^^^^^^
-  help: add a case, or declare the result as Nat?
+  help: add a case, declare the result as Nat?, or write `proof shipping: exists`
 
 stuck, knowing
     t >= 0

@@ -75,8 +75,8 @@ You do not know this language: it is not Prolog, nor Datalog. Read
 
 ## Current step
 
-The next one is the proofs of promises, in `docs/proofs.md`. Then the type system: start at the
-first step of `docs/implementation.md` that is not done. Milestone 2 in `docs/roadmap.md`, porting
+The next one is the type system: start at the first step of `docs/implementation.md` that is not
+done. Milestone 2 in `docs/roadmap.md`, porting
 real rules, needs the owner's rule base.
 
 ## When you finish

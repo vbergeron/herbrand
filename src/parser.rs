@@ -17,6 +17,19 @@ pub const TACTICS: &[&str] =
 pub const DECL_START: &[&str] =
     &["symbol", "type", "fact", "input", "given", "rule", "action", "law", "admit"];
 
+/// Is this token the first of a declaration? After a law, `proof` is a part of it, except in
+/// `proof total: exists`.
+pub fn starts_declaration(tokens: &[Token], i: usize) -> bool {
+    match &tokens[i].tok {
+        Tok::Keyword("proof") => {
+            let next = |n: usize| tokens.get(i + n).map(|t| &t.tok);
+            matches!((next(1), next(2)), (Some(Tok::Lower(_)), Some(Tok::Sym(":"))))
+        }
+        Tok::Keyword(k) => DECL_START.contains(k),
+        _ => false,
+    }
+}
+
 pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
     let mut p = Parser { tokens: lex(source)?, pos: 0, depth: 0, query: false };
     let mut decls = Vec::new();
@@ -31,9 +44,7 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diag>> {
                 if p.pos == start {
                     p.pos += 1;
                 }
-                while !matches!(p.peek(), Tok::Eof)
-                    && !matches!(p.peek(), Tok::Keyword(k) if DECL_START.contains(k))
-                {
+                while !matches!(p.peek(), Tok::Eof) && !starts_declaration(&p.tokens, p.pos) {
                     p.pos += 1;
                 }
             }
@@ -173,8 +184,8 @@ impl Parser {
     fn decl(&mut self) -> Res<Decl> {
         let Tok::Keyword(keyword) = *self.peek() else {
             return Err(self.unexpected("a declaration").help(
-                "a declaration starts with symbol, type, fact, input, given, rule, action, law or admit \
-                 law",
+                "a declaration starts with symbol, type, fact, input, given, rule, action, law, \
+                 proof or admit law",
             ));
         };
         match keyword {
@@ -269,12 +280,30 @@ impl Parser {
             "law" => {
                 self.advance();
                 let (name, vars, clause) = self.statement()?;
-                let proof = if self.eat_keyword("proof") {
+                let proof = if self.proof_of_law() {
+                    self.advance();
                     LawProof::Script(self.script(0)?)
                 } else {
                     LawProof::Missing
                 };
                 Ok(Decl::Law { name, vars, clause, proof })
+            }
+            "proof" => {
+                self.advance();
+                let rule = self.lower("the name of a rule")?;
+                self.expect(":")?;
+                let half = match self.peek() {
+                    Tok::Lower(w) if w == Half::Exists.word() => Half::Exists,
+                    Tok::Lower(w) if w == Half::Unique.word() => Half::Unique,
+                    _ => {
+                        return Err(self.unexpected("`exists` or `unique`").help(
+                            "a rule `: B` promises that a result `exists` and is `unique`; \
+                             a rule `: B?` only that it is `unique`",
+                        ));
+                    }
+                };
+                self.advance();
+                Ok(Decl::Proof(PromiseProof { rule, half, script: self.script(0)? }))
             }
             "admit" => {
                 self.advance();
@@ -381,10 +410,15 @@ impl Parser {
     }
 
     fn no_proof(&self, message: &str) -> Res<()> {
-        if matches!(self.peek(), Tok::Keyword("proof")) {
+        if self.proof_of_law() {
             return Err(Diag::new(self.span(), message).help("remove `proof`, or declare a `law`"));
         }
         Ok(())
+    }
+
+    /// At a `proof` that belongs to the statement before it.
+    fn proof_of_law(&self) -> bool {
+        matches!(self.peek(), Tok::Keyword("proof")) && !starts_declaration(&self.tokens, self.pos)
     }
 
     fn variant(&mut self) -> Res<Name> {

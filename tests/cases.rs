@@ -128,7 +128,12 @@ fn outcome(case: &Case, only_form: bool) -> String {
             }
             text
         }
-        Ok(report) => match report.laws.iter().find(|l| l.status != Status::Proved([].into())) {
+        Ok(report) => match report
+            .laws
+            .iter()
+            .chain(&report.proofs)
+            .find(|l| l.status != Status::Proved([].into()))
+        {
             Some(law) => format!("{} is {:?}", law.name, law.status),
             None => "proved".into(),
         },

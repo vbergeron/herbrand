@@ -16,13 +16,40 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decl {
     Symbol(Name),
-    Type { name: Name, def: TypeDef },
-    Input { name: Name, params: Vec<Param> },
-    Fact { header: Header, cases: Vec<Literal> },
-    Rule { header: Header, cases: Vec<Case> },
-    Given { name: Name, vars: Vec<Name>, clause: Clause },
-    Law { name: Name, vars: Vec<Name>, clause: Clause, proof: LawProof },
-    Action { name: Name, params: Vec<Param>, cases: Vec<ActionCase> },
+    Type {
+        name: Name,
+        def: TypeDef,
+    },
+    Input {
+        name: Name,
+        params: Vec<Param>,
+    },
+    Fact {
+        header: Header,
+        cases: Vec<Literal>,
+    },
+    Rule {
+        header: Header,
+        cases: Vec<Case>,
+    },
+    Given {
+        name: Name,
+        vars: Vec<Name>,
+        clause: Clause,
+    },
+    Law {
+        name: Name,
+        vars: Vec<Name>,
+        clause: Clause,
+        proof: LawProof,
+    },
+    Action {
+        name: Name,
+        params: Vec<Param>,
+        cases: Vec<ActionCase>,
+    },
+    /// The proof of one promise of a rule.
+    Proof(PromiseProof),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +147,37 @@ pub enum LawProof {
     /// Not written yet.
     Missing,
     Script(Script),
+}
+
+/// `proof total: exists`, then tactics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PromiseProof {
+    pub rule: Name,
+    pub half: Half,
+    pub script: Script,
+}
+
+impl PromiseProof {
+    /// Its name among the proofs: `total: exists`.
+    pub fn name(&self) -> String {
+        format!("{}: {}", self.rule.text, self.half.word())
+    }
+}
+
+/// What a result type says: `B?` promises the second half only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Half {
+    Exists,
+    Unique,
+}
+
+impl Half {
+    pub fn word(self) -> &'static str {
+        match self {
+            Half::Exists => "exists",
+            Half::Unique => "unique",
+        }
+    }
 }
 
 /// Tactics applied in order. If the last one leaves several cases, each has a

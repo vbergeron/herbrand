@@ -51,7 +51,7 @@ pub fn lower(source: &ast::Program, types: &Types) -> Program {
                 let pred = Pred { kind, span: header.name.span, params, promise, clauses: vec![] };
                 program.preds.insert(header.name.text.clone(), pred);
             }
-            Decl::Given { .. } | Decl::Law { .. } | Decl::Action { .. } => {}
+            Decl::Given { .. } | Decl::Law { .. } | Decl::Action { .. } | Decl::Proof(_) => {}
         }
     }
     for decl in &source.decls {
@@ -86,6 +86,7 @@ pub fn lower(source: &ast::Program, types: &Types) -> Program {
                 let law = lw.law(name, vars, clause, proof);
                 program.laws.push(law);
             }
+            Decl::Proof(p) => program.proofs.push((program.laws.len(), p.clone())),
             _ => {}
         }
     }

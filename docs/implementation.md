@@ -74,8 +74,7 @@ The forged proofs of `types.md` about induction are in `tests/kernel.rs`: removi
 any of the guards makes the right test fail. `fuzz_derivations` writes random laws
 proved this way, and finds a counterexample when the guard on `Below` is removed.
 
-**Before step 2**: written proofs, described in [proofs.md](proofs.md). Done, except the
-proofs of promises, which the laws about conditions will need.
+**Before step 2**: written proofs of laws and promises, described in [proofs.md](proofs.md). Done.
 
 ## Step 2. Types
 

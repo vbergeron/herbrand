@@ -24,6 +24,8 @@ struct Env {
     types: BTreeMap<String, Option<Vec<(String, Ty)>>>,
     constructors: HashMap<String, String>,
     relations: HashMap<String, Relation>,
+    /// The relations with a result: can it be missing?
+    promises: HashMap<String, bool>,
 }
 
 /// The type of each expression. Every expression owns a token of its own, so its
@@ -115,6 +117,7 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
                 unique(cases.iter().map(|c| &c.name), "case", diags);
             }
             Decl::Action { name, .. } => relations.push(name),
+            Decl::Proof(_) => {}
             Decl::Given { name, vars, .. } | Decl::Law { name, vars, .. } => {
                 statements.push(name);
                 unique(vars, "variable", diags);
@@ -139,6 +142,20 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
     unique(constructors, "constructor", diags);
     unique(relations, "relation", diags);
     unique(statements, "statement", diags);
+    let mut proofs = HashSet::new();
+    for decl in &program.decls {
+        if let Decl::Proof(p) = decl
+            && !proofs.insert(p.name())
+        {
+            let message = format!("the proof of `{}` is already declared", p.name());
+            diags.push(Diag::new(p.rule.span, message));
+        }
+        if let Decl::Fact { header, .. } | Decl::Rule { header, .. } = decl
+            && let Some(r) = &header.result
+        {
+            env.promises.insert(header.name.text.clone(), r.partial);
+        }
+    }
 
     // Every type name is known: signatures can be resolved.
     for decl in &program.decls {
@@ -251,8 +268,23 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
             c.statement(vars, clause);
             c.finish(&clause.literals(), types, diags);
         }
+        Decl::Proof(p) => check_proof(env, p, diags),
         // The cases of an action are checked as rules: see `action`.
         Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } | Decl::Action { .. } => {}
+    }
+}
+
+/// The rule must make the promise. The tactics are read later, by `script`.
+fn check_proof(env: &Env, p: &PromiseProof, diags: &mut Vec<Diag>) {
+    let (name, span) = (&p.rule.text, p.rule.span);
+    let Some(partial) = env.promises.get(name) else {
+        let message = format!("no rule `{name}` promises a result");
+        diags.push(Diag::new(span, message).help("only a rule with a result type has this proof"));
+        return;
+    };
+    if *partial && p.half == Half::Exists {
+        let message = format!("`{name}` does not promise that a result exists");
+        diags.push(Diag::new(span, message).help("its result type ends with `?`"));
     }
 }
 

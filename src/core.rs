@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::ast::LawProof;
+use crate::ast::{LawProof, PromiseProof};
 use crate::diag::Span;
 use crate::lexer::is_bare_symbol;
 
@@ -243,6 +243,8 @@ pub struct Program {
     pub preds: BTreeMap<String, Pred>,
     pub givens: Vec<Law>,
     pub laws: Vec<Law>,
+    /// The proofs of promises, each with the number of laws written before it.
+    pub proofs: Vec<(usize, PromiseProof)>,
 }
 
 impl Program {

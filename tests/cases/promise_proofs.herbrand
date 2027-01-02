@@ -1,0 +1,328 @@
+# The proofs of promises, written with tactics.
+
+rule even(n: Nat)
+| zero: even(0)
+| next: n >= 2, even(n - 2) -> even(n)
+
+rule odd(n: Nat)
+| one:  odd(1)
+| next: n >= 2, odd(n - 2) -> odd(n)
+
+# --- The search needs help ---
+
+=== unproved: `gift` gives at most one result
+law not_both(n): even(n) -> not odd(n)
+proof auto
+rule gift(n: Nat): Nat?
+| pair:  even(n) -> gift(n) = 0
+| other: odd(n)  -> gift(n) = 1
+
+# With these laws, the search is enough. It only tries again where a proof is written.
+=== proved
+law one_of(n): not even(n) -> odd(n)
+proof
+  induction n
+  split n >= 2
+  | yes:
+    split even(n - 2)
+    | yes:
+      use even.next(n)
+      absurd
+    | no:
+      use one_of(n - 2)
+      use odd.next(n)
+      exact
+  | no:
+    split n = 0
+    | yes:
+      use even.zero(0)
+      absurd
+    | no:
+      have n = 1
+      use odd.one(1)
+      exact
+
+law not_both(n): even(n) -> not odd(n)
+proof auto
+rule gift(n: Nat): Nat
+| pair:  even(n) -> gift(n) = 0
+| other: odd(n)  -> gift(n) = 1
+proof gift: exists
+  auto
+proof gift: unique
+  auto
+
+=== proved
+law one_of(n): not even(n) -> odd(n)
+proof
+  induction n
+  split n >= 2
+  | yes:
+    split even(n - 2)
+    | yes:
+      use even.next(n)
+      absurd
+    | no:
+      use one_of(n - 2)
+      use odd.next(n)
+      exact
+  | no:
+    split n = 0
+    | yes:
+      use even.zero(0)
+      absurd
+    | no:
+      have n = 1
+      use odd.one(1)
+      exact
+
+law not_both(n): even(n) -> not odd(n)
+proof auto
+rule gift(n: Nat): Nat
+| pair:  even(n) -> gift(n) = 0
+| other: odd(n)  -> gift(n) = 1
+proof gift: exists
+  split even(n)
+  | yes:
+    use gift.pair(n)
+    exact
+  | no:
+    use one_of(n)
+    use gift.other(n)
+    exact
+proof gift: unique
+  cases first
+  | pair:
+    use not_both(n)
+    cases second
+    | pair:  exact
+    | other: absurd
+  | other:
+    cases second
+    | pair:
+      use not_both(n)
+      absurd
+    | other: exact
+
+# A rule that calls it waits for the written proofs, and a law can use both.
+=== proved
+rule price(n: Nat): Nat
+| only: price(n) = gift(n) + 10
+law one_of(n): not even(n) -> odd(n)
+proof
+  induction n
+  split n >= 2
+  | yes:
+    split even(n - 2)
+    | yes:
+      use even.next(n)
+      absurd
+    | no:
+      use one_of(n - 2)
+      use odd.next(n)
+      exact
+  | no:
+    split n = 0
+    | yes:
+      use even.zero(0)
+      absurd
+    | no:
+      have n = 1
+      use odd.one(1)
+      exact
+
+law not_both(n): even(n) -> not odd(n)
+proof auto
+rule gift(n: Nat): Nat
+| pair:  even(n) -> gift(n) = 0
+| other: odd(n)  -> gift(n) = 1
+proof gift: exists
+  split even(n)
+  | yes:
+    use gift.pair(n)
+    exact
+  | no:
+    use one_of(n)
+    use gift.other(n)
+    exact
+proof gift: unique
+  cases first
+  | pair:
+    use not_both(n)
+    cases second
+    | pair:  exact
+    | other: absurd
+  | other:
+    cases second
+    | pair:
+      use not_both(n)
+      absurd
+    | other: exact
+law at_least(n): price(n) >= 10 proof auto
+
+# --- The promise itself, for smaller values ---
+
+=== proved
+rule steps(n: Nat): Nat
+| small: n <= 1 -> steps(n) = 0
+| more: n >= 2 -> steps(n) = steps(n - 2) + 1
+proof steps: exists
+  induction n
+  split n <= 1
+  | yes:
+    use steps.small(n)
+    exact
+  | no:
+    use steps(n - 2)
+    use steps.more(n)
+    exact
+
+=== proved
+law not_both(n): even(n) -> not odd(n) proof auto
+rule level(n: Nat): Nat?
+| zero: level(0) = 0
+| pair: n >= 1, even(n) -> level(n) = level(n - 1) + 2
+| other: odd(n) -> level(n) = level(n - 1) + 1
+proof level: unique
+  induction n
+  cases first
+  | zero:
+    cases second
+    | zero: exact
+    | pair: arith
+    | other: arith
+  | pair:
+    cases second
+    | zero: arith
+    | pair:
+      use level(n - 1)
+      arith
+    | other:
+      use not_both(n)
+      absurd
+  | other:
+    cases second
+    | zero: arith
+    | pair:
+      use not_both(n)
+      absurd
+    | other:
+      use level(n - 1)
+      arith
+
+# The derivation of a result gets smaller too.
+=== proved
+law not_both(n): even(n) -> not odd(n) proof auto
+rule level(n: Nat): Nat?
+| zero: level(0) = 0
+| pair: n >= 1, even(n) -> level(n) = level(n - 1) + 2
+| other: odd(n) -> level(n) = level(n - 1) + 1
+proof level: unique
+  induction first
+  | zero:
+    cases second
+    | zero: exact
+    | pair: arith
+    | other: arith
+  | pair:
+    cases second
+    | zero: arith
+    | pair:
+      use level(n - 1)
+      arith
+    | other:
+      use not_both(n)
+      absurd
+  | other:
+    cases second
+    | zero: arith
+    | pair:
+      use not_both(n)
+      absurd
+    | other:
+      use level(n - 1)
+      arith
+
+=== unproved: cannot show that `n` is at least 0 and less than `n`
+rule f(n: Nat): Nat
+| only: n * n >= 0 -> f(n) = 0
+proof f: exists
+  induction n
+  use f(n)
+  exact
+
+=== unproved: is used in its own proof
+rule f(n: Nat): Nat
+| only: n * n >= 0 -> f(n) = 0
+proof f: exists
+  use f(n)
+  exact
+
+=== unproved: there are not two results of `f(n - 1)` here
+rule f(n: Nat): Nat?
+| a: f(_) = 0
+| b: n * n < 0 -> f(n) = 1
+proof f: unique
+  induction n
+  use f(n - 1)
+  arith
+
+# --- A false promise stays unproved ---
+
+=== false: `f` gives two results
+rule f(n: Nat): Nat?
+| a: even(n) -> f(n) = 0
+| b: n <= 4 -> f(n) = 1
+proof f: unique
+  cases first
+  | a:
+    cases second
+    | a: exact
+    | b: arith
+  | b: auto
+
+=== false: `f` promises a result
+rule f(n: Nat): Nat
+| only: even(n) -> f(n) = 0
+proof f: exists
+  use f.only(n)
+  exact
+
+# --- The declaration ---
+
+=== error 3: does not promise that a result exists
+rule f(n: Nat): Nat?
+| only: even(n) -> f(n) = 0
+proof f: exists
+  auto
+
+=== error 1: no rule `even` promises a result
+proof even: unique
+  auto
+
+=== error 1: no rule `g` promises a result
+proof g: exists
+  auto
+
+=== error 5: the proof of `f: exists` is already declared
+rule f(n: Nat): Nat
+| only: f(n) = n
+proof f: exists
+  auto
+proof f: exists
+  auto
+
+=== error 3: expected `exists` or `unique`
+rule f(n: Nat): Nat
+| only: f(n) = n
+proof f: total
+  auto
+
+# After a law without a proof, this is another declaration.
+=== unproved: the law l has no proof
+rule f(n: Nat): Nat
+| only: f(n) = n
+law l(n): f(n) = n
+proof f: exists
+  use f.only(n)
+  exact
