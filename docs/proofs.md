@@ -247,7 +247,7 @@ proof
 
 **Decided by the owner**: a promise is written as a `law`, such as `law step is unique`, and not as
 `proof step: unique`. The word `defined`, the names `first` and `second`, and the meaning of
-`use gift(n - 1)` in `is unique` are **proposed**.
+`use gift(n - 1)` in `is unique` are decided too.
 
 ## What Rocq says
 
