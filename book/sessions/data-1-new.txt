@@ -1,0 +1,6 @@
+$ herbrand new store shop.herbrand --time 2026-01-05
+store: a new folder, with the rules of shop.herbrand
+
+$ herbrand apply store january.changes --time 2026-01-10
+The first customers: +2 -0
+Orders of the first week: +2 -0

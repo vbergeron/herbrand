@@ -63,6 +63,8 @@ program, to load in your own.
 [examples/air](examples/air/README.md) is larger: the rights of air passengers in Europe, with its
 laws, its data, and what the Court of Justice decided.
 
+Agents start with [AGENTS.md](AGENTS.md). `./setup.sh` says which tools are missing.
+
 ## Documentation
 
 | Document | Content |

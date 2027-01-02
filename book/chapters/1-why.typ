@@ -78,7 +78,7 @@ any language.
 
 @tour follows one small shop from the surprise above to its proof. @language describes the
 language, and what it refuses. @queries and @proofs are about the two unusual uses, asking
-and proving. @trust says what a proof is worth, and what is _not_ guaranteed. @next presents
+and proving. Between them, @data brings in real customers, and the passing of time. @trust says what a proof is worth, and what is _not_ guaranteed. @next presents
 the limits of today and the plan.
 
 The examples are real. Each program is a file, and each command printed with its result is

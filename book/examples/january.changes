@@ -1,0 +1,7 @@
+change "The first customers"
+  + client(ada, Standard)
+  + client(alan, Standard)
+
+change "Orders of the first week"
+  + order(o1, ada, [{ qty: 4, price: 30 }])
+  + order(o2, alan, [{ qty: 1, price: 12 }, { qty: 7, price: 5 }])

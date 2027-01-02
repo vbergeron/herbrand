@@ -1,4 +1,4 @@
--- A small shop: orders, shipping and discounts.
+# A small shop: orders, shipping and discounts.
 symbol Person
 symbol OrderId
 type Segment = Vip | Standard
@@ -30,6 +30,13 @@ rule discount(c: Person): Nat?
 
 rule amount(o: OrderId, a: Nat)
 | only: order(o, _, ls) -> amount(o, to_pay(total(ls)))
+
+action promote(c: Person)
+| big: client(c, Standard), order(o, c, _), amount(o, a), a >= 100
+       -> - client(c, Standard), + client(c, Vip)
+
+action cancel(o: OrderId)
+| only: order(o, c, ls) -> - order(o, c, ls)
 
 law fair(a, b):
   a <= b -> to_pay(a) <= to_pay(b)

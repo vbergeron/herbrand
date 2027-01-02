@@ -1,0 +1,5 @@
+$ herbrand query store 'discount(ada) = d?'
+d? = 15
+
+$ herbrand query store 'discount(ada) = d?' --rules-at 2026-03-14
+d? = 10

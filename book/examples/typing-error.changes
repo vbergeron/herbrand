@@ -1,0 +1,2 @@
+change "Alan pays with a voucher"
+  - order(o3, alan, [])

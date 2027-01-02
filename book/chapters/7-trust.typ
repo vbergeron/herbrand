@@ -75,10 +75,22 @@ tested mostly from the other side.
   nothing. So, for the most delicate rules, the guard was removed once, to see the proof pass.
 - *Random laws.* Thousands of laws are generated, with random proofs. When one is accepted, a
   search tries to find a counterexample. None has been found.
+- *Random changes.* Herbrand checks only what a change touches. The result is compared with a
+  check of all the data.
 - *Random programs.* The answers of SWI-Prolog are compared with those of a small, slow and
   simple evaluator.
 
 These tests are evidence, not proof.
+
+== The data
+
+A law with a hypothesis only speaks about data that satisfies it. So the link between a proof and
+the real world is the check of each `given`, described in @conflict. This check is done in Rust by
+code that must be trusted, and which is not in the kernel. When it finds a problem, no question
+is answered.
+
+Each version is named by a digest of its content, as in Git. A file that was damaged, or changed
+by hand, is noticed when it is read.
 
 == What "proved" does not say
 
@@ -86,7 +98,7 @@ These tests are evidence, not proof.
   columns: (1fr, 1.5fr),
   table.header([It does not say that...], [Because...]),
   [the law is the one you wanted], [Only a person can compare a sentence with an intention. Read the laws.],
-  [the data is right], [Laws rely on each `given`, and nothing checks the data for now.],
+  [the data is right], [Each `given` is checked on the data. A wrong price that respects them all is still wrong.],
   [the hypotheses make sense], [If no data satisfies them, everything is proved. Herbrand refuses a contradiction that is proved, by its search or with tactics. It may miss one.],
   [the Prolog program is right], [The proof is about the Herbrand rules. The emitter, SWI-Prolog and its constraint library are trusted.],
   [the program is fast], [It ends. Nothing is said about when.],

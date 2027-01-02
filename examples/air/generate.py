@@ -50,7 +50,7 @@ def read(path):
 
 
 def write(name, comment, changes):
-    lines = [f"-- {line}".rstrip() for line in comment]
+    lines = [f"# {line}".rstrip() for line in comment]
     for title, rows in changes:
         lines += ["", f'change "{title}"'] + [f"  {row}" for row in rows]
     (HERE / name).write_text("\n".join(lines) + "\n", encoding="utf-8")

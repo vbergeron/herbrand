@@ -10,26 +10,7 @@ that need.
 the invertible relation be the basic brick?": the best ideas in this project often
 came from a sentence like that, not from a long answer.
 
-## Where things are
-
-- Milestone 1 works end to end: parser, checks, search, kernel, Prolog.
-- The type system to come is specified in [types.md](types.md), and its core is
-  checked in Rocq, in `formal/`. Only induction on a
-  derivation is implemented.
-- The next work is described step by step in [implementation.md](implementation.md).
-  Step 1 is done.
-- Proofs are written with tactics, by an agent: [proofs.md](proofs.md). The proofs of
-  promises come before step 2 of the types.
-- Data is written and changed in the language, [actions.md](actions.md), and kept in a folder
-  with its history, [connectors.md](connectors.md). The command is in `base/`.
-- *The Herbrand Book* is in `book/`: the best introduction to the language. Its examples
-  are tested.
-- The CI runs `check.sh` in three parts, and skips what already passed with the same
-  content.
-- `examples/air` is the largest program: the rights of air passengers, with data. It does not
-  replace the rules of the owner.
-- Milestone 2 needs 5 to 10 real rules from the owner. It remains the real judge of
-  the design, and will order the last steps of the plan.
+Where things are is in [AGENTS.md](../AGENTS.md). This page keeps what the code does not show.
 
 ## What was learned along the way
 

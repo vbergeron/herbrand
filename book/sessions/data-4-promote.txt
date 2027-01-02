@@ -1,0 +1,2 @@
+$ herbrand apply store february.changes --time 2026-02-01
+Ada becomes a Vip: +1 -1

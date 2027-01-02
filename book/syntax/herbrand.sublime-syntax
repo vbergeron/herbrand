@@ -41,8 +41,19 @@ contexts:
       scope: keyword.control.tactic.herbrand
     - include: terms
 
+  comment:
+    - meta_scope: comment.block.herbrand
+    - match: '###'
+      pop: true
+
   terms:
-    - match: '--.*$'
+    # A name between quotes: no word in it is special.
+    - match: '"(?:[^"\\]|\\.)*"'
+      scope: string.quoted.double.herbrand
+    - match: '###'
+      scope: comment.block.herbrand
+      push: comment
+    - match: '#.*$'
       scope: comment.line.herbrand
     - match: '(\|)\s*({{name}})(?=\s*:|\s+with\b)'
       captures:

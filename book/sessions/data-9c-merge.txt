@@ -1,0 +1,2 @@
+$ herbrand merge store trial --time 2026-03-15
+main: merged trial

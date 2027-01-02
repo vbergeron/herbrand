@@ -87,20 +87,18 @@ that is checked again each time the rules change.
 
 #key[A query explores. A law concludes.]
 
-== Using real data
+== From questions to customers
 
-Herbrand produces a Prolog program:
+The questions of this chapter are about the rules alone: no customer was needed. With the data of
+the shop, the same command answers questions about Ada and her orders. This is the subject of
+@data.
+
+The rules can also leave Herbrand. The command `emit` prints them as a Prolog program:
 
 ```
 $ herbrand emit shop.herbrand > shop.pl
 ```
 
 The result stays close to the source, with one clause for each case, so a Prolog developer
-can read it. It can be loaded into an existing application, which adds its customers and its
-orders.
-
-For now, this step is manual, and it is the weak point of this chapter. The command `query`
-runs without data: it answers questions about the rules, not about your customers. The
-hypotheses written with `given` are not checked on the data either. If the data breaks them,
-the laws that rely on them say nothing. Loading data, with these checks, is one of the next
-milestones.
+can read it, and load it into an existing application. There, nothing checks the hypotheses
+written with `given`. If the data breaks them, the laws that rely on them say nothing.

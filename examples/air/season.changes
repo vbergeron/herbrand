@@ -1,4 +1,4 @@
--- Written by generate.py. Everything here is invented, except the distances.
+# Written by generate.py. Everything here is invented, except the distances.
 
 change "bookings"
   + booking(b1, celtis, ham, arn, Loyalty)

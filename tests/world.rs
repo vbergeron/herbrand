@@ -103,6 +103,8 @@ fn a_symbol_can_be_any_text() {
         "e\u{301}",
         "\u{200b}",
         "-- no",
+        "# no",
+        "### no",
         "nil",
         "not",
         "c42",

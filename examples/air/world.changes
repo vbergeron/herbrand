@@ -1,5 +1,5 @@
--- Written by generate.py. Airports: OurAirports, in the public domain.
--- Distances in kilometres, along the great circle. The carriers are invented.
+# Written by generate.py. Airports: OurAirports, in the public domain.
+# Distances in kilometres, along the great circle. The carriers are invented.
 
 change "airports"
   + airport(ams, Europe)

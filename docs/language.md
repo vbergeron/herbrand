@@ -20,9 +20,9 @@ Constructs marked *proposed* have not been confirmed by the project owner.
 ## Types
 
 ```
-symbol Person                           -- opaque identifier
-type Kind = Food | Book | Other         -- closed enumeration
-type Line = { qty: Int, price: Int }    -- record
+symbol Person                           # opaque identifier
+type Kind = Food | Book | Other         # closed enumeration
+type Line = { qty: Int, price: Int }    # record
 ```
 
 A `symbol` has no listed values: two of them can only be compared, with `=` and
@@ -60,6 +60,22 @@ rule sum(n: Nat): Nat
 ```
 
 For `n = 0`, the case `next` does not apply: `0 - 1` is not a `Nat`.
+
+## Comments
+
+```
+# Until the end of the line.
+symbol Person   # also after some code
+
+###
+On several lines. A `#` alone has no effect here.
+###
+```
+
+- The next `###` closes the comment: a comment cannot contain another one.
+- After a `#`, the rest of the line is ignored, even a `###`. Between double quotes, `#` is an
+  ordinary character.
+- A comment without its closing `###`, and four `#` or more in a row, are errors.
 
 ## Facts and inputs
 
@@ -162,7 +178,7 @@ silent assumption.
 ## Queries
 
 ```
-total([{ qty: q?, price: 10 }]) = 50      -- q? = 5
+total([{ qty: q?, price: 10 }]) = 50      # q? = 5
 ```
 
 The command is `herbrand query FILE QUERY`. A query

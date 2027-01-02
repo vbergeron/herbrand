@@ -29,7 +29,7 @@
   let parts = whole.split("\n\n")
   let shown = if names.pos().len() == 0 { whole } else {
     names.pos().map(name => {
-      let declared = regex("(?m)^(admit law|law|given|rule|fact|input|symbol|type) " + name + "\\b")
+      let declared = regex("(?m)^(admit law|law|given|rule|action|fact|input|symbol|type) " + name + "\\b")
       let found = parts.filter(p => p.contains(declared))
       assert(found.len() == 1, message: file + ": " + name + " is declared " + str(found.len()) + " times")
       found.first()
@@ -41,10 +41,16 @@
   })
 }
 
+// A file of changes of `examples/`, whole.
+#let changes(file) = block(breakable: false, width: 100%, {
+  raw(read("examples/" + file + ".changes").trim(), lang: "herbrand", block: true)
+  place(top + right, dx: -8pt, dy: 6pt, text(7.5pt, fill: luma(130), font: code-font, file + ".changes"))
+})
+
 // Commands and what they print, from `sessions/`: `base/tests/book.rs` runs them again.
 #let session(name) = {
   show regex("(?m)^\\$ .*$"): set text(weight: "bold", fill: ink)
-  show regex("(?m)^(error)"): set text(weight: "bold", fill: rgb("#B3261E"))
+  show regex("(?m)^(error|in conflict)"): set text(weight: "bold", fill: rgb("#B3261E"))
   show regex("(?m)^(warning|UNPROVED|ADMITTED)"): set text(weight: "bold", fill: rgb("#8A4B08"))
   show regex("(?m)^(proved|ok)\\b"): set text(weight: "bold", fill: bottle)
   show raw: set text(size: 0.92em)
@@ -135,10 +141,10 @@
     footer: context align(center, text(9pt, fill: luma(110), counter(page).display())),
   )
   if contents {
-    show outline.entry.where(level: 1): set block(above: 0.85em)
+    show outline.entry.where(level: 1): set block(above: 0.6em)
     show outline.entry.where(level: 1): set text(weight: "semibold", fill: bottle)
-    set text(size: 9.6pt)
-    set par(leading: 0.42em, spacing: 0.5em)
+    set text(size: 9pt)
+    set par(leading: 0.3em, spacing: 0.3em)
     outline(depth: 2, title: [Contents])
   }
   body

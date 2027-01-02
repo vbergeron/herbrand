@@ -1,5 +1,5 @@
--- Journeys judged by the Court of Justice. What it decided is in base/tests/air.rs, and where
--- each fact comes from in README.md.
+# Journeys judged by the Court of Justice. What it decided is in base/tests/air.rs, and where
+# each fact comes from in README.md.
 
 change "the carriers"
   + carrier(brussels_airlines, Community)
