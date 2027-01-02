@@ -23,6 +23,7 @@ Constructs marked *proposed* have not been confirmed by the project owner.
 symbol Person                           # opaque identifier
 type Kind = Food | Book | Other         # closed enumeration
 type Line = { qty: Int, price: Int }    # record
+type Percent = { n: Nat, valid: n <= 100 }    # record with a condition
 ```
 
 A `symbol` has no listed values: two of them can only be compared, with `=` and
@@ -32,6 +33,45 @@ Constructors take no arguments for now; use a record to group values.
 
 `Int`, `Nat` and lists `[T]` are built in. There is no user-defined parametric
 type.
+
+### Conditions of a record
+
+```
+type Sale = { price: Nat, rebate: Nat, valid: rebate <= price }
+```
+
+`valid` is a *proof member*: a condition follows its name, and not a type. Every `Sale`
+satisfies it.
+
+- A condition is one comparison of the fields on its left. It can use numbers, `+`, `-`, `*`,
+  constructors and `[]`. It starts with a word in lowercase, a number or `(`.
+- It is not a value: a record is built with its fields only, and a rule cannot read `s.valid`.
+- `{ price: 1, rebate: 5 }` is an error. When the values are not known, as in
+  `paid([{ price: a, rebate: b }])`, the condition is added to those of the case.
+- It is checked when data is loaded.
+- A law can rely on it. In a proof, `use s.valid` adds it to the facts.
+- A record type that no value satisfies is an error, when the search proves it.
+
+The type of a result can be written in the header. Its conditions can also use the parameters,
+so its fields must have other names:
+
+```
+rule discount(price: Nat, rate: Percent): { amount: Nat, valid: amount <= price }?
+| only: 100 * a = price * rate.n -> discount(price, rate) = { amount: a }
+```
+
+In a proof, `use discount.valid(p, r)` gives this condition for one call.
+
+### A result keeps its type
+
+In each case, the conditions must imply that the result has its type. Otherwise this result
+would not exist, and nothing would say so: it is an error, and the message names what is
+missing.
+
+```
+rule minus(a: Nat, b: Nat): Nat?
+| only: a >= b -> minus(a, b) = a - b         # refused without `a >= b`
+```
 
 ### `Int` and `Nat`
 
@@ -45,8 +85,8 @@ constraints, unlike the other types, but they are two different types.
 - In the same way, a `[Nat]` can be used where an `[Int]` is expected, and an `[Int]` where a
   `[Nat]` is expected adds a condition: each element is at least 0. In an answer or in a proof,
   this condition is written `l: [Nat]`.
-- `a - b` is an `Int`. A rule that returns it as a `Nat` has no result when it is
-  negative, and `check` reports the missing case.
+- `a - b` is an `Int`. A rule that returns it as a `Nat` must show that it is not negative:
+  see [A result keeps its type](#a-result-keeps-its-type).
 
 A variable is a `Nat` when every relation, list or record that uses it expects a
 `Nat` there. If one of them expects an `Int`, it is an `Int`. A variable used only
@@ -223,11 +263,12 @@ decl     = "symbol" Upper
          | [ "admit" ] "law" lower "is" ( "defined" | "unique" ) [ "proof" script ]
          | "admit" "law" lower "(" vars ")" ":" clause ;
 effects  = effect { "," effect } ;   effect = ( "+" | "-" ) atom ;
-header   = lower "(" params ")" [ ":" type [ "?" ] ] ;
+header   = lower "(" params ")" [ ":" ( type | record ) [ "?" ] ] ;
 params   = param { "," param } ;     param = lower ":" type ;
 type     = Upper | "[" type "]" ;
 variants = Upper { "|" Upper } ;
-record   = "{" params "}" ;
+record   = "{" member { "," member } "}" ;
+member   = param | lower ":" expr cmp expr ;
 clause   = [ literals "->" ] conclusion ;
 literals = literal { "," literal } ;
 literal  = [ "not" ] atom | expr cmp expr ;
@@ -235,7 +276,7 @@ cmp      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
 script   = tactic { tactic } { "|" branch ":" script } ;
 branch   = lower [ "with" lower "=" lower { "," lower "=" lower } ] | expr ;
 tactic   = "induction" expr | "cases" expr | "split" literal | "have" literal
-         | "use" lower [ "." lower ] "(" exprs ")" | "compute" | "auto" | "?" ;
+         | "use" lower [ "." lower ] "(" exprs ")" | "use" lower "." lower | "compute" | "auto" | "?" ;
 ```
 
 A file of changes is `{ "change" text { effect | atom } }`, with one effect or action on each

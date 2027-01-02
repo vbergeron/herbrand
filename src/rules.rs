@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use crate::action::{Actions, Change, Delta};
 use crate::ast;
-use crate::core::{Kind, Lit, Pred, Program, Statement, Term, Ty, TypeDef, Var};
+use crate::core::{Kind, Lit, Pred, Program, Record, Statement, Term, Ty, TypeDef, Var};
 use crate::data::{Row, Schema, Value};
 use crate::diag::{Diag, Span};
 use crate::eval::{self, Evaluator, GaveUp};
@@ -85,7 +85,7 @@ impl Rules {
     pub fn new(source: &str) -> Result<Rules, Vec<Diag>> {
         let syntax = parser::parse(source)?;
         let types = types::check(&syntax)?;
-        let mut core = lower::lower(&syntax, &types);
+        let mut core = lower::lower(&syntax, &types)?;
         statics::check(&mut core)?;
         let actions = Actions::new(&syntax)?;
         Ok(Rules { syntax: syntax.into(), core: core.into(), actions: actions.into() })
@@ -237,11 +237,15 @@ impl Rules {
             (Ty::Named(name), _) => match (self.core.types.get(name), value) {
                 (Some(TypeDef::Symbol), Value::Symbol(_)) => true,
                 (Some(TypeDef::Enum(cs)), Value::Choice(c)) => cs.contains(c),
-                (Some(TypeDef::Record(types)), Value::Record(n, fields)) => {
+                (Some(TypeDef::Record(Record { fields: types, .. })), Value::Record(n, fields)) => {
                     n == name
                         && types.len() == fields.len()
                         && (types.iter().zip(fields))
                             .all(|((n, ty), (m, value))| n == m && self.fits(value, ty))
+                        && {
+                            let args: Vec<Term> = fields.iter().map(|f| f.1.term()).collect();
+                            self.core.broken(name, &args).is_none()
+                        }
                 }
                 _ => false,
             },
@@ -295,7 +299,7 @@ impl Rules {
         let mut core = Program::clone(&self.core);
         let query = parser::parse_query(text)?;
         let types = types::check_query(&self.syntax, "query", &query)?;
-        let (vars, lits) = lower::lower_query(&mut core, &query, &types);
+        let (vars, lits) = lower::lower_query(&mut core, &query, &types)?;
         let lits: Vec<_> = core.conditions(&vars, 0).into_iter().chain(lits).collect();
         Ok(Question { core, vars, lits })
     }
@@ -411,8 +415,12 @@ impl Scope {
                 Ty::List(item) => todo.push(item),
                 Ty::Named(name) if !types.contains_key(name) => {
                     let Some(def) = program.types.get(name) else { continue };
-                    types.insert(name.clone(), def.clone());
-                    if let TypeDef::Record(fields) = def {
+                    let mut moved = def.clone();
+                    if let TypeDef::Record(r) = &mut moved {
+                        r.span = nowhere;
+                    }
+                    types.insert(name.clone(), moved);
+                    if let TypeDef::Record(Record { fields, .. }) = def {
                         todo.extend(fields.iter().map(|(_, ty)| ty));
                     }
                 }

@@ -210,12 +210,12 @@ fn emit_question(out: &mut String, program: &Program, vars: &[Var], query: &[Lit
                 let all: Vec<String> = cs.iter().map(|c| atom(c)).collect();
                 printer.push(format!("'$choice'([{}])", all.join(", ")));
             }
-            TypeDef::Record(fields) => {
+            TypeDef::Record(Record { fields, .. }) => {
                 let vars: Vec<String> = (0..fields.len()).map(|i| format!("V{i}")).collect();
                 let pairs: Vec<String> =
                     fields.iter().zip(&vars).map(|((f, _), v)| format!("'{f}'-{v}")).collect();
                 let (vars, pairs) = (vars.join(", "), pairs.join(", "));
-                printer.push(format!("'$record'({}({vars}), [{pairs}])", lower_first(name)));
+                printer.push(format!("'$record'({}({vars}), [{pairs}])", functor_of(name)));
             }
         }
     }
@@ -411,6 +411,13 @@ const OPERATORS: &[&str] = &[
     "xor",
 ];
 
+/// The Prolog name of a constructor with arguments.
+fn functor_of(constructor: &str) -> String {
+    let name = lower_first(constructor);
+    // The type of a result is not a name that the program can write.
+    if name.contains('.') { format!("'{name}'") } else { name }
+}
+
 /// A name used alone, as a value or before `/`.
 fn atom(name: &str) -> String {
     // A symbol from the data keeps its double quotes, so it is never a constructor. Prolog
@@ -502,7 +509,7 @@ impl Names {
             Term::Con(c, args) if args.is_empty() => atom(c),
             Term::Con(c, args) => {
                 let args: Vec<String> = args.iter().map(|a| self.term(a)).collect();
-                format!("{}({})", lower_first(c), args.join(", "))
+                format!("{}({})", functor_of(c), args.join(", "))
             }
         }
     }

@@ -58,8 +58,8 @@ rule total(l: [Int]): Int
 rule total(l: [Int]): Int?
 | only: total(l) = nats(l)
 
-# The result of `tail` is an `[Int]`, which may not be a `[Nat]`.
-=== false: no case covers l = [
+# The result of `tail` is an `[Int]`, which may not be a `[Nat]`: it would be lost.
+=== false: rule rest, case only: the result may not satisfy `[Nat]`: `tail(l): [Nat]`
 rule tail(l: [Int]): [Int]
 | none: tail([]) = []
 | some: tail([_, ..r]) = r
@@ -75,7 +75,7 @@ rule both(a: [Nat], b: [Int]): [Int]
 | only: both(a, b) = a ++ b
 law first(a, x): both([x], []) = a -> x >= 0 proof auto
 
-=== false: no case covers
+=== false: rule both, case only: the result may not satisfy `[Nat]`: `a ++ b: [Nat]`
 rule both(a: [Nat], b: [Int]): [Nat]
 | only: both(a, b) = a ++ b
 
@@ -85,11 +85,11 @@ rule both(a: [Nat], b: [Int]): [Nat]
 law inside(b): safe(b.items), box(b) >= 0 -> nats(b.items) >= 0 proof auto
 law tree(t): spine(t) >= 0 proof auto
 rule fill(l: [Int]): Box?
-| only: fill(l) = { items: l }
+| only: safe(l) -> fill(l) = { items: l }
 law filled(l, b): fill(l) = b -> box(b) = ints(l) proof auto
 law only_safe(l, b): fill(l) = b -> safe(l) proof auto
 
-=== false: no case covers l = [-
+=== false: rule fill, case only: the result may not satisfy `[Nat]`: `l: [Nat]`
 rule fill(l: [Int]): Box
 | only: fill(l) = { items: l }
 

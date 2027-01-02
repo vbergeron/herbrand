@@ -7,7 +7,7 @@ use crate::ast::{Half, LawProof, Script, Tactic, TacticKind};
 use crate::core::*;
 use crate::diag::{Diag, Severity};
 use crate::eval::{Evaluator, World};
-use crate::kernel::Kernel;
+use crate::kernel::{Kernel, Proof, Step};
 use crate::script;
 use crate::search::{self, Stuck};
 use crate::statics::{below, dependency_order};
@@ -54,8 +54,17 @@ pub fn verify(program: Program, mode: Mode) -> Result<Report, Vec<Diag>> {
         Some(d) if d.is_error() => return Err(vec![d]),
         doubt => doubt,
     };
+    diags.extend(empty_types(&program, &kernel));
+    if diags.iter().any(Diag::is_error) {
+        return Err(diags);
+    }
+    keep_conditions(&program, &mut kernel);
     let mut promises = Promises::new(&program);
     promises.search(&mut kernel, &mut diags);
+    let lost = lost_results(&program, &kernel);
+    if !lost.is_empty() {
+        return Err(lost);
+    }
     // A law may use the promises: when one is false, its failure would say little.
     if diags.iter().any(Diag::is_error) {
         return Err(diags);
@@ -315,6 +324,124 @@ fn empty_inputs(program: &Program, kernel: &Kernel) -> Vec<Diag> {
         }
     }
     diags
+}
+
+/// The record types whose conditions contradict each other: every law about them would be
+/// proved.
+fn empty_types(program: &Program, kernel: &Kernel) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    for (name, def) in &program.types {
+        let TypeDef::Record(r) = def else { continue };
+        let fields = r.fields.iter().map(|(f, ty)| Var { name: f.clone(), ty: ty.clone() });
+        let all = r.conditions.iter().map(|c| c.lit.clone()).collect();
+        let never = Lit::Cmp(Cmp::Eq, Expr::int(0), Expr::int(1));
+        let nothing = Statement::new(program, fields.collect(), all, vec![], vec![never]);
+        if !r.conditions.is_empty() && search::prove(kernel, &nothing).is_ok() {
+            let message = format!("no value of type `{name}` can be built");
+            diags.push(Diag::new(r.span, message).help("its conditions contradict each other"));
+        }
+    }
+    diags
+}
+
+/// The theorems that say what the header of a rule promises about its result. Each case
+/// contains these conditions, so they only need to be read there.
+fn keep_conditions(program: &Program, kernel: &mut Kernel) {
+    for (name, pred) in &program.preds {
+        let Some(Var { ty: Ty::Named(ty), .. }) = pred.params.get(pred.inputs()) else { continue };
+        let Some(TypeDef::Record(result)) = program.types.get(ty) else { continue };
+        if *ty != result_type(name) {
+            continue;
+        }
+        let n = pred.inputs();
+        let mut vars = pred.params[..n].to_vec();
+        vars.extend(result.fields.iter().map(|(f, ty)| Var { name: f.clone(), ty: ty.clone() }));
+        let mut args: Vec<Term> = (0..n).map(Term::Var).collect();
+        args.push(Term::Con(ty.clone(), (n..vars.len()).map(Term::Var).collect()));
+        let call = Lit::Atom(name.clone(), args);
+        for c in program.result_conditions(name) {
+            let s = Statement::new(program, vars.clone(), vec![call.clone()], vec![], vec![c.lit]);
+            let step = Step::Unfold(s.types.len());
+            let cases = kernel.start(&s).step(kernel, &step).expect("it is a call of a rule");
+            let cases = cases.iter().map(|s| search::finish(kernel, s).ok());
+            if let Some(children) = cases.collect() {
+                let title = search::one_condition(name, &c.name);
+                kernel.prove(&title, s, &Proof { step, children }).expect(REFUSED);
+            }
+        }
+    }
+}
+
+/// The cases whose result may not have its type. Such a result would not exist, and nothing
+/// would say so.
+fn lost_results(program: &Program, kernel: &Kernel) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    for (name, pred) in &program.preds {
+        for c in &pred.clauses {
+            let (types, kept) = c.types.split_at(c.types.len() - c.kept.len());
+            for (what, l) in c.kept.iter().zip(kept) {
+                let s = Statement {
+                    vars: c.vars.clone(),
+                    types: types.to_vec(),
+                    hyps: c.body.clone(),
+                    ex: vec![],
+                    goals: vec![l.clone()],
+                    ex_types: vec![],
+                };
+                let Err(stuck) = search::prove(kernel, &s) else { continue };
+                let shown = shown(program, c, l);
+                let place = place(name, &c.name);
+                let message = format!("{place}: the result may not satisfy {what}: {shown}");
+                let d = Diag::new(c.span, message).help(
+                    "this result would be lost: add the condition to the case, or one that implies it",
+                );
+                diags.push(explain(d, program, &s, &stuck));
+            }
+        }
+    }
+    diags
+}
+
+/// A variable of a case: its name, or the call that gives its value.
+fn written(program: &Program, c: &Clause, v: usize) -> String {
+    if !c.vars[v].name.is_empty() {
+        return c.vars[v].name.clone();
+    }
+    let call = c.body.iter().find_map(|l| match l {
+        Lit::Atom(p, args) if args.last() == Some(&Term::Var(v)) => {
+            let inputs = args.len() - 1;
+            // A call only depends on the variables that come before its result.
+            let plain = args[..inputs].iter().all(|t| {
+                let mut vars = BTreeSet::new();
+                t.vars(&mut vars);
+                !vars.contains(&v)
+            });
+            (plain && program.preds[p].promise != Promise::None).then(|| (p, &args[..inputs]))
+        }
+        _ => None,
+    });
+    match call {
+        Some((p, inputs)) => program.show_call(p, inputs, &|v| written(program, c, v)),
+        None => format!("_{v}"),
+    }
+}
+
+/// A condition on the result of a case, as the author would write it.
+fn shown(program: &Program, c: &Clause, l: &Lit) -> String {
+    let value = |e: &Expr| {
+        let Expr::Term(Term::Var(v)) = e else { return e.clone() };
+        let named = !c.vars[*v].name.is_empty();
+        let definition = c.body.iter().find_map(|l| match l {
+            Lit::Cmp(Cmp::Eq, a, b) if a == e => Some(b.clone()),
+            _ => None,
+        });
+        definition.filter(|_| !named).unwrap_or(e.clone())
+    };
+    let l = match l {
+        Lit::Cmp(op, a, b) => Lit::Cmp(*op, value(a), value(b)),
+        _ => l.clone(),
+    };
+    format!("`{}`", program.show_lit(&l, &|v| written(program, c, v)))
 }
 
 /// The search builds its proofs with the steps of the kernel: a refusal is a bug.

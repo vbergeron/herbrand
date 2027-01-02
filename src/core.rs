@@ -63,6 +63,12 @@ pub fn type_name(ty: &Ty) -> String {
     format!(": {ty}")
 }
 
+/// The name of the type of a result that is a record written in the header of this rule. The
+/// program cannot write it.
+pub fn result_type(rule: &str) -> String {
+    format!("{rule}.result")
+}
+
 /// Constructor names of lists. They start with a lowercase letter, so they
 /// cannot clash with a constructor of the program.
 pub const NIL: &str = "nil";
@@ -153,6 +159,9 @@ pub struct Clause {
     pub vars: Vec<Var>,
     /// What the types of the variables say about them. They come before the body.
     pub types: Vec<Lit>,
+    /// The last conditions of `types` say that the result has its type: the name of each one,
+    /// for messages. The other conditions must imply them.
+    pub kept: Vec<String>,
     pub head: Vec<Term>,
     pub body: Vec<Lit>,
 }
@@ -196,6 +205,9 @@ pub struct Pred {
     /// Names and types of the arguments; the result, if any, comes last.
     pub params: Vec<Var>,
     pub promise: Promise,
+    /// What the header says about the result. Variables are the parameters, then the fields of
+    /// the result.
+    pub conditions: Vec<Condition>,
     pub clauses: Vec<Clause>,
 }
 
@@ -213,7 +225,22 @@ impl Pred {
 pub enum TypeDef {
     Symbol,
     Enum(Vec<String>),
-    Record(Vec<(String, Ty)>),
+    Record(Record),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Record {
+    pub span: Span,
+    pub fields: Vec<(String, Ty)>,
+    /// What every value satisfies. Variables are the fields.
+    pub conditions: Vec<Condition>,
+}
+
+/// `valid: rebate <= price`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Condition {
+    pub name: String,
+    pub lit: Lit,
 }
 
 /// For all `vars`, if `hyps` hold then there are `ex` such that `goals` hold.
@@ -323,11 +350,38 @@ impl Program {
             Ty::Named(n) => match self.types.get(n)? {
                 TypeDef::Symbol => None,
                 TypeDef::Enum(cs) => Some(cs.iter().map(|c| (c.clone(), vec![])).collect()),
-                TypeDef::Record(fields) => {
+                TypeDef::Record(Record { fields, .. }) => {
                     Some(vec![(n.clone(), fields.iter().map(|f| f.1.clone()).collect())])
                 }
             },
         }
+    }
+
+    /// What each value built with this constructor satisfies. Variables are its arguments.
+    pub fn conditions_on(&self, constructor: &str) -> &[Condition] {
+        match self.types.get(constructor) {
+            Some(TypeDef::Record(r)) => &r.conditions,
+            _ => &[],
+        }
+    }
+
+    /// The first condition of a record that these values do not satisfy.
+    pub fn broken(&self, constructor: &str, args: &[Term]) -> Option<&Condition> {
+        let value = |v: usize| args[v].clone();
+        let fails = |c: &&Condition| c.lit.map(&value).is_true() != Some(true);
+        self.conditions_on(constructor).iter().find(fails)
+    }
+
+    /// What is known about the result of this rule, when it is a record written in its header.
+    /// Variables are the parameters, then the fields.
+    pub fn result_conditions(&self, rule: &str) -> Vec<Condition> {
+        let pred = &self.preds[rule];
+        let n = pred.inputs();
+        let own = self
+            .conditions_on(&result_type(rule))
+            .iter()
+            .map(|c| Condition { name: c.name.clone(), lit: c.lit.map(&|v| Term::Var(n + v)) });
+        pred.conditions.iter().cloned().chain(own).collect()
     }
 
     /// Does some value of the same shape not have this type?
@@ -335,7 +389,7 @@ impl Program {
         let mut seen = BTreeSet::new();
         let mut todo = vec![ty.clone()];
         while let Some(ty) = todo.pop() {
-            if ty == Ty::Nat {
+            if ty == Ty::Nat || matches!(&ty, Ty::Named(n) if !self.conditions_on(n).is_empty()) {
                 return true;
             }
             if seen.insert(ty.clone()) {
@@ -411,9 +465,11 @@ impl Program {
             span,
             vars: parts.iter().map(var).collect(),
             types: vec![],
+            kept: vec![],
             head: vec![Term::Con(c.clone(), (0..parts.len()).map(Term::Var).collect())],
             body: (parts.iter().enumerate())
                 .filter_map(|(i, ty)| self.condition(ty, Term::Var(i)))
+                .chain(self.conditions_on(c).iter().map(|c| c.lit.clone()))
                 .collect(),
         };
         let pred = Pred {
@@ -421,6 +477,7 @@ impl Program {
             span,
             params: vec![var(ty)],
             promise: Promise::None,
+            conditions: vec![],
             clauses: constructors.iter().map(case).collect(),
         };
         self.preds.insert(name, pred);
@@ -484,7 +541,7 @@ impl Program {
                 }
             }
             Term::Con(c, args) => match self.types.get(c) {
-                Some(TypeDef::Record(fields)) if fields.len() == args.len() => {
+                Some(TypeDef::Record(Record { fields, .. })) if fields.len() == args.len() => {
                     let fields: Vec<_> = fields
                         .iter()
                         .zip(args)
@@ -497,6 +554,15 @@ impl Program {
         }
     }
 
+    /// Writes a call, without its result.
+    pub fn show_call(&self, p: &str, inputs: &[Term], name: &dyn Fn(usize) -> String) -> String {
+        let shown: Vec<String> = inputs.iter().map(|a| self.show(a, name)).collect();
+        match (p.starts_with("++"), &shown[..]) {
+            (true, [a, b]) => format!("{a} ++ {b}"),
+            (_, inputs) => format!("{p}({})", inputs.join(", ")),
+        }
+    }
+
     /// Writes a condition in the syntax of the language.
     pub fn show_lit(&self, l: &Lit, name: &dyn Fn(usize) -> String) -> String {
         let atom = |p: &str, args: &[Term]| {
@@ -504,13 +570,9 @@ impl Program {
                 return format!("{}: {ty}", self.show(t, name));
             }
             let n = self.preds.get(p).map_or(args.len(), Pred::inputs);
-            let shown: Vec<String> = args.iter().map(|a| self.show(a, name)).collect();
-            let call = match (p.starts_with("++"), &shown[..n]) {
-                (true, [a, b]) => format!("{a} ++ {b}"),
-                (_, inputs) => format!("{p}({})", inputs.join(", ")),
-            };
-            match shown.get(n) {
-                Some(result) => format!("{call} = {result}"),
+            let call = self.show_call(p, &args[..n], name);
+            match args.get(n) {
+                Some(result) => format!("{call} = {}", self.show(result, name)),
                 None => call,
             }
         };
@@ -599,6 +661,22 @@ impl Expr {
         }
     }
 
+    /// The value, when it has no variable. `None` if it is too large.
+    fn value(&self) -> Option<i128> {
+        match self {
+            Expr::Term(Term::Int(n)) => Some(*n),
+            Expr::Term(_) => None,
+            Expr::Bin(op, a, b) => {
+                let (a, b) = (a.value()?, b.value()?);
+                match op {
+                    Arith::Add => a.checked_add(b),
+                    Arith::Sub => a.checked_sub(b),
+                    Arith::Mul => a.checked_mul(b),
+                }
+            }
+        }
+    }
+
     pub fn vars(&self, out: &mut BTreeSet<usize>) {
         match self {
             Expr::Term(t) => t.vars(out),
@@ -616,6 +694,28 @@ impl Lit {
         match ty {
             Ty::Int | Ty::Nat => Lit::Cmp(Cmp::Eq, Expr::Term(a), Expr::Term(b)),
             _ => Lit::Eq(a, b),
+        }
+    }
+
+    /// Does this comparison hold? `None` if it has variables, calls a relation, or if a number
+    /// is too large.
+    pub fn is_true(&self) -> Option<bool> {
+        let plain = self.var_set().is_empty();
+        match self {
+            Lit::Eq(a, b) => plain.then(|| a == b),
+            Lit::Ne(a, b) => plain.then(|| a != b),
+            Lit::Cmp(op, a, b) => {
+                let (a, b) = (a.value()?, b.value()?);
+                Some(match op {
+                    Cmp::Eq => a == b,
+                    Cmp::Ne => a != b,
+                    Cmp::Lt => a < b,
+                    Cmp::Le => a <= b,
+                    Cmp::Gt => a > b,
+                    Cmp::Ge => a >= b,
+                })
+            }
+            _ => None,
         }
     }
 

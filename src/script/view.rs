@@ -145,7 +145,7 @@ impl<'a> Runner<'a> {
         while let Some((path, t)) = fields.pop() {
             let Term::Con(c, args) = t else { continue };
             let Some(TypeDef::Record(declared)) = program.types.get(c) else { continue };
-            for ((f, _), a) in declared.iter().zip(args) {
+            for ((f, _), a) in declared.fields.iter().zip(args) {
                 let path = format!("{path}.{f}");
                 if let Term::Var(v) = a {
                     view.texts.entry(*v).or_insert_with(|| path.clone());

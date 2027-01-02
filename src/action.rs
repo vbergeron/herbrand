@@ -132,8 +132,8 @@ impl Actions {
         if !diags.is_empty() {
             return Err(diags);
         }
-        let signatures = lower::lower(&syntax, &types::check(&syntax)?);
-        let mut program = lower::lower(&rules, &types::check(&rules)?);
+        let signatures = lower::lower(&syntax, &types::check(&syntax)?)?;
+        let mut program = lower::lower(&rules, &types::check(&rules)?)?;
         for decl in &source.decls {
             let Decl::Action { name, params, .. } = decl else { continue };
             for (rule, _) in &cases[&name.text] {
@@ -195,7 +195,7 @@ impl Actions {
         let atoms: Vec<Literal> =
             change.items.iter().map(|i| Literal::Atom(i.atom().clone())).collect();
         let types = types::check_query(&self.syntax, &place, &atoms)?;
-        let (_, lits) = lower::lower_query(&mut self.signatures.clone(), &atoms, &types);
+        let (_, lits) = lower::lower_query(&mut self.signatures.clone(), &atoms, &types)?;
         let items = change.items.iter().zip(lits).map(|(item, lit)| {
             let Lit::Atom(name, args) = lit else { unreachable!("one atom for each item") };
             let act = match item {

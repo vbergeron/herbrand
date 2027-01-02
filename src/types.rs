@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use crate::ast::*;
-use crate::core::Ty;
+use crate::core::{Ty, result_type};
 use crate::diag::{Diag, Span};
 use crate::lexer::is_bare_symbol;
 
@@ -23,6 +23,8 @@ struct Env {
     /// Record types have their fields; other types have `None`.
     types: BTreeMap<String, Option<Vec<(String, Ty)>>>,
     constructors: HashMap<String, String>,
+    /// The names of the conditions of each record type.
+    proofs: HashMap<String, Vec<String>>,
     relations: HashMap<String, Relation>,
     /// The relations with a result: can it be missing?
     promises: HashMap<String, bool>,
@@ -98,9 +100,7 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
                             env.constructors.insert(v.text.clone(), name.text.clone());
                         }
                     }
-                    TypeDef::Record(fields) => {
-                        unique(fields.iter().map(|f| &f.name), "field", diags)
-                    }
+                    TypeDef::Record(record) => members(&mut env, &name.text, record, diags),
                 }
             }
             Decl::Input { name, params } => {
@@ -114,6 +114,25 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
             Decl::Rule { header, cases } => {
                 relations.push(&header.name);
                 unique(header.params.iter().map(|p| &p.name), "parameter", diags);
+                if let Some(record) = header.result.as_ref().and_then(|r| r.record.as_ref()) {
+                    members(&mut env, &result_type(&header.name.text), record, diags);
+                    let clash = |n: &Name, mut others: Vec<&Name>| {
+                        others.retain(|o| o.text == n.text);
+                        (!others.is_empty())
+                            .then(|| format!("`{}` has two meanings in this rule", n.text))
+                    };
+                    let help = "a condition on the result can use the parameters and the fields: \
+                                give them different names";
+                    for f in &record.fields {
+                        let clash = clash(&f.name, header.params.iter().map(|p| &p.name).collect());
+                        diags.extend(clash.map(|m| Diag::new(f.name.span, m).help(help)));
+                    }
+                    let help = "`use` names a case and a condition in the same way";
+                    for p in &record.proofs {
+                        let clash = clash(&p.name, cases.iter().map(|c| &c.name).collect());
+                        diags.extend(clash.map(|m| Diag::new(p.name.span, m).help(help)));
+                    }
+                }
                 unique(cases.iter().map(|c| &c.name), "case", diags);
             }
             Decl::Action { name, .. } => relations.push(name),
@@ -163,9 +182,9 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
             params.iter().map(|p| resolve_type(&env, &p.ty, diags)).collect()
         };
         match decl {
-            Decl::Type { name, def: TypeDef::Record(fields) } => {
-                let tys = resolve(fields);
-                let names = fields.iter().map(|f| f.name.text.clone());
+            Decl::Type { name, def: TypeDef::Record(record) } => {
+                let tys = resolve(&record.fields);
+                let names = record.fields.iter().map(|f| f.name.text.clone());
                 env.types.insert(name.text.clone(), Some(names.zip(tys).collect()));
             }
             Decl::Input { name, params } => {
@@ -174,6 +193,12 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
             }
             Decl::Fact { header, .. } | Decl::Rule { header, .. } => {
                 let params = resolve(&header.params);
+                if let Some(record) = header.result.as_ref().and_then(|r| r.record.as_ref()) {
+                    let tys = resolve(&record.fields);
+                    let names = record.fields.iter().map(|f| f.name.text.clone());
+                    let name = result_type(&header.name.text);
+                    env.types.insert(name, Some(names.zip(tys).collect()));
+                }
                 let result = header.result.as_ref().map(|r| resolve_type(&env, &r.ty, diags));
                 env.relations.insert(header.name.text.clone(), Relation { params, result });
             }
@@ -184,6 +209,15 @@ fn declare(program: &Program, diags: &mut Vec<Diag>) -> Env {
         reject_infinite_records(program, &env, diags);
     }
     env
+}
+
+fn members(env: &mut Env, ty: &str, record: &Record, diags: &mut Vec<Diag>) {
+    let names = record.fields.iter().map(|f| &f.name);
+    unique(names.chain(record.proofs.iter().map(|p| &p.name)), "member", diags);
+    let proofs = record.proofs.iter().map(|p| p.name.text.clone()).collect();
+    env.proofs.insert(ty.into(), proofs);
+    // It is known from now on, and its fields are read later.
+    env.types.insert(ty.into(), None);
 }
 
 fn resolve_type(env: &Env, ty: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
@@ -249,6 +283,13 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
             }
         }
         Decl::Rule { header, cases } => {
+            if let Some(record) = header.result.as_ref().and_then(|r| r.record.as_ref()) {
+                let place = format!("rule {}", header.name.text);
+                let params = header.params.iter().map(|p| &p.name);
+                let params = params.zip(env.relations[&header.name.text].params.iter().cloned());
+                let result = result_type(&header.name.text);
+                conditions(env, &place, params.collect(), &result, record, types, diags);
+            }
             for case in cases {
                 let place = crate::core::place(&header.name.text, &case.name.text);
                 let mut c = Clauses::new(env, place);
@@ -269,8 +310,42 @@ fn check_decl(env: &Env, decl: &Decl, types: &mut Types, diags: &mut Vec<Diag>) 
             c.finish(&clause.literals(), types, diags);
         }
         Decl::Promise { rule, half, .. } => check_promise(env, rule, *half, diags),
+        Decl::Type { name, def: TypeDef::Record(record) } => {
+            let place = format!("type {}", name.text);
+            conditions(env, &place, vec![], &name.text, record, types, diags);
+        }
         // The cases of an action are checked as rules: see `action`.
         Decl::Symbol(_) | Decl::Type { .. } | Decl::Input { .. } | Decl::Action { .. } => {}
+    }
+}
+
+/// The conditions of a record: each one uses these parameters, and the fields on its left.
+fn conditions(
+    env: &Env,
+    place: &str,
+    params: Vec<(&Name, Ty)>,
+    ty: &str,
+    record: &Record,
+    types: &mut Types,
+    diags: &mut Vec<Diag>,
+) {
+    let declared = env.types[ty].as_ref().expect("a record");
+    let fields = record.fields.iter().map(|f| &f.name).zip(declared.iter().map(|f| &f.1));
+    let fields: Vec<(&Name, &Ty)> = fields.collect();
+    for p in &record.proofs {
+        let known = params.iter().map(|(n, t)| (*n, t));
+        let known: Vec<(&Name, &Ty)> = known.chain(fields[..p.left].iter().copied()).collect();
+        let mut c = Clauses::new(env, place.into());
+        c.closed = true;
+        for (name, ty) in &known {
+            let ty = erase(ty);
+            c.vars.insert(name.text.clone(), Var { ty, span: name.span, uses: 0 });
+        }
+        c.condition(&p.condition);
+        if c.diags.is_empty() {
+            c.literal(&p.condition);
+        }
+        c.finish(&[&p.condition], types, diags);
     }
 }
 
@@ -307,6 +382,8 @@ struct Clauses<'a> {
     vars: BTreeMap<String, Var>,
     /// In a `given` or a `law`, variables must be listed in the header.
     closed: bool,
+    /// The last literal is the conclusion of a rule.
+    defines: bool,
     solved: Vec<Option<Ty>>,
     pending: Vec<Pending>,
     exprs: Vec<(Span, Ty)>,
@@ -322,6 +399,7 @@ impl<'a> Clauses<'a> {
             place,
             vars: BTreeMap::new(),
             closed: false,
+            defines: false,
             solved: vec![],
             pending: vec![],
             exprs: vec![],
@@ -473,8 +551,44 @@ impl<'a> Clauses<'a> {
         relation.result.as_ref().map(erase)
     }
 
+    /// A condition of a record is one comparison, and only reads fields.
+    fn condition(&mut self, literal: &Literal) {
+        let Literal::Compare { left, right, .. } = literal else {
+            return self.error_help(
+                literal.span(),
+                "a condition of a record cannot use a relation",
+                "compare the fields: `valid: rebate <= price`",
+            );
+        };
+        let plain = |k: &ExprKind| match k {
+            ExprKind::Int(_) | ExprKind::Var(_) | ExprKind::Constructor(_) => true,
+            ExprKind::List(items, None) => items.is_empty(),
+            ExprKind::Binary(op, ..) => *op != BinOp::Concat,
+            _ => false,
+        };
+        for side in [left, right] {
+            if let Some(span) = find(side, &|k| !plain(k)) {
+                self.error_help(
+                    span,
+                    "a condition of a record only uses its fields, numbers and constructors",
+                    "give the value that it needs a field of its own",
+                );
+            }
+            let known: Vec<String> = self.vars.keys().cloned().collect();
+            let unknown = |k: &ExprKind| matches!(k, ExprKind::Var(n) if !known.contains(n));
+            if let Some(span) = find(side, &unknown) {
+                self.error_help(
+                    span,
+                    "this is not a field on the left of the condition",
+                    "a condition comes after the fields that it uses",
+                );
+            }
+        }
+    }
+
     /// The conclusion of a case defines the relation of the header.
     fn conclusion(&mut self, header: &Header, literal: &Literal) {
+        self.defines = header.result.is_some();
         let name = &header.name.text;
         let functional = header.result.is_some();
         let help = if functional {
@@ -676,7 +790,8 @@ impl<'a> Clauses<'a> {
         }
         if self.diags.is_empty() {
             let vars = self.vars.iter().map(|(n, v)| (n.clone(), self.resolve(&v.ty))).collect();
-            self.diags = naturals::separate(self.env, &self.place, vars, literals, types);
+            self.diags =
+                naturals::separate(self.env, &self.place, vars, literals, self.defines, types);
         }
         self.diags.sort_by_key(|d| (d.span.line, d.span.col));
         out.append(&mut self.diags);
@@ -778,9 +893,18 @@ impl<'a> Clauses<'a> {
             _ => None,
         };
         let field_type = |name: &str| declared?.iter().find(|(n, _)| n == name).map(|(_, t)| t);
+        let is_proof = |name: &str| match known {
+            Ty::Named(n) => env.proofs.get(n).is_some_and(|all| all.iter().any(|p| p == name)),
+            _ => false,
+        };
         match pending {
             Pending::Field { field, ty, .. } => match field_type(&field.text) {
                 Some(t) => self.expect(field.span, t, &ty),
+                None if is_proof(&field.text) => self.error_help(
+                    field.span,
+                    format!("`{}` is a proof of {known}, not a value", field.text),
+                    "it does not exist when the program runs; a proof can `use` it",
+                ),
                 None => {
                     self.error(
                         field.span,
@@ -796,6 +920,11 @@ impl<'a> Clauses<'a> {
                 for (name, ty) in &fields {
                     match field_type(&name.text) {
                         Some(t) => self.expect(name.span, t, ty),
+                        None if is_proof(&name.text) => self.error_help(
+                            name.span,
+                            format!("`{}` is a proof of {known}, not a value", name.text),
+                            "give the fields only: the condition is checked",
+                        ),
                         None => {
                             self.error(
                                 name.span,

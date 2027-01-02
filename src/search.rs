@@ -339,7 +339,7 @@ impl<'a> Search<'a> {
             return Ok(Evidence::Hyp(i));
         }
         let Lit::Atom(p, args) = l else {
-            return linear::entails(s.hyps(), l).ok_or_else(|| l.clone());
+            return evidence(s, l).ok_or_else(|| l.clone());
         };
         let Some((case, instance, body)) = self.type_case(p, &args[0]) else {
             return Err(l.clone());
@@ -368,10 +368,7 @@ impl<'a> Search<'a> {
 
     /// The type of a value built with a constructor says something about its parts.
     pub(crate) fn open_type(&self, s: &Sequent) -> Option<Step> {
-        let known = |l: &Lit| {
-            let stated = l.var_set().is_empty() && linear::stated(&[], l, &Some).is_some();
-            s.hyps().contains(l) || stated
-        };
+        let known = |l: &Lit| s.hyps().contains(l) || l.is_true() == Some(true);
         s.hyps().iter().enumerate().find_map(|(i, h)| {
             let Lit::Atom(p, args) = h else { return None };
             let (_, _, body) = self.type_case(p, args.first()?)?;
@@ -1108,6 +1105,11 @@ pub fn one_result(function: &str) -> String {
     crate::ast::Half::Unique.law(function)
 }
 
+/// The name of the theorem that says that the results of a rule satisfy this condition.
+pub fn one_condition(rule: &str, condition: &str) -> String {
+    format!("{rule}.{condition}")
+}
+
 /// The relation that always has a result, if this is what the statement says.
 fn totality(s: &Statement) -> Option<&str> {
     let ([], [Lit::Atom(p, args)], [_]) = (&s.hyps[..], &s.goals[..], &s.ex[..]) else {
@@ -1117,8 +1119,8 @@ fn totality(s: &Statement) -> Option<&str> {
     (plain && args.len() == s.vars.len() + 1).then_some(p)
 }
 
-/// The conditions of a case, each followed by what the types say about the
-/// variables it is the first to mention.
+/// The conditions of a case, each followed by what the types say about the variables that
+/// have been mentioned.
 fn with_types(c: &Clause) -> Vec<Lit> {
     let mut seen = BTreeSet::new();
     c.head[..c.head.len().saturating_sub(1)].iter().for_each(|t| t.vars(&mut seen));
@@ -1126,16 +1128,19 @@ fn with_types(c: &Clause) -> Vec<Lit> {
         l.vars(&mut all);
         all
     });
-    let type_of = |v: &usize| c.types.iter().find(|l| l.var_set().contains(v)).cloned();
+    let mut left = c.types.clone();
+    let mut ready = |seen: &BTreeSet<usize>| -> Vec<Lit> {
+        left.extract_if(.., |l| l.var_set().is_subset(seen)).collect()
+    };
     // A variable of the conclusion that has no condition of its own.
-    let mut out: Vec<Lit> = seen.difference(&mentioned).filter_map(type_of).collect();
-    seen.clear();
+    seen.retain(|v| !mentioned.contains(v));
+    let mut out = ready(&seen);
     for l in &c.body {
         out.push(l.clone());
-        let new = l.var_set();
-        out.extend(new.difference(&seen).filter_map(type_of));
-        seen.extend(new);
+        l.vars(&mut seen);
+        out.extend(ready(&seen));
     }
+    out.extend(left);
     out
 }
 

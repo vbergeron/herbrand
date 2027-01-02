@@ -62,9 +62,9 @@ rule third(n: Nat): Nat
 | next: third(n + 3) = third(n) + 1
 rule abs(n: Int): Nat
 | neg: n < 0 -> abs(n) = 0 - n
-| pos: abs(n) = n
+| pos: n >= 0 -> abs(n) = n
 rule minus(a: Nat, b: Nat): Nat?
-| only: minus(a, b) = a - b
+| only: a >= b -> minus(a, b) = a - b
 rule double(n: Nat)
 | zero: double(0)
 | next: double(n - 2) -> double(n)
@@ -104,12 +104,27 @@ rule ints(v: [Int]): Int
 rule safe(v: [Nat])
 | any: safe(_)
 rule both(v: [Int]): Nat?
-| only: ints(v) = n -> both(v) = nats(v) + n
+| only: ints(v) = n, n >= 0 -> both(v) = nats(v) + n
 rule from(n: Int, v: [Int]): [Nat]?
-| only: from(n, v) = [n, ..v]
-rule boxes(t: [[Nat]]): Nat
+| only: n >= 0, safe(v) -> from(n, v) = [n, ..v]
+rule boxes(t: [[Nat]]): Int
 | empty: boxes([]) = 0
 | next: boxes([v, ..t]) = ints(v) + boxes(t)
+";
+
+/// Records with conditions, as arguments, results and elements of a list.
+const RECORDS: &str = "
+type Span = { low: Int, high: Int, ordered: low <= high }
+rule wide(s: Span): Nat
+| only: wide(s) = s.high - s.low
+rule wides(ss: [Span]): Nat
+| empty: wides([]) = 0
+| next: wides([s, ..r]) = wide(s) + wides(r)
+rule span(m: Int, n: Int): Span?
+| only: m <= n -> span(m, n) = { low: m, high: n }
+rule up(m: Int, n: Nat): { to: Int, above: to >= m }
+| zero: up(m, 0) = { to: m }
+| next: n >= 1 -> up(m, n) = { to: up(m, n - 1).to + 1 }
 ";
 
 /// Writes random laws over colours x, y, integers m, n, lists k, l, a tree t and
@@ -238,6 +253,33 @@ impl Writer {
         format!("law {name}({}): {body}\nproof auto", vars.join(", "))
     }
 
+    /// A law about records with conditions: spans s, t, lists of spans k, l, integers m, n.
+    fn about_records(&mut self, name: &str) -> String {
+        let fact = |w: &mut Self| {
+            let op = w.pick(&["=", ">=", "<=", "<", "!="]);
+            let list = w.pick(&["k", "[s]", "[s, ..k]", "k ++ l"]);
+            let number =
+                |w: &mut Self| w.pick(&["0", "0", "m", "n", "s.low", "s.high", "t.low", "wide(t)"]);
+            match w.0.below(8) {
+                0 | 1 => format!("s.low {op} {}", number(w)),
+                2 => format!("s.high {op} {}", number(w)),
+                3 => format!("wide(s) {op} {}", number(w)),
+                4 => format!("wides({list}) {op} {}", w.pick(&["0", "wides(k)", "wide(s)"])),
+                5 => format!("span(m, n).{} {op} {}", w.pick(&["low", "high"]), number(w)),
+                6 => format!("up(m, n).to {op} {}", number(w)),
+                _ => format!("span(m, n) {} s", w.pick(&["=", "!="])),
+            }
+        };
+        // `wide` says which record it is.
+        let mut premises = vec!["wide(s) >= 0".to_string(), "wide(t) >= 0".to_string()];
+        premises.extend((0..self.0.below(3)).map(|_| fact(self)));
+        let body = format!("{} -> {}", premises.join(", "), fact(self));
+        let used = |v: &str| body.split(|c: char| !c.is_alphanumeric()).any(|w| w == v);
+        let vars: Vec<&str> =
+            ["s", "t", "k", "l", "m", "n"].into_iter().filter(|v| used(v)).collect();
+        format!("law {name}({}): {body}\nproof auto", vars.join(", "))
+    }
+
     fn law(&mut self, name: &str) -> String {
         let premises: Vec<String> = (0..self.0.below(4)).map(|_| self.literal()).collect();
         let mut body = premises.join(", ");
@@ -313,6 +355,7 @@ enum About {
     Anything,
     Derivations,
     Types,
+    Records,
 }
 
 fn fuzz(seed: u64, count: usize, about: About) {
@@ -320,7 +363,7 @@ fn fuzz(seed: u64, count: usize, about: About) {
     let kernel_of = |source: &str| {
         check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap().kernel
     };
-    let base = PROGRAM;
+    let base = if about == About::Records { RECORDS } else { PROGRAM };
     let kernel: Kernel = kernel_of(base);
     let mut writer = Writer(Random(seed));
     let (mut tried, mut proved) = (0, 0);
@@ -329,6 +372,7 @@ fn fuzz(seed: u64, count: usize, about: About) {
             About::Anything => writer.law("fuzz"),
             About::Derivations => writer.about_derivations("fuzz"),
             About::Types => writer.about_types("fuzz"),
+            About::Records => writer.about_records("fuzz"),
         };
         // Some are ill-typed, for example `[] = []`.
         let Ok(program) = analyse(&format!("{base}{text}")) else { continue };
@@ -339,11 +383,15 @@ fn fuzz(seed: u64, count: usize, about: About) {
         let k = if program.preds.keys().all(|p| kernel.program().preds.contains_key(p)) {
             &kernel
         } else {
-            fresh = kernel_of(&format!(
-                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l) proof auto
+            let joined = match about {
+                About::Records => "law joined(k, l): wides(k ++ l) = wides(k ++ l) proof auto",
+                _ => {
+                    "law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l) proof auto
 law nats_of(k, l): nats(k ++ l) = nats(k ++ l) proof auto
 law ints_of(k, l): ints(k ++ l) = ints(k ++ l) proof auto"
-            ));
+                }
+            };
+            fresh = kernel_of(&format!("{base}{joined}"));
             &fresh
         };
         let start = std::time::Instant::now();
@@ -388,6 +436,10 @@ fn fuzz_4() {
 #[test]
 fn fuzz_derivations() {
     fuzz(5, 250, About::Derivations);
+}
+#[test]
+fn fuzz_records() {
+    fuzz(53, 150, About::Records);
 }
 #[test]
 fn fuzz_types() {
@@ -513,6 +565,34 @@ fn queries_run_in_both_directions() {
         (
             "a? ++ b? = [{ qty: 1, price: 2 }]",
             "a? = [], b? = [{ qty: 1, price: 2 }]\na? = [{ qty: 1, price: 2 }], b? = []\n",
+        ),
+    ] {
+        let program = herbrand::query(source, query, 10).unwrap();
+        assert_eq!(swipl::run(&program), answer, "{query}");
+    }
+}
+
+#[test]
+fn answers_satisfy_the_conditions_of_the_records() {
+    if !swipl::available() {
+        return;
+    }
+    let source = "type Percent = { n: Nat, valid: n <= 100 }
+type Kind = Free | Paid | Gift
+type Order = { kind: Kind, price: Nat, real: kind != Gift, free: price > 0 }
+type Cart = { orders: [Order], some: orders != [] }
+rule discount(price: Nat, rate: Percent): { amount: Nat, valid: amount <= price }?
+| only: 100 * a = price * rate.n -> discount(price, rate) = { amount: a }
+rule first(c: Cart): Kind?
+| only: c.orders = [o, .._] -> first(c) = o.kind";
+    for (query, answer) in [
+        ("discount(200, { n: 10 }) = d?", "d? = { amount: 20 }\n"),
+        ("discount(3, r?) = d?, r?.n > 50", "r? = { n: 100 }, d? = { amount: 3 }\n"),
+        ("discount(3, r?).amount = 4", "no\n"),
+        ("first({ orders: [{ kind: k?, price: 3 }] }) = Gift", "no\n"),
+        (
+            "first(c?) = Paid, c?.orders = [_]",
+            "c? = { orders: [{ kind: Paid, price: _1 }] }, _1 >= 1\n",
         ),
     ] {
         let program = herbrand::query(source, query, 10).unwrap();

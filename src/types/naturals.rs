@@ -23,6 +23,7 @@ pub fn separate(
     place: &str,
     vars: BTreeMap<String, Ty>,
     literals: &[&Literal],
+    defines: bool,
     types: &mut Types,
 ) -> Vec<Diag> {
     let mut p = Pass {
@@ -31,13 +32,16 @@ pub fn separate(
         unknowns: vec![],
         numbers: vec![],
         exprs: vec![],
+        result: false,
         first: types,
     };
     for (name, ty) in vars {
         let ty = p.template(&ty, true);
         p.vars.insert(name, ty);
     }
-    literals.iter().for_each(|l| p.literal(l));
+    let (last, rest) = literals.split_last().expect("a clause has a literal");
+    rest.iter().for_each(|l| p.literal(l));
+    p.conclusion(last, defines);
     let solved = decide(&p.unknowns);
     let Pass { exprs, numbers, .. } = p;
     let mut diags = vec![];
@@ -60,6 +64,8 @@ struct Pass<'a> {
     unknowns: Vec<Unknown>,
     numbers: Vec<(i64, Ty, Span)>,
     exprs: Vec<(Span, Ty)>,
+    /// Inside the result of a rule.
+    result: bool,
     /// What the first pass found.
     first: &'a Types,
 }
@@ -122,6 +128,7 @@ impl Pass<'_> {
         }
         if let Ty::Unknown(v) = found
             && self.unknowns[*v].variable
+            && !self.result
         {
             self.unknowns[*v].met.push(expected.clone());
         }
@@ -131,6 +138,12 @@ impl Pass<'_> {
     }
 
     fn literal(&mut self, literal: &Literal) {
+        self.conclusion(literal, false);
+    }
+
+    /// The type of a result says nothing about the variables in it: it has to be proved. If it
+    /// did, `c = a - b -> minus(a, b) = c` would lose its negative results without a word.
+    fn conclusion(&mut self, literal: &Literal, defines: bool) {
         match literal {
             Literal::Atom(a) | Literal::Not(a) => self.call(a),
             Literal::Compare { left, right, .. } => {
@@ -138,13 +151,17 @@ impl Pass<'_> {
                 if shape != Ty::Int {
                     let ty = self.template(&shape, false);
                     self.expr(left, Some(&ty));
+                    self.result = defines;
                     self.expr(right, Some(&ty));
+                    self.result = false;
                     return;
                 }
                 // `f(x) = y` says something about `y`; `x < y` does not.
                 let (l, r) = (self.declared(left), self.declared(right));
                 self.expr(left, r.as_ref());
+                self.result = defines;
                 self.expr(right, l.as_ref());
+                self.result = false;
             }
         }
     }
@@ -164,9 +181,12 @@ impl Pass<'_> {
 
     fn call(&mut self, a: &Atom) {
         let env = self.env;
+        // The arguments of a call are not part of the result.
+        let result = std::mem::replace(&mut self.result, false);
         for (arg, expected) in a.args.iter().zip(&env.relations[&a.name.text].params) {
             self.expr(arg, Some(expected));
         }
+        self.result = result;
     }
 
     /// `expected` is `None` for a number whose type does not matter here.

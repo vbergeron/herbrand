@@ -29,7 +29,7 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 | Use a `[Nat]` where an `[Int]` is expected | Accepted |
 | A choice between values: a rate or an amount | Constructors take no argument |
 | `len` for every type of list | One copy for each type |
-| "A rebate that does not exceed the price" | A law next to the type |
+| "A rebate that does not exceed the price" | A condition of the record |
 
 ## One system: values, relations, evidence
 
@@ -67,7 +67,7 @@ when their data is equal, however `P` was shown.
 ## Conditions on types
 
 **Decided** by the owner: every condition is a *proof member* of a record, as in Lean or Rocq. There is
-no `where`. Not implemented.
+no `where`. Implemented: see [language.md](language.md#conditions-of-a-record).
 
 ```
 type Percent = { n: Nat, valid: n <= 100 }
@@ -76,20 +76,22 @@ type Sale    = { price: Nat, rebate: Nat, valid: rebate <= price }
 rule pay(price: Nat, rebate: Nat): Sale?
 | only: rebate <= price -> pay(price, rebate) = { price: price, rebate: rebate }
 
-law never_negative(s: Sale): s.price - s.rebate >= 0
-proof arith with s.valid
+law never_negative(s, r): paid([s, ..r]) = 0 -> s.price - s.rebate >= 0
+proof
+  use s.valid
+  arith
 ```
 
 The price, accepted by the owner: a `Percent` is a record, not a number. Its value is `rate.n`, and it
 is not included in `Nat`.
 
-What follows is **proposed**:
+`paid` takes a list of `Sale`, and says that `s` is one. What follows is **proposed**, and implemented:
 
 - A member is data when a type follows its name, and a proof when a condition does. A condition can use
   the members on its left.
 - Building a record gives the data only. The compiler proves each condition, and a message names
   the one that is missing: `Sale.valid`.
-- In a proof, `s.valid` names the fact. A rule cannot read it, since it does not exist at run time.
+- In a proof, `use s.valid` gives the fact. A rule cannot read it, since it does not exist at run time.
 - Two records with the same data are equal. Loaded data has no proof: the condition is checked.
 - `Nat` stays a number, declared in advance: the only type with a condition that is not a record.
 - **A result that depends on the parameters** is a record written in the header, whose conditions can
@@ -108,7 +110,7 @@ In `formal/Types.v`, the conditions of a constructor on its fields are `twhere`,
 
 ### Which conditions
 
-First step: conditions that call nothing (comparisons, `=`, `!=`). Second step: any
+First step, done: conditions that call nothing (comparisons, `=`, `!=`). Second step: any
 relation, as in `{ order: Order, proof: paid(order) }`. A relation then cannot be used in the
 type of its own arguments, directly or not.
 
@@ -126,9 +128,9 @@ This generalises what `Nat` does today. A condition is part of the meaning of th
 relation. So a law can rely on it, even when a search has failed somewhere else.
 
 **A result must not disappear without a word.** With `rule minus(a: Nat, b: Nat):
-Nat?` and the case `minus(a, b) = a - b`, `minus(2, 5)` has no result, and nothing
-says so today. **Decided**: for each case, the conditions must imply the type of the result. Without a
-proof it is an error. Here the author must write `a >= b`.
+Nat?` and the case `minus(a, b) = a - b`, `minus(2, 5)` would have no result, and nothing
+would say so. **Decided**, and implemented: for each case, the conditions must imply the type of the
+result. Without a proof it is an error. Here the author must write `a >= b`.
 
 ## One type for another
 

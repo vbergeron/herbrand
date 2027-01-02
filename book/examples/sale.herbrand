@@ -1,0 +1,13 @@
+type Percent = { n: Nat, valid: n <= 100 }
+
+type Sale = { price: Nat, rebate: Nat, valid: rebate <= price }
+
+rule discount(price: Nat, rate: Percent): { amount: Nat, valid: amount <= price }?
+| only: 100 * a = price * rate.n -> discount(price, rate) = { amount: a }
+
+rule sale(price: Nat, rate: Percent): Sale?
+| only: sale(price, rate) = { price: price, rebate: discount(price, rate).amount }
+
+rule paid(ss: [Sale]): Nat
+| none: paid([]) = 0
+| some: paid([s, ..r]) = s.price - s.rebate + paid(r)

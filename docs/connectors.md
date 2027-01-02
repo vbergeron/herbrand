@@ -339,7 +339,7 @@ rows/client.jsonl
 | `symbol` | A string, kept as it is |
 | `Int`, `Nat` | An integer without a decimal point; never a string |
 | `type` with choices | The name of the constructor, as a string |
-| Record | An object with exactly the declared fields |
+| Record | An object with exactly the declared fields, which satisfies the conditions of the type |
 | `[T]` | An array |
 
 JSON rather than CSV, because an order contains a list of lines. CSV can come later, for

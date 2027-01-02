@@ -65,6 +65,13 @@ Integers are handled through constraints only. In the emitted Prolog these are
 variables. In the declared direction, each constraint must end up fully
 determined.
 
+## Conditions of the types
+
+The type of a value is part of the meaning: a relation holds only for values that satisfy the
+conditions of their types, and a law speaks only about them. In each case of a rule, the other conditions
+must imply those of the result (`verify::lost_results`). So a result that is computed is always an
+answer, and a program without this proof is refused.
+
 ## Known limits
 
 - **Contradictory hypotheses** would make every law provable. `given`s that

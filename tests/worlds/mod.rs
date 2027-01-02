@@ -257,8 +257,12 @@ impl Gen<'_> {
                     Term::Con(format!("{}{i}", lower_first(n)), vec![])
                 }
                 Some(cs) => {
-                    let (c, args) = &cs[self.random.below(cs.len())];
-                    Term::Con(c.clone(), args.iter().map(|t| self.value(t, depth)).collect())
+                    let (c, types) = &cs[self.random.below(cs.len())];
+                    let program = self.program;
+                    let good = |args: &Vec<Term>| program.broken(c, args).is_none();
+                    let args = || types.iter().map(|t| self.value(t, depth)).collect();
+                    let found = std::iter::repeat_with(args).take(1000).find(good);
+                    Term::Con(c.clone(), found.expect("some values satisfy the conditions"))
                 }
             },
             Ty::Unknown(_) => unreachable!("types are known after the type checker"),

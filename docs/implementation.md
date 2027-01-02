@@ -45,7 +45,7 @@ law has to repeat it.
 | --- | --- | --- | --- |
 | 1. Induction (**done**) | The kernel knows three measures | | All of it |
 | 2. Types (**done**) | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v`, `Typing.v` |
-| 3. Proof members | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
+| 3. Proof members (**done**) | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
 | 4. Choices | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
 | 5. Relations in proof members, type parameters | | `len` | Conditions: yes. Parameters: nothing to prove, with one copy for each type |
 | 6. `reads` | Other directions | `fee` | The promise is an ordinary law. Termination: not modelled |
@@ -96,15 +96,22 @@ It differs from the plan in three ways, all simpler:
 laws about both kinds of lists. Only one existing case changed: the error for a `[Nat]` given as an
 `[Int]`, **decided**.
 
-## Step 3. Proof members
+## Step 3. Proof members (done)
 
-- `parser`: proof members in a record, and a record as the result of a header.
-- `s.valid` in a proof names the condition of a record.
-- `types`: a condition only uses what is on its left, and calls nothing.
-- `cond` already does the rest. A result adds its condition to each case.
-- `verify`: for each case, do the conditions imply the type of the result? This is
-  one more statement for the search.
-- An empty type is an error when the search proves it.
+| Rust | Role |
+| --- | --- |
+| `Record::conditions`, `Pred::conditions` | What a type says of its fields, and a header of its result |
+| `Lowerer::open`, `Lowerer::member` | A record that is read gives its conditions; one that is built needs them |
+| `Clause::kept` | The conditions of a case that come from its result, apart from the others |
+| `verify::lost_results` | For each case, the other conditions imply these ones |
+| `verify::keep_conditions` | The theorem `discount.valid`, read in each case |
+| `verify::empty_types` | A type without any value is an error, when the search proves it |
+| `Program::broken` | The condition that a plain value breaks: data that is loaded, or a record written in a rule |
+
+A variable used as the result of a case is no longer a `Nat` for this reason: `c = a - b -> minus(a, b)
+= c` would lose its negative results without a word. The kernel did not change. `tests/cases/record_proofs.herbrand`
+holds the examples, and `fuzz_records` writes random laws. The existing cases that changed all lost a
+result: this is **decided**.
 
 **Done when** `Percent`, `Sale`, `sale` and `paid` work, with `discount` limited to a
 `Percent`; `{ price: 1, rebate: 5 }` is refused as a `Sale`; and `paid` is not proved

@@ -331,8 +331,9 @@ fn is_smaller(c: &Clause, t: &Term, bound: &Term, ty: &Ty) -> bool {
     if *ty != Ty::Nat {
         return t.strictly_inside(bound);
     }
-    let conditions: Vec<Lit> =
-        c.conditions().into_iter().filter(|l| matches!(l, Lit::Cmp(..))).collect();
+    // What the result satisfies is only known after the call.
+    let before = c.types[..c.types.len() - c.kept.len()].iter().chain(&c.body);
+    let conditions: Vec<Lit> = before.filter(|l| matches!(l, Lit::Cmp(..))).cloned().collect();
     let less = Lit::Cmp(Cmp::Lt, Expr::Term(t.clone()), Expr::Term(bound.clone()));
     let Some(Evidence::Arithmetic(found)) = linear::entails(&conditions, &less) else {
         return false;

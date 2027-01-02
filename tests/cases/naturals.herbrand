@@ -111,13 +111,14 @@ rule f(n: Nat): Nat
 | zero: f(0) = 0
 | next: f(n) = f(n - 2)
 
-=== false: no case covers n = 0
+# This result would be lost, and nothing would say so.
+=== false: rule before, case only: the result may not satisfy `Nat`: `n - 1 >= 0`
 rule before(n: Nat): Nat
 | only: before(n) = n - 1
 
 === proved
 rule before(n: Nat): Nat?
-| only: before(n) = n - 1
+| only: n >= 1 -> before(n) = n - 1
 law l(n): n >= 1 -> before(n) + 1 = n proof auto
 
 === false: two results
@@ -186,7 +187,7 @@ rule count(ls: [Line]): Nat
 law more(l, ls): count([l, ..ls]) >= count(ls) proof auto
 law natural(ls): count(ls) >= 0 proof auto
 
-=== false: no case covers
+=== false: rule less, case only: the result may not satisfy `Nat`: `l_qty - 1 >= 0`
 type Line = { qty: Nat, price: Nat }
 rule less(l: Line): Line
 | only: less(l) = { qty: l.qty - 1, price: l.price }

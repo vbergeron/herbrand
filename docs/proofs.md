@@ -45,6 +45,7 @@ proof
 | `induction a`, `induction even(n)` | First line only. On a variable or on a premise; one branch for each constructor or case. On an integer there is no branch: the law can be used for any smaller value from 0 |
 | `cases a`, `cases even(n)` | How was this value built? Which case gave this fact? |
 | `split t >= 50` | Two branches, `yes` and `no` |
+| `use s.valid` | A condition of the type of the record `s` |
 | `use name(x, y)` | An instance of a law, a `given`, a case (`shipping.free(t)`), or the law itself under induction |
 | `have x <= y` | A consequence of the facts, by arithmetic. Anything harder is a separate law |
 | `compute` | Opens the calls that only one case can answer |

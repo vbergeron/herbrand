@@ -313,7 +313,7 @@ impl<'a> Runner<'a> {
         match (constructor, self.program().types.get(constructor)) {
             (NIL, _) => "[]".into(),
             (CONS, _) => "[x, ..r]".into(),
-            (_, Some(TypeDef::Record(fields))) => {
+            (_, Some(TypeDef::Record(Record { fields, .. }))) => {
                 let mut names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
                 names.sort();
                 format!("{{ {} }}", names.join(", "))
@@ -369,7 +369,7 @@ impl<'a> Runner<'a> {
                 for (c, args) in self.program().constructors(ty).unwrap_or_default() {
                     let vars: Vec<Term> = (0..args.len()).map(|i| Term::Var(start + i)).collect();
                     let names = match self.program().types.get(&c) {
-                        Some(TypeDef::Record(fs)) => fs.iter().map(|f| f.0.clone()).collect(),
+                        Some(TypeDef::Record(r)) => r.fields.iter().map(|f| f.0.clone()).collect(),
                         _ => vec![String::new(); args.len()],
                     };
                     let fresh = names.into_iter().zip(vars.clone()).collect();
@@ -588,6 +588,10 @@ impl<'a> Runner<'a> {
                 self.use_law(&mut node, name, case.as_ref(), args)?;
                 return Ok(self.one(node));
             }
+            TacticKind::Member(record, proof) => {
+                self.use_member(&mut node, record, proof)?;
+                return Ok(self.one(node));
+            }
             TacticKind::Have(l) => {
                 self.open_fields_of(&mut node, l)?;
                 let lit = self.literal(&mut node, l)?;
@@ -739,6 +743,36 @@ impl<'a> Runner<'a> {
         };
         let node = self.settle(node);
         Ok((above, step, vec![Child { label: String::new(), node }]))
+    }
+
+    /// Adds a condition of this record to the facts.
+    fn use_member(&self, node: &mut Node, record: &ast::Name, proof: &ast::Name) -> Res<()> {
+        let e = ast::Expr { kind: ExprKind::Var(record.text.clone()), span: record.span };
+        let (t, ty) = self.term(node, &e, None)?;
+        let conditions = match &ty {
+            Ty::Named(n) => self.program().conditions_on(n),
+            _ => &[],
+        };
+        let Some(c) = conditions.iter().find(|c| c.name == proof.text) else {
+            let message = format!("the type {ty} has no condition `{}`", proof.text);
+            let d = Diag::new(proof.span, message);
+            return Err(d.help("to use a case of a rule, give its arguments: `use rule.case(x)`"));
+        };
+        if let Term::Var(v) = t {
+            self.push(node, Step::Cases(v)).map_err(|m| Diag::new(record.span, m))?;
+        }
+        let (Term::Con(_, args), _) = self.term(node, &e, None)? else {
+            unreachable!("a record is known once it is opened")
+        };
+        let lit = c.lit.map(&|v| args[v].clone());
+        if node.sequent.hyps().contains(&lit) {
+            return Ok(());
+        }
+        let Some(evidence) = self.search.evidence(&node.sequent, &lit) else {
+            let message = format!("cannot show {}", self.quote(node, &lit));
+            return Err(Diag::new(proof.span, message));
+        };
+        self.push(node, Step::Note(lit, evidence)).map_err(|m| Diag::new(proof.span, m))
     }
 
     /// Adds the conclusion of a law, a `given`, a case, or of the law itself.
@@ -947,6 +981,11 @@ impl<'a> Runner<'a> {
             let Some(pred) = program.preds.get(text).filter(|p| p.kind == Kind::Rule) else {
                 return Err(Diag::new(name.span, format!("there is no rule `{text}`")));
             };
+            let condition = one_condition(text, &case.text);
+            if let Some((id, _)) = self.kernel.theorems().find(|(_, t)| t.name() == condition) {
+                let header = (0..pred.inputs()).map(Term::Var).collect();
+                return Ok((Source::Theorem(id), header));
+            }
             let Some(i) = pred.clauses.iter().position(|c| c.name == case.text) else {
                 let message = format!("the rule `{text}` has no case `{}`", case.text);
                 let all: Vec<String> =
