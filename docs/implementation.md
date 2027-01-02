@@ -11,17 +11,17 @@ This program uses the system from end to end. It is what the plan must make work
 the right column of the next table says when each part does.
 
 ```
-type Percent = n: Nat where n <= 100
+type Percent = { n: Nat, valid: n <= 100 }
 type Promo   = Rate(Percent) | Amount(Nat) | None
-type Sale    = { price: Nat, rebate: Nat } where rebate <= price
+type Sale    = { price: Nat, rebate: Nat, valid: rebate <= price }
 
-rule discount(price: Nat, p: Promo): d: Nat? where d <= price
-| rate:   100 * d = price * r -> discount(price, Rate(r)) = d
-| amount: a <= price -> discount(price, Amount(a)) = a
-| none:   discount(price, None) = 0
+rule discount(price: Nat, p: Promo): { amount: Nat, valid: amount <= price }?
+| rate:   100 * d = price * r.n -> discount(price, Rate(r)) = { amount: d }
+| amount: a <= price -> discount(price, Amount(a)) = { amount: a }
+| none:   discount(price, None) = { amount: 0 }
 
 rule sale(price: Nat, p: Promo): Sale?
-| only: sale(price, p) = { price: price, rebate: discount(price, p) }
+| only: sale(price, p) = { price: price, rebate: discount(price, p).amount }
 
 rule paid(ss: [Sale]): Nat
 | none: paid([]) = 0
@@ -46,9 +46,9 @@ law has to repeat it.
 | --- | --- | --- | --- |
 | 1. Induction (**done**) | The kernel knows three measures | | All of it |
 | 2. Types | Any type is a shape and conditions; `Nat` leaves the kernel | | `Kernel.v`, `Types.v`, `Typing.v` |
-| 3. `where` | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
+| 3. Proof members | The user writes conditions | `Percent`, `Sale`, `sale`, `paid` | `Types.v`, `Typing.v` |
 | 4. Choices | Constructors with a value | `Promo`, `discount` | `Types.v`: a constructor has any fields |
-| 5. Relations in `where`, type parameters | | `len` | Conditions: yes. Parameters: nothing to prove, with one copy for each type |
+| 5. Relations in proof members, type parameters | | `len` | Conditions: yes. Parameters: nothing to prove, with one copy for each type |
 | 6. `reads` | Other directions | `fee` | The promise is an ordinary law. Termination: not modelled |
 
 ```
@@ -100,7 +100,7 @@ an element with `x >= 0`, because the kernel reads the type. Without it, only
    `has_type` is `tshape`, and `core::naturals` disappears. `Program` keeps the
    declared types next to the shapes, for the termination check, the evaluator and
    messages: the kernel does not read them. `search` drops `natural_parts`.
-4. **`Nat` is a declaration**, `n: Int where n >= 0`. `types/naturals.rs` becomes the
+4. **`Nat` is a declaration**: `Int`, with the condition `n >= 0`. `types/naturals.rs` becomes the
    pass that finds the closest common type of any two types, and inclusion is
    accepted inside lists and records.
 
@@ -125,11 +125,12 @@ check and messages, every case of `tests/cases` gives the same answer unless mar
 | `total(l) = 3`, elements in `Nat` | No negative element |
 | The same four with a record, and with a tree | Same answers |
 
-## Step 3. `where`
+## Step 3. Proof members
 
-**Blocked by two answers**: open questions 1 and 2 of `types.md`.
+**One answer is missing**, for a result that depends on the parameters: open question 1 of `types.md`.
 
-- `parser`: `where` after a type definition, and after a named result.
+- `parser`: proof members in a record, and a record as the result of a header.
+- `s.valid` in a proof names the condition of a record.
 - `types`: a condition only uses what is on its left, and calls nothing.
 - `cond` already does the rest. A result adds its condition to each case.
 - `verify`: for each case, do the conditions imply the type of the result? This is
@@ -138,7 +139,7 @@ check and messages, every case of `tests/cases` gives the same answer unless mar
 
 **Done when** `Percent`, `Sale`, `sale` and `paid` work, with `discount` limited to a
 `Percent`; `{ price: 1, rebate: 5 }` is refused as a `Sale`; and `paid` is not proved
-when the `where` of `Sale` is removed.
+when the member `valid` of `Sale` is removed.
 
 ## Step 4. Choices
 
@@ -150,7 +151,7 @@ when the `where` of `Sale` is removed.
 **Done when** `Promo` and `discount` work, and a missing case, such as `None`, is
 reported for a promise `: B`.
 
-## Step 5. Relations in `where`, and type parameters
+## Step 5. Relations in proof members, and type parameters
 
 Two pull requests, in any order.
 
@@ -159,7 +160,7 @@ Two pull requests, in any order.
 - **Parameters.** `lower` makes one copy of the relation for each type used, and one for a symbol
   of which nothing is known. A law and its proof are copied too, and each copy is checked.
 
-**Done when** `o: Order where paid(o)` and `len` work, and a law on `len` is written
+**Done when** `{ order: Order, proof: paid(order) }` and `len` work, and a law on `len` is written
 once.
 
 ## Step 6. `reads`
@@ -192,7 +193,6 @@ each declared direction, and `verify` states its promise. **Done when** the tabl
 
 | Question | Blocks |
 | --- | --- |
-| A result that can disappear: an error? Proposed: yes | Step 3 |
-| The syntax of `where` in a result | Step 3 |
+| A result that depends on the parameters: a record in the header? Proposed: yes | Step 3, for this kind of result only |
 | `induction even(n)` | Done, in `proof` blocks |
 | The syntax of `reads` | Step 6 |

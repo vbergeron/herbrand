@@ -49,6 +49,8 @@ guiding reference, especially on removing control from the logic.
 | Facts are named in a proof by what they say, not by a number | A proof stays readable, and valid when a premise is added |
 | `proof` replaces `by` | One way to write a proof |
 | A comment is `# text`, or `### text ###` on several lines | Chosen by the owner, to replace `--`. Four `#` in a row are refused: they could open a comment, or only be a line of decoration |
+| Every condition on a type is a named member of a record, `{ price: Nat, rebate: Nat, valid: rebate <= price }`; there is no `where` | Chosen by the owner. One way to write a condition, and the fact has a name that a proof can use. The price: a `Percent` is a record, so its value is `rate.n`. See [types.md](types.md) |
+| A case whose result may not have its type is refused | The result would disappear without a word |
 | Language before platform | Storage and reactivity are postponed |
 
 ## Decided during milestone 1
