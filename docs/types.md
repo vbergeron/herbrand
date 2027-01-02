@@ -26,7 +26,7 @@ type `: B` is a promise that the search must prove. Four needs have no answer:
 
 | Need | Today |
 | --- | --- |
-| Use a `[Nat]` where an `[Int]` is expected | Refused, until step 2 below |
+| Use a `[Nat]` where an `[Int]` is expected | Accepted |
 | A choice between values: a rate or an amount | Constructors take no argument |
 | `len` for every type of list | One copy for each type |
 | "A rebate that does not exceed the price" | A law next to the type |
@@ -599,8 +599,7 @@ that satisfy `G`, in the model.
 [implementation.md](implementation.md) is the plan: a target program, then six steps.
 
 1. The kernel knows induction on a derivation, and marks (**done**).
-2. Any type is a shape and conditions; `Nat` is only one of them, and leaves the
-   kernel.
+2. Any type is a shape and conditions, and `Nat` leaves the kernel (**done**).
 3. Proof members without calls.
 4. Constructors with a value.
 5. Proof members with relations, and types as parameters.
@@ -610,7 +609,7 @@ Only the first two change the kernel.
 
 ## Open questions
 
-1. A result that depends on the parameters: a record in the header, as proposed? And the syntax of `reads`.
+1. The syntax of `reads`.
 2. Units. A price and a quantity can already be separate records, but
    `quantity * price` must then be written with `.value`. A condition does not help:
    it takes a distinct type.

@@ -42,8 +42,9 @@ constraints, unlike the other types, but they are two different types.
 - An `Int` can be used where a `Nat` is expected, which adds a condition: the
   value is at least 0. Otherwise the relation does not hold, or there is no
   result. A written number is checked at once: `f(-1)` is an error.
-- `[Nat]` and `[Int]` are not interchangeable for now. Accepting a `[Nat]` as an
-  `[Int]` is decided: see [types.md](types.md).
+- In the same way, a `[Nat]` can be used where an `[Int]` is expected, and an `[Int]` where a
+  `[Nat]` is expected adds a condition: each element is at least 0. In an answer or in a proof,
+  this condition is written `l: [Nat]`.
 - `a - b` is an `Int`. A rule that returns it as a `Nat` has no result when it is
   negative, and `check` reports the missing case.
 

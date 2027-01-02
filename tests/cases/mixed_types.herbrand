@@ -1,0 +1,138 @@
+# A `[Nat]` is accepted where an `[Int]` is expected. The other way round, the condition "every
+# element is at least 0" is added, as for a number: see "Inclusion" in `docs/types.md`.
+# See `tests/cases.rs` for the format.
+rule ints(l: [Int]): Int
+| none: ints([]) = 0
+| some: ints([x, ..r]) = x + ints(r)
+rule nats(l: [Nat]): Nat
+| none: nats([]) = 0
+| some: nats([x, ..r]) = x + nats(r)
+rule safe(l: [Nat])
+| any: safe(_)
+type Box = { items: [Nat] }
+type Tree = { weight: Nat, below: [Tree] }
+rule box(b: Box): Int
+| only: box(b) = ints(b.items)
+rule spine(t: Tree): Int
+| leaf: spine({ weight: w, below: [] }) = w
+| node: spine({ weight: w, below: [t, .._] }) = w + spine(t)
+input bag(l: [Int])
+input basket(l: [Nat])
+
+# --- Lists ---
+
+=== proved
+law typed(l, x, r): basket(l), l = [x, ..r] -> x >= 0 proof auto
+law inside(l, x, r): basket(l), l = [x, ..r] -> safe(r) proof auto
+law never(l): basket(l), not safe(l) -> 0 = 1 proof auto
+law built(x, r): safe(r), ints(r) = x, x >= 0 -> safe([x, ..r]) proof auto
+
+=== false: the law positive is false
+law positive(l): ints(l) >= 0 proof auto
+
+=== false: the law loaded is false
+law loaded(l): bag(l) -> ints(l) >= 0 proof auto
+
+# An `[Int]` may contain -1: then `nats` says nothing, and `safe` does not hold.
+=== false: the law all is false
+law all(l): bag(l) -> nats(l) >= 0 proof auto
+
+=== false: the law all is false
+law all(l): bag(l) -> safe(l) proof auto
+
+# ... nor does `not safe`, which makes no sense for this list either.
+=== false: the law unsafe is false
+law unsafe(l): bag(l), ints(l) < 0 -> not safe(l) proof auto
+
+=== error 2: expected a value of type Nat, found -1
+law l(n): ints([n]) = 0
+  -> safe([n, -1])
+
+# --- Missing cases ---
+
+=== false: no case covers l = [-
+rule total(l: [Int]): Int
+| only: total(l) = nats(l)
+
+=== proved
+rule total(l: [Int]): Int?
+| only: total(l) = nats(l)
+
+# The result of `tail` is an `[Int]`, which may not be a `[Nat]`.
+=== false: no case covers l = [
+rule tail(l: [Int]): [Int]
+| none: tail([]) = []
+| some: tail([_, ..r]) = r
+rule rest(l: [Int]): [Nat]
+| only: rest(l) = tail(l)
+
+# --- Joining lists ---
+
+=== proved
+law join(a, b): ints(a ++ b) = ints(a) + ints(b) proof auto
+law join_nats(a, b): nats(a ++ b) = nats(a) + nats(b) proof auto
+rule both(a: [Nat], b: [Int]): [Int]
+| only: both(a, b) = a ++ b
+law first(a, x): both([x], []) = a -> x >= 0 proof auto
+
+=== false: no case covers
+rule both(a: [Nat], b: [Int]): [Nat]
+| only: both(a, b) = a ++ b
+
+# --- Records and trees ---
+
+=== proved
+law inside(b): safe(b.items), box(b) >= 0 -> nats(b.items) >= 0 proof auto
+law tree(t): spine(t) >= 0 proof auto
+rule fill(l: [Int]): Box?
+| only: fill(l) = { items: l }
+law filled(l, b): fill(l) = b -> box(b) = ints(l) proof auto
+law only_safe(l, b): fill(l) = b -> safe(l) proof auto
+
+=== false: no case covers l = [-
+rule fill(l: [Int]): Box
+| only: fill(l) = { items: l }
+
+=== false: the law heavy is false
+law heavy(t): spine(t) >= 1 proof auto
+
+# A tree whose weight can be negative.
+=== false: the law tree is false
+type Any = { weight: Int, below: [Any] }
+rule any(t: Any): Int
+| leaf: any({ weight: w, below: [] }) = w
+| node: any({ weight: w, below: [t, .._] }) = w + any(t)
+law tree(t): any(t) >= 0 proof auto
+
+# --- Proofs by induction ---
+
+=== proved
+rule total(l: [Int]): Int?
+| only: total(l) = nats(l)
+law equal(l, n): nats(l) = n -> ints(l) = n
+proof
+  induction l
+  | []: auto
+  | [x, ..r]:
+    cases nats([x, ..r])
+    | some:
+      use equal(r, nats(r))
+      auto
+law positive(l, n): total(l) = n -> ints(l) >= 0
+proof
+  cases total(l)
+  | only:
+    use equal(l, n)
+    auto
+
+# The same without the type of the list: `total` no longer says anything about its elements.
+=== false: the law positive is false
+law positive(l, n): ints(l) = n -> n >= 0 proof auto
+
+# `split` cannot ask `safe(l)` before it is known that `l` is a `[Nat]`.
+=== unproved: cannot show `l: [Nat]`
+law either(l): bag(l) -> ints(l) = ints(l)
+proof
+  split safe(l)
+  | yes: auto
+  | no: auto

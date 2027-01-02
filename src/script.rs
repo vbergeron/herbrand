@@ -351,11 +351,14 @@ impl<'a> Runner<'a> {
         match step {
             Step::Unfold(h) => {
                 let Some(Lit::Atom(p, args)) = s.hyps().get(*h) else { return Err("not a fact") };
+                let is_type = self.program().is_type(p);
                 for c in &self.program().preds[p].clauses {
                     let f = |v: usize| Term::Var(start + v);
                     let mut found = HashMap::new();
                     if args.iter().zip(&c.head).all(|(a, t)| unify(a, &t.map(&f), &mut found)) {
                         let vars = c.vars.iter().enumerate();
+                        // The parts of a value have a name already.
+                        let vars = vars.filter(|_| !is_type);
                         let fresh = vars.map(|(i, v)| (v.name.clone(), f(i))).collect();
                         cases.push((c.name.clone(), fresh, found));
                     }
@@ -410,18 +413,23 @@ impl<'a> Runner<'a> {
         }
         let mut next = left.remove(0).1;
         next.frames = std::mem::take(&mut node.frames);
+        let opened = matches!(step, Step::Cases(_));
         next.frames.push(Frame { step, before: vec![], after: vec![] });
         *node = next;
+        // What the type of the value says about its parts.
+        while opened && let Some(step) = self.search.open_type(&node.sequent) {
+            self.push(node, step)?;
+        }
         Ok(())
     }
 
-    /// The same, after what the kernel wants to know about natural numbers.
+    /// The same, with the evidence that the types need.
     fn push_noted(&self, node: &mut Node, step: Step, span: Span) -> Res<()> {
-        let notes = self.search.notes(&node.sequent, &step).map_err(|l| {
+        let steps = self.search.complete(&node.sequent, step).map_err(|l| {
             Diag::new(span, format!("cannot show {}", self.quote(node, &l)))
                 .help("show it first with `have`, or reason by cases with `split`")
         })?;
-        for step in notes.into_iter().chain([step]) {
+        for step in steps {
             self.push(node, step).map_err(|m| Diag::new(span, m))?;
         }
         Ok(())
@@ -438,6 +446,7 @@ impl<'a> Runner<'a> {
                 .map(|(i, _)| Step::Equate(i))
                 .find(|step| left(step) == 1)
                 .or_else(|| equality(node.sequent.hyps()))
+                .or_else(|| self.search.open_type(&node.sequent))
                 .or_else(|| self.same_result(&node));
             let Some(step) = step else { break };
             if self.push_noted(&mut node, step, self.law.span).is_err() {
@@ -603,14 +612,12 @@ impl<'a> Runner<'a> {
                 }
                 self.open_fields_of(&mut node, l)?;
                 let lit = self.literal(&mut node, l)?;
-                let step = Step::Split(lit);
-                let notes = self.search.notes(&node.sequent, &step).map_err(|l| {
-                    Diag::new(span, format!("cannot show {}", self.quote(&node, &l)))
-                })?;
-                for note in notes {
-                    self.push(&mut node, note).map_err(|m| Diag::new(span, m))?;
+                if let Lit::Atom(p, args) = &lit {
+                    self.search.in_domain(&node.sequent, p, args).map_err(|l| {
+                        Diag::new(span, format!("cannot show {}", self.quote(&node, &l)))
+                    })?;
                 }
-                step
+                Step::Split(lit)
             }
             TacticKind::Cases(e) => self.cases(&mut node, e)?,
         };
@@ -990,7 +997,8 @@ impl<'a> Runner<'a> {
             }
             for h in 0..node.sequent.hyps().len() {
                 let Lit::Atom(p, _) = &node.sequent.hyps()[h] else { continue };
-                if self.program().preds[p].kind == Kind::Input || node.opened.contains(&h) {
+                let kind = self.program().preds[p].kind;
+                if matches!(kind, Kind::Input | Kind::Type) || node.opened.contains(&h) {
                     continue;
                 }
                 let step = Step::Unfold(h);

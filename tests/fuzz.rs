@@ -95,6 +95,21 @@ rule count(from: Int, ls: [Colour]): Int
 | empty: count(n, []) = n
 | red: count(n, [Red, ..l]) = count(n + 1, l)
 | blue: count(n, [Blue, ..l]) = count(n - 1, l)
+rule nats(v: [Nat]): Nat
+| empty: nats([]) = 0
+| next: nats([x, ..v]) = x + nats(v)
+rule ints(v: [Int]): Int
+| empty: ints([]) = 0
+| next: ints([x, ..v]) = x + ints(v)
+rule safe(v: [Nat])
+| any: safe(_)
+rule both(v: [Int]): Nat?
+| only: ints(v) = n -> both(v) = nats(v) + n
+rule from(n: Int, v: [Int]): [Nat]?
+| only: from(n, v) = [n, ..v]
+rule boxes(t: [[Nat]]): Nat
+| empty: boxes([]) = 0
+| next: boxes([v, ..t]) = ints(v) + boxes(t)
 ";
 
 /// Writes random laws over colours x, y, integers m, n, lists k, l, a tree t and
@@ -199,6 +214,30 @@ impl Writer {
         format!("law {name}({}): {body}", vars.join(", "))
     }
 
+    /// Lists of natural numbers among lists of integers.
+    fn about_types(&mut self, name: &str) -> String {
+        let list = |w: &mut Self| w.pick(&["k", "k", "l", "[m]", "[m, ..k]", "k ++ l", "[]"]);
+        let fact = |w: &mut Self| {
+            let (a, b) = (list(w), list(w));
+            let op = w.pick(&["=", ">=", "<=", "!="]);
+            match w.0.below(9) {
+                0 | 1 => format!("safe({a})"),
+                2 => format!("not safe({a})"),
+                3 => format!("nats({a}) {op} ints({b})"),
+                4 => format!("nats({a}) {op} {}", w.pick(&["0", "m"])),
+                5 | 6 => format!("ints({a}) {op} {}", w.pick(&["0", "0", "m"])),
+                7 => format!("both({a}) {op} {}", w.pick(&["0", "ints(l)"])),
+                _ => format!("m {op} {}", w.pick(&["0", "1"])),
+            }
+        };
+        let premises: Vec<String> = (0..self.0.below(3)).map(|_| fact(self)).collect();
+        let arrow = if premises.is_empty() { "" } else { " -> " };
+        let body = format!("{}{arrow}{}", premises.join(", "), fact(self));
+        let used = |v: &str| body.split(|c: char| !c.is_alphanumeric()).any(|w| w == v);
+        let vars: Vec<&str> = ["m", "k", "l"].into_iter().filter(|v| used(v)).collect();
+        format!("law {name}({}): {body}\nproof auto", vars.join(", "))
+    }
+
     fn law(&mut self, name: &str) -> String {
         let premises: Vec<String> = (0..self.0.below(4)).map(|_| self.literal()).collect();
         let mut body = premises.join(", ");
@@ -269,7 +308,15 @@ fn split_last(script: &str) -> String {
     format!("{}\n ", &script[..end])
 }
 
-fn fuzz(seed: u64, count: usize, on_derivations: bool) {
+#[derive(Clone, Copy, PartialEq)]
+enum About {
+    Anything,
+    Derivations,
+    Types,
+}
+
+fn fuzz(seed: u64, count: usize, about: About) {
+    let on_derivations = about == About::Derivations;
     let kernel_of = |source: &str| {
         check(source, Mode::Normal).map_err(|d| d[0].message.clone()).unwrap().kernel
     };
@@ -278,8 +325,11 @@ fn fuzz(seed: u64, count: usize, on_derivations: bool) {
     let mut writer = Writer(Random(seed));
     let (mut tried, mut proved) = (0, 0);
     while tried < count {
-        let text =
-            if on_derivations { writer.about_derivations("fuzz") } else { writer.law("fuzz") };
+        let text = match about {
+            About::Anything => writer.law("fuzz"),
+            About::Derivations => writer.about_derivations("fuzz"),
+            About::Types => writer.about_types("fuzz"),
+        };
         // Some are ill-typed, for example `[] = []`.
         let Ok(program) = analyse(&format!("{base}{text}")) else { continue };
         tried += 1;
@@ -290,7 +340,9 @@ fn fuzz(seed: u64, count: usize, on_derivations: bool) {
             &kernel
         } else {
             fresh = kernel_of(&format!(
-                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l) proof auto"
+                "{base}law use(k, l, f): len(k ++ l) + sizes(f ++ f) = sizes(f ++ f) + len(k ++ l) proof auto
+law nats_of(k, l): nats(k ++ l) = nats(k ++ l) proof auto
+law ints_of(k, l): ints(k ++ l) = ints(k ++ l) proof auto"
             ));
             &fresh
         };
@@ -319,23 +371,27 @@ fn fuzz(seed: u64, count: usize, on_derivations: bool) {
 
 #[test]
 fn fuzz_1() {
-    fuzz(2026, 250, false);
+    fuzz(2026, 250, About::Anything);
 }
 #[test]
 fn fuzz_2() {
-    fuzz(12, 250, false);
+    fuzz(12, 250, About::Anything);
 }
 #[test]
 fn fuzz_3() {
-    fuzz(28, 250, false);
+    fuzz(28, 250, About::Anything);
 }
 #[test]
 fn fuzz_4() {
-    fuzz(777, 250, false);
+    fuzz(777, 250, About::Anything);
 }
 #[test]
 fn fuzz_derivations() {
-    fuzz(5, 250, true);
+    fuzz(5, 250, About::Derivations);
+}
+#[test]
+fn fuzz_types() {
+    fuzz(41, 120, About::Types);
 }
 
 // --- Prolog against the reference evaluator ---
@@ -404,6 +460,8 @@ fn prolog_agrees_with_the_evaluator() {
                     .collect();
                 tuples.sort();
                 expected.push(tuples.join(";"));
+                let quoted = format!("'h:{name}'");
+                let name = if pred.kind == Kind::Type { &quoted } else { name };
                 let given: Vec<String> = args
                     .iter()
                     .enumerate()

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use crate::action::{Actions, Change, Delta};
 use crate::ast;
-use crate::core::{self, Kind, Lit, Pred, Program, Statement, Term, Ty, TypeDef, Var};
+use crate::core::{Kind, Lit, Pred, Program, Statement, Term, Ty, TypeDef, Var};
 use crate::data::{Row, Schema, Value};
 use crate::diag::{Diag, Span};
 use crate::eval::{self, Evaluator, GaveUp};
@@ -296,7 +296,7 @@ impl Rules {
         let query = parser::parse_query(text)?;
         let types = types::check_query(&self.syntax, "query", &query)?;
         let (vars, lits) = lower::lower_query(&mut core, &query, &types);
-        let lits: Vec<_> = core::naturals(&vars).chain(lits).collect();
+        let lits: Vec<_> = core.conditions(&vars, 0).into_iter().chain(lits).collect();
         Ok(Question { core, vars, lits })
     }
 }

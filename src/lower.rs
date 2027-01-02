@@ -87,24 +87,26 @@ pub fn lower(source: &ast::Program, types: &Types) -> Program {
                 program.laws.push(law);
             }
             Decl::Promise { rule, half, proof } => {
-                let law = promise(&program.preds[&rule.text], rule, *half, proof);
+                let law = promise(&program, rule, *half, proof);
                 program.laws.push(law);
             }
             _ => {}
         }
     }
+    program.add_types();
     program
 }
 
 /// The two results of a rule that must be equal, in `law f is unique`.
 pub const RESULTS: [&str; 2] = ["first", "second"];
 
-fn promise(pred: &Pred, rule: &ast::Name, half: Half, proof: &ast::LawProof) -> Law {
+fn promise(program: &Program, rule: &ast::Name, half: Half, proof: &ast::LawProof) -> Law {
+    let pred = &program.preds[&rule.text];
     let n = pred.inputs();
     let mut header: Vec<(String, Term)> =
         pred.params[..n].iter().enumerate().map(|(i, p)| (p.name.clone(), Term::Var(i))).collect();
     let statement = match half {
-        Half::Defined => totality(&rule.text, pred),
+        Half::Defined => totality(program, &rule.text),
         Half::Unique => {
             // A parameter of the same name wins: it is the one that the user sees.
             for (i, result) in RESULTS.iter().enumerate() {
@@ -112,7 +114,7 @@ fn promise(pred: &Pred, rule: &ast::Name, half: Half, proof: &ast::LawProof) -> 
                     header.push((result.to_string(), Term::Var(n + i)));
                 }
             }
-            uniqueness(&rule.text, pred)
+            uniqueness(program, &rule.text)
         }
     };
     Law {
@@ -125,8 +127,8 @@ fn promise(pred: &Pred, rule: &ast::Name, half: Half, proof: &ast::LawProof) -> 
     }
 }
 
-/// The conditions of a query, and their variables. May add a concatenation
-/// relation to the program.
+/// The conditions of a query, and their variables. May add a concatenation relation to the
+/// program, and the relations of some types.
 pub fn lower_query(
     program: &mut Program,
     query: &[Literal],
@@ -145,7 +147,10 @@ pub fn lower_query(
         let name = if named.contains(&i) { v.var.name } else { String::new() };
         Var { name, ..v.var }
     });
-    (vars.collect(), lits)
+    let vars: Vec<Var> = vars.collect();
+    vars.iter().for_each(|v| program.add_type(&v.ty));
+    program.add_types();
+    (vars, lits)
 }
 
 fn lower_type(t: &ast::TypeExpr) -> Ty {
@@ -167,32 +172,38 @@ pub fn append_name(list: &Ty) -> String {
 }
 
 /// `[] ++ ys = ys` and `[x, ..xs] ++ ys = [x, ..xs ++ ys]`.
-fn append_pred(list: &Ty) -> Pred {
+fn append_pred(program: &Program, list: &Ty) -> Pred {
     let span = Span { line: 1, col: 1, len: 1 };
     let Ty::List(item) = list else { unreachable!("`++` applies to lists") };
     let var = |name: &str, ty: &Ty| Var { name: name.into(), ty: ty.clone() };
     let v = Term::Var;
     let cons = |x, xs| Term::Con(CONS.into(), vec![x, xs]);
+    let case = |name: &str, vars: Vec<Var>, head, body| Clause {
+        name: name.into(),
+        span,
+        types: program.conditions(&vars, 0),
+        vars,
+        head,
+        body,
+    };
     Pred {
         kind: Kind::Append,
         span,
         params: vec![var("a", list), var("b", list), var("result", list)],
         promise: Promise::ExactlyOne,
         clauses: vec![
-            Clause {
-                name: "empty".into(),
-                span,
-                vars: vec![var("ys", list)],
-                head: vec![Term::Con(NIL.into(), vec![]), v(0), v(0)],
-                body: vec![],
-            },
-            Clause {
-                name: "next".into(),
-                span,
-                vars: vec![var("x", item), var("xs", list), var("ys", list), var("zs", list)],
-                head: vec![cons(v(0), v(1)), v(2), cons(v(0), v(3))],
-                body: vec![Lit::Atom(append_name(list), vec![v(1), v(2), v(3)])],
-            },
+            case(
+                "empty",
+                vec![var("ys", list)],
+                vec![Term::Con(NIL.into(), vec![]), v(0), v(0)],
+                vec![],
+            ),
+            case(
+                "next",
+                vec![var("x", item), var("xs", list), var("ys", list), var("zs", list)],
+                vec![cons(v(0), v(1)), v(2), cons(v(0), v(3))],
+                vec![Lit::Atom(append_name(list), vec![v(1), v(2), v(3)])],
+            ),
         ],
     }
 }
@@ -251,11 +262,19 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// The value of an expression where a value of type `expected` is needed. An
-    /// integer used as a natural number gets a second name, of type `Nat`: this
-    /// is what says that it is at least 0.
+    /// The value of an expression where a value of type `expected` is needed. When its type
+    /// is wider, this adds the condition that is missing. An integer used as a natural number
+    /// gets a second name, of type `Nat`: this is what says that it is at least 0.
     fn term_as(&mut self, e: &ast::Expr, expected: &Ty) -> Term {
-        if *expected != Ty::Nat || matches!(e.kind, ExprKind::Int(_) | ExprKind::Wildcard) {
+        if *expected != Ty::Nat {
+            let found = self.types.of(e).clone();
+            let t = self.term(e);
+            if !found.is_included(expected) {
+                self.out.extend(self.program.condition(expected, t.clone()));
+            }
+            return t;
+        }
+        if matches!(e.kind, ExprKind::Int(_) | ExprKind::Wildcard) {
             return self.term(e);
         }
         if !is_arithmetic(e) && *self.types.of(e) == Ty::Nat {
@@ -322,7 +341,7 @@ impl<'a> Lowerer<'a> {
                 let Ty::List(item) = &ty else { unreachable!("checked by `types`") };
                 let items: Vec<Term> = items.iter().map(|i| self.term_as(i, item)).collect();
                 let end = match rest {
-                    Some(r) => self.term(r),
+                    Some(r) => self.term_as(r, &ty),
                     None => Term::Con(NIL.into(), vec![]),
                 };
                 items.into_iter().rev().fold(end, |rest, i| Term::Con(CONS.into(), vec![i, rest]))
@@ -371,10 +390,13 @@ impl<'a> Lowerer<'a> {
         match &e.kind {
             ExprKind::Call(a) => (a.name.text.clone(), self.terms(a)),
             ExprKind::Binary(BinOp::Concat, l, r) => {
-                let ty = self.types.of(e);
-                let name = append_name(ty);
-                self.program.preds.entry(name.clone()).or_insert_with(|| append_pred(ty));
-                (name, vec![self.term(l), self.term(r)])
+                let ty = self.types.of(e).clone();
+                let name = append_name(&ty);
+                if !self.program.preds.contains_key(&name) {
+                    let pred = append_pred(self.program, &ty);
+                    self.program.preds.insert(name.clone(), pred);
+                }
+                (name, vec![self.term_as(l, &ty), self.term_as(r, &ty)])
             }
             _ => unreachable!("not a call"),
         }
@@ -461,6 +483,7 @@ impl<'a> Lowerer<'a> {
         Clause {
             name,
             span,
+            types: self.program.conditions(&vars, 0),
             vars,
             head: head.iter().map(|t| t.map(&f)).collect(),
             body: body.iter().map(|l| l.map(&f)).collect(),
@@ -524,12 +547,13 @@ impl<'a> Lowerer<'a> {
         Law {
             name: name.text.clone(),
             span: name.span,
-            statement: Statement {
-                vars: uvars,
-                hyps: lits[..hyps].to_vec(),
-                ex: evars,
-                goals: lits[hyps..].to_vec(),
-            },
+            statement: Statement::new(
+                self.program,
+                uvars,
+                lits[..hyps].to_vec(),
+                evars,
+                lits[hyps..].to_vec(),
+            ),
             header,
             proof: proof.clone(),
             promise: None,

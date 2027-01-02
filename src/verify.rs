@@ -174,9 +174,9 @@ impl<'a> Promises<'a> {
                     let written = program.laws.iter().any(|l| l.promise == law);
                     left.push(Obligation { name: name.clone(), half, statement, written });
                 };
-                add(Half::Unique, uniqueness(name, pred));
+                add(Half::Unique, uniqueness(program, name));
                 if pred.promise == Promise::ExactlyOne {
-                    add(Half::Defined, totality(name, pred));
+                    add(Half::Defined, totality(program, name));
                 }
             }
             let names: BTreeSet<String> = names.into_iter().collect();
@@ -270,11 +270,8 @@ fn contradiction(program: &Program, kernel: &Kernel) -> Option<Diag> {
         if let Ok(Some(values)) = broken {
             let value = |v: usize| values.get(&v).cloned().unwrap_or(Term::Var(v));
             let premises: Vec<Lit> = g.statement.all_hyps().iter().map(|l| l.map(&value)).collect();
-            let closed = |hyps: Vec<Lit>, goal: Lit| Statement {
-                vars: vec![],
-                hyps,
-                ex: vec![],
-                goals: vec![goal],
+            let closed = |hyps: Vec<Lit>, goal: Lit| {
+                Statement::new(program, vec![], hyps, vec![], vec![goal])
             };
             let holds = |s: Statement| establish(&mut kernel.clone(), "contradiction", &s).is_ok();
             let never = Lit::Cmp(Cmp::Eq, Expr::int(0), Expr::int(1));
@@ -306,12 +303,9 @@ fn empty_inputs(program: &Program, kernel: &Kernel) -> Vec<Diag> {
         if pred.kind != Kind::Input {
             continue;
         }
-        let nothing = Statement {
-            vars: pred.params.clone(),
-            hyps: vec![Lit::Atom(name.clone(), (0..pred.params.len()).map(Term::Var).collect())],
-            ex: vec![],
-            goals: vec![Lit::Cmp(Cmp::Eq, Expr::int(0), Expr::int(1))],
-        };
+        let any = Lit::Atom(name.clone(), (0..pred.params.len()).map(Term::Var).collect());
+        let never = Lit::Cmp(Cmp::Eq, Expr::int(0), Expr::int(1));
+        let nothing = Statement::new(program, pred.params.clone(), vec![any], vec![], vec![never]);
         // Not kept as a theorem: the laws must not depend on this check.
         if establish(&mut kernel.clone(), name, &nothing).is_ok() {
             let message = format!("the hypotheses do not allow any data in `{name}`");
@@ -340,6 +334,7 @@ fn explain(d: Diag, program: &Program, s: &Statement, stuck: &Stuck) -> Diag {
     };
     let show = |l: &Lit| program.show_lit(l, &name);
     let trivial = |l: &Lit| match l {
+        Lit::Atom(..) => program.goes_without_saying(l),
         Lit::Eq(a, b) => a == b,
         Lit::Cmp(_, a, b) => a == b,
         _ => false,
@@ -358,33 +353,6 @@ fn explain(d: Diag, program: &Program, s: &Statement, stuck: &Stuck) -> Diag {
         goals.join("\n    ")
     );
     Diag { detail: Some(detail), ..d }
-}
-
-/// Two results for the same arguments are equal.
-pub fn uniqueness(name: &str, pred: &Pred) -> Statement {
-    let n = pred.inputs();
-    let result = &pred.params[n];
-    let mut vars = pred.params[..n].to_vec();
-    vars.push(Var { name: String::new(), ty: result.ty.clone() });
-    vars.push(vars[n].clone());
-    let atom = |r: usize| Lit::Atom(name.into(), (0..n).chain([r]).map(Term::Var).collect());
-    Statement {
-        vars,
-        hyps: vec![atom(n), atom(n + 1)],
-        ex: vec![],
-        goals: vec![Lit::equal(&result.ty, Term::Var(n), Term::Var(n + 1))],
-    }
-}
-
-/// There is a result for all arguments.
-pub fn totality(name: &str, pred: &Pred) -> Statement {
-    let n = pred.inputs();
-    Statement {
-        vars: pred.params[..n].to_vec(),
-        hyps: vec![],
-        ex: vec![pred.params[n].clone()],
-        goals: vec![Lit::Atom(name.into(), (0..=n).map(Term::Var).collect())],
-    }
 }
 
 /// The name of a relation as the user knows it.

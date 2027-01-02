@@ -123,7 +123,7 @@ impl Runner<'_> {
     ) -> Res<(Term, Ty)> {
         let (t, ty) = self.any_term(node, e, want)?;
         match want {
-            Some(want) if *want != ty && !(want.is_integer() && ty.is_integer()) => {
+            Some(want) if want.shape() != ty.shape() => {
                 Err(Diag::new(e.span, format!("expected a value of type {want}, found {ty}")))
             }
             _ => Ok((t, ty)),

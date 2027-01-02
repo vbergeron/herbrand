@@ -82,9 +82,18 @@ fn emit_rules(program: &Program, separately: bool) -> String {
             if i == 0 {
                 out.push('\n');
             }
-            let names = Names::new(&c.vars, &c.head, &c.body);
+            if i == 0 && p.kind == Kind::Type {
+                // A value that is not known yet is checked later: listing them never ends.
+                let (name, later) = (functor(name), "when:when(nonvar(A), herbrand_program:");
+                let _ = writeln!(out, "{name}(A) :- var(A), !, {later}{name}(A)).");
+            }
+            let conditions = match p.kind {
+                Kind::Append => c.body.clone(),
+                _ => program.without_checked_types(&c.conditions()),
+            };
+            let names = Names::new(&c.vars, &c.head, &conditions);
             let head = names.atom(name, &c.head);
-            let body = goals(&c.conditions(), &names, &modes);
+            let body = goals(&conditions, &names, &modes);
             if body.is_empty() {
                 let _ = writeln!(out, "{head}.");
             } else {
@@ -185,6 +194,7 @@ fn quoted(text: &str) -> String {
 
 fn emit_question(out: &mut String, program: &Program, vars: &[Var], query: &[Lit], limit: usize) {
     let modes = Modes::new(program);
+    let query = &program.without_checked_types(query);
     let names = Names::new(vars, &[], query);
     out.push_str(":- set_stream(user_output, encoding(utf8)).\n");
     let mut printer: Vec<String> = PRINTER.split_terminator(".\n").map(String::from).collect();
@@ -313,7 +323,8 @@ const PRINTER: &str = r#"'$answers'(Vars, Goal, Limit) :-
     '$own_names'(Shown),
     term_variables(Shown-Residual, Others), '$number'(Others, 1),
     findall(S, ( member(X-T, Shown), T \== '$free'(X), '$show'(T, S0), atomic_list_concat([X, ' = ', S0], S) ), Values),
-    findall(S, ( member(G, Residual), '$constraint'(G, S) ), Constraints),
+    findall(S, ( member(G, Residual), '$constraint'(G, S) ), Stated),
+    list_to_set(Stated, Constraints),
     append(Values, Constraints, All),
     (   All == [] -> Text = yes ; atomic_list_concat(All, ', ', Text) ).
 '$own_names'([]).
@@ -323,6 +334,9 @@ const PRINTER: &str = r#"'$answers'(Vars, Goal, Limit) :-
 '$constraint'(_:G, S) :- !, '$constraint'(G, S).
 '$constraint'(when(_, _:(\+ G)), S) :- !,
     G =.. [P0|As], ( atom_concat('h:', P, P0) -> true ; P = P0 ), maplist('$show', As, Ss), atomic_list_concat(Ss, ', ', A), atomic_list_concat(['not ', P, '(', A, ')'], S).
+'$constraint'(when(_, _:G), S) :-
+    G =.. [P0, A], atom_concat('h:', P, P0), atom_concat(': ', _, P), !,
+    '$show'(A, SA), atom_concat(SA, P, S).
 '$constraint'(X in D, S) :- '$range'(D, X, S), !.
 '$constraint'(G, S) :-
     G =.. [Op, A, B], member(Op-O, [(#=)-'=', (#\=)-'!=', (#=<)-'<=', (#<)-'<', (#>=)-'>=', (#>)-'>']), !,
@@ -364,6 +378,7 @@ fn functor(name: &str) -> String {
         | "initialization" | "integer" | "is" | "nonvar" | "number" | "once" | "rational"
         | "string" | "var" => format!("'h:{name}'"),
         _ if name.starts_with("++") => "'++'".into(),
+        _ if name.starts_with(':') => format!("'h:{name}'"),
         _ => name.into(),
     }
 }

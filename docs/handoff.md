@@ -27,6 +27,10 @@ Where things are is in [AGENTS.md](../AGENTS.md). This page keeps what the code 
 - Slow searches come from theorems applied to their own results. See
   `MAX_GENERATION` in `src/search.rs` before you touch it.
 
+- `auto` does not look for a value that is only known through an equality. In
+  `nats(l) = n -> ints(l) = n`, `n` is an `Int` and the result of `nats` a `Nat`: the law says
+  `nats(l) = v, v = n`, and the induction hypothesis is not found. Write `use` in the proof.
+
 ## What is not settled
 
 - Whether the Rust kernel follows the model in `formal/`: they are compared by hand.

@@ -1,17 +1,17 @@
 //! Second pass of the type checker: which integers are natural numbers?
 //!
-//! A value of type `Nat` can be used where an `Int` is expected. The other way
-//! round, the condition holds only when the value is at least 0: `lower` adds
-//! this condition. Inside a list the types must be the same: `[Nat]` is not
-//! `[Int]`.
+//! A value of type `Nat` can be used where an `Int` is expected, and a `[Nat]` where an
+//! `[Int]` is. The other way round, `lower` adds the condition that is missing: the value is
+//! at least 0, or each element is.
 //!
-//! A variable is a `Nat` when at least one relation, list or record expects a
-//! `Nat` there, and none expects an `Int`. Arithmetic and comparisons accept
-//! both, so they decide nothing.
+//! A variable takes the closest common type of its uses. It is a `Nat` when at least one
+//! relation, list or record expects a `Nat` there, and none expects an `Int`. Arithmetic and
+//! comparisons accept both, so they decide nothing. An expression that nothing is expected
+//! from, such as both sides of `a ++ b = c`, takes the closest common type of its parts.
 
 use std::collections::BTreeMap;
 
-use super::{Env, Types, erase};
+use super::{Env, Types};
 use crate::ast::*;
 use crate::core::Ty;
 use crate::diag::{Diag, Span};
@@ -27,22 +27,20 @@ pub fn separate(
 ) -> Vec<Diag> {
     let mut p = Pass {
         env,
-        place,
         vars: BTreeMap::new(),
-        solved: vec![],
-        uses: vec![],
+        unknowns: vec![],
         numbers: vec![],
         exprs: vec![],
-        diags: vec![],
         first: types,
     };
     for (name, ty) in vars {
-        let ty = p.template(&ty);
+        let ty = p.template(&ty, true);
         p.vars.insert(name, ty);
     }
     literals.iter().for_each(|l| p.literal(l));
-    p.decide();
-    let Pass { solved, exprs, mut diags, numbers, .. } = p;
+    let solved = decide(&p.unknowns);
+    let Pass { exprs, numbers, .. } = p;
+    let mut diags = vec![];
     for (n, expected, span) in numbers {
         if n < 0 && resolve(&solved, &expected) == Ty::Nat {
             let message = format!("{place}: expected a value of type Nat, found {n}");
@@ -57,22 +55,43 @@ pub fn separate(
 
 struct Pass<'a> {
     env: &'a Env,
-    place: &'a str,
     /// In these types, an unknown is either `Int` or `Nat`.
     vars: BTreeMap<String, Ty>,
-    solved: Vec<Option<Ty>>,
-    /// An integer variable, and the type expected where it is used.
-    uses: Vec<(usize, Ty)>,
+    unknowns: Vec<Unknown>,
     numbers: Vec<(i64, Ty, Span)>,
     exprs: Vec<(Span, Ty)>,
-    diags: Vec<Diag>,
     /// What the first pass found.
     first: &'a Types,
 }
 
-fn resolve(solved: &[Option<Ty>], ty: &Ty) -> Ty {
+/// An integer whose type is looked for, alone or inside a list.
+struct Unknown {
+    /// It comes from a variable, and not from an expression.
+    variable: bool,
+    /// For a variable, what its uses expect. For an expression, what its parts give.
+    met: Vec<Ty>,
+}
+
+/// A type for each unknown.
+fn decide(unknowns: &[Unknown]) -> Vec<Ty> {
+    let type_of = |natural| if natural { Ty::Nat } else { Ty::Int };
+    // What an expression becomes says nothing about the variables inside.
+    let declared = |u: &Unknown| {
+        let uses: Vec<&Ty> = u.met.iter().filter(|t| !matches!(t, Ty::Unknown(_))).collect();
+        type_of(!uses.is_empty() && uses.iter().all(|t| **t == Ty::Nat))
+    };
+    let variables: Vec<Ty> = unknowns.iter().map(declared).collect();
+    let common = |u: &Unknown| {
+        let natural = |t: &Ty| resolve(&variables, t) == Ty::Nat;
+        type_of(!u.met.is_empty() && u.met.iter().all(natural))
+    };
+    let all = unknowns.iter().zip(&variables);
+    all.map(|(u, t)| if u.variable { t.clone() } else { common(u) }).collect()
+}
+
+fn resolve(solved: &[Ty], ty: &Ty) -> Ty {
     match ty {
-        Ty::Unknown(i) => solved[*i].as_ref().map_or(ty.clone(), |t| resolve(solved, t)),
+        Ty::Unknown(i) => solved[*i].clone(),
         Ty::List(t) => Ty::List(Box::new(resolve(solved, t))),
         _ => ty.clone(),
     }
@@ -80,13 +99,13 @@ fn resolve(solved: &[Option<Ty>], ty: &Ty) -> Ty {
 
 impl Pass<'_> {
     /// The type, where each `Int` becomes an unknown.
-    fn template(&mut self, ty: &Ty) -> Ty {
+    fn template(&mut self, ty: &Ty, variable: bool) -> Ty {
         match ty {
             Ty::Int => {
-                self.solved.push(None);
-                Ty::Unknown(self.solved.len() - 1)
+                self.unknowns.push(Unknown { variable, met: vec![] });
+                Ty::Unknown(self.unknowns.len() - 1)
             }
-            Ty::List(t) => Ty::List(Box::new(self.template(t))),
+            Ty::List(t) => Ty::List(Box::new(self.template(t, variable))),
             _ => ty.clone(),
         }
     }
@@ -96,23 +115,18 @@ impl Pass<'_> {
         self.first.of(e).clone()
     }
 
-    fn same(&mut self, span: Span, expected: &Ty, found: &Ty) {
-        let ok = match (resolve(&self.solved, expected), resolve(&self.solved, found)) {
-            (a, b) if a == b => true,
-            (Ty::Unknown(i), t) | (t, Ty::Unknown(i)) => {
-                self.solved[i] = Some(t);
-                true
-            }
-            (Ty::List(a), Ty::List(b)) => {
-                self.same(span, &a, &b);
-                true
-            }
-            _ => false,
-        };
-        if !ok {
-            let message = format!("{}: a list of Nat is not a list of Int", self.place);
-            self.diags
-                .push(Diag::new(span, message).help("use the same type in both declarations"));
+    /// A value of type `found` is where a value of type `expected` is needed.
+    fn flow(&mut self, expected: &Ty, found: &Ty) {
+        if let (Ty::List(a), Ty::List(b)) = (expected, found) {
+            return self.flow(a, b);
+        }
+        if let Ty::Unknown(v) = found
+            && self.unknowns[*v].variable
+        {
+            self.unknowns[*v].met.push(expected.clone());
+        }
+        if let Ty::Unknown(e) = expected {
+            self.unknowns[*e].met.push(found.clone());
         }
     }
 
@@ -122,7 +136,7 @@ impl Pass<'_> {
             Literal::Compare { left, right, .. } => {
                 let shape = self.shape(left);
                 if shape != Ty::Int {
-                    let ty = self.template(&shape);
+                    let ty = self.template(&shape, false);
                     self.expr(left, Some(&ty));
                     self.expr(right, Some(&ty));
                     return;
@@ -162,15 +176,17 @@ impl Pass<'_> {
             ExprKind::Int(n) => {
                 if let Some(t) = expected {
                     self.numbers.push((*n, t.clone(), e.span));
+                    // A number is a value of both types when it is at least 0.
+                    if *n < 0 {
+                        self.flow(t, &Ty::Int);
+                    }
                 }
                 Ty::Int
             }
             ExprKind::Var(name) => {
                 let ty = self.vars[name].clone();
-                match (&ty, expected) {
-                    (Ty::Unknown(v), Some(t)) => self.uses.push((*v, t.clone())),
-                    (_, Some(t)) => self.same(e.span, t, &ty),
-                    (_, None) => {}
+                if let Some(t) = expected {
+                    self.flow(t, &ty);
                 }
                 ty
             }
@@ -204,6 +220,9 @@ impl Pass<'_> {
             ExprKind::Binary(_, l, r) => {
                 self.expr(l, None);
                 self.expr(r, None);
+                if let Some(t) = expected {
+                    self.flow(t, &Ty::Int);
+                }
                 Ty::Int
             }
             ExprKind::Call(_) | ExprKind::Field(..) => {
@@ -216,39 +235,12 @@ impl Pass<'_> {
                     _ => {}
                 }
                 let ty = self.declared(e).expect("checked by the first pass");
-                if let Some(t) = expected
-                    && erase(&ty) != Ty::Int
-                {
-                    self.same(e.span, t, &ty);
+                if let Some(t) = expected {
+                    self.flow(t, &ty);
                 }
                 ty
             }
         };
         self.exprs.push((e.span, ty));
-    }
-
-    /// Gives a value to all the unknowns.
-    fn decide(&mut self) {
-        let integers: Vec<usize> = self
-            .vars
-            .values()
-            .filter_map(|t| if let Ty::Unknown(v) = t { Some(*v) } else { None })
-            .collect();
-        // Items of lists first: nothing asks for a `Nat` in the ones left.
-        for i in 0..self.solved.len() {
-            if self.solved[i].is_none() && !integers.contains(&i) {
-                self.solved[i] = Some(Ty::Int);
-            }
-        }
-        for v in integers {
-            let expected: Vec<Ty> = self
-                .uses
-                .iter()
-                .filter(|(u, _)| *u == v)
-                .map(|(_, t)| resolve(&self.solved, t))
-                .collect();
-            let natural = !expected.is_empty() && expected.iter().all(|t| *t == Ty::Nat);
-            self.solved[v] = Some(if natural { Ty::Nat } else { Ty::Int });
-        }
     }
 }
