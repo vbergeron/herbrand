@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::ast::LawProof;
+use crate::ast::{Half, LawProof};
 use crate::diag::Span;
 use crate::lexer::is_bare_symbol;
 
@@ -223,6 +223,33 @@ impl Statement {
     }
 }
 
+/// Two results for the same arguments are equal.
+pub fn uniqueness(name: &str, pred: &Pred) -> Statement {
+    let n = pred.inputs();
+    let result = &pred.params[n];
+    let mut vars = pred.params[..n].to_vec();
+    vars.push(Var { name: String::new(), ty: result.ty.clone() });
+    vars.push(vars[n].clone());
+    let atom = |r: usize| Lit::Atom(name.into(), (0..n).chain([r]).map(Term::Var).collect());
+    Statement {
+        vars,
+        hyps: vec![atom(n), atom(n + 1)],
+        ex: vec![],
+        goals: vec![Lit::equal(&result.ty, Term::Var(n), Term::Var(n + 1))],
+    }
+}
+
+/// There is a result for all arguments.
+pub fn totality(name: &str, pred: &Pred) -> Statement {
+    let n = pred.inputs();
+    Statement {
+        vars: pred.params[..n].to_vec(),
+        hyps: vec![],
+        ex: vec![pred.params[n].clone()],
+        goals: vec![Lit::Atom(name.into(), (0..=n).map(Term::Var).collect())],
+    }
+}
+
 /// The variables of a header that the statement does not mention.
 pub const UNUSED: usize = 1 << 39;
 
@@ -235,6 +262,18 @@ pub struct Law {
     /// by its fields; those that are not used have a number above `UNUSED`.
     pub header: Vec<(String, Term)>,
     pub proof: LawProof,
+    /// `law total is unique` is about the rule `total`.
+    pub promise: Option<(String, Half)>,
+}
+
+impl Law {
+    /// How a message names it.
+    pub fn title(&self) -> String {
+        match self.promise {
+            Some(_) => format!("the law `{}`", self.name),
+            None => format!("the law {}", self.name),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]

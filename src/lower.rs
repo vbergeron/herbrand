@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::{self, BinOp, CmpOp, Decl, ExprKind, Literal};
+use crate::ast::{self, BinOp, CmpOp, Decl, ExprKind, Half, Literal};
 use crate::core::*;
 use crate::data::Value;
 use crate::diag::Span;
@@ -51,7 +51,7 @@ pub fn lower(source: &ast::Program, types: &Types) -> Program {
                 let pred = Pred { kind, span: header.name.span, params, promise, clauses: vec![] };
                 program.preds.insert(header.name.text.clone(), pred);
             }
-            Decl::Given { .. } | Decl::Law { .. } | Decl::Action { .. } => {}
+            Decl::Given { .. } | Decl::Law { .. } | Decl::Action { .. } | Decl::Promise { .. } => {}
         }
     }
     for decl in &source.decls {
@@ -86,10 +86,43 @@ pub fn lower(source: &ast::Program, types: &Types) -> Program {
                 let law = lw.law(name, vars, clause, proof);
                 program.laws.push(law);
             }
+            Decl::Promise { rule, half, proof } => {
+                let law = promise(&program.preds[&rule.text], rule, *half, proof);
+                program.laws.push(law);
+            }
             _ => {}
         }
     }
     program
+}
+
+/// The two results of a rule that must be equal, in `law f is unique`.
+pub const RESULTS: [&str; 2] = ["first", "second"];
+
+fn promise(pred: &Pred, rule: &ast::Name, half: Half, proof: &ast::LawProof) -> Law {
+    let n = pred.inputs();
+    let mut header: Vec<(String, Term)> =
+        pred.params[..n].iter().enumerate().map(|(i, p)| (p.name.clone(), Term::Var(i))).collect();
+    let statement = match half {
+        Half::Defined => totality(&rule.text, pred),
+        Half::Unique => {
+            // A parameter of the same name wins: it is the one that the user sees.
+            for (i, result) in RESULTS.iter().enumerate() {
+                if !header.iter().any(|(name, _)| name == result) {
+                    header.push((result.to_string(), Term::Var(n + i)));
+                }
+            }
+            uniqueness(&rule.text, pred)
+        }
+    };
+    Law {
+        name: half.law(&rule.text),
+        span: rule.span,
+        statement,
+        header,
+        proof: proof.clone(),
+        promise: Some((rule.text.clone(), half)),
+    }
 }
 
 /// The conditions of a query, and their variables. May add a concatenation
@@ -499,6 +532,7 @@ impl<'a> Lowerer<'a> {
             },
             header,
             proof: proof.clone(),
+            promise: None,
         }
     }
 }

@@ -23,6 +23,11 @@ contexts:
     - include: terms
 
   declared:
+    - match: '({{name}})\s+(is\s+(?:defined|unique))\b'
+      captures:
+        1: entity.name.function.herbrand
+        2: keyword.declaration.herbrand
+      pop: true
     - match: '{{name}}'
       scope: entity.name.function.herbrand
       pop: true

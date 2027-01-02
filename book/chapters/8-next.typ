@@ -15,8 +15,6 @@
 - *Links stored as data.* A rule cannot follow links such as "reports to" or "belongs to"
   through the data, because they may form a loop. A tree written as a value works.
 - *Values.* No decimal numbers, dates or text.
-- *Promises.* `: Nat` and `: Nat?` are proved by the search. When it fails, there is no way to
-  write the proof by hand. This is the next step.
 
 == Types that carry a reason
 

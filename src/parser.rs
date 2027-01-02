@@ -268,18 +268,22 @@ impl Parser {
             }
             "law" => {
                 self.advance();
+                if let Some((rule, half)) = self.promise()? {
+                    let proof = self.proof()?;
+                    return Ok(Decl::Promise { rule, half, proof });
+                }
                 let (name, vars, clause) = self.statement()?;
-                let proof = if self.eat_keyword("proof") {
-                    LawProof::Script(self.script(0)?)
-                } else {
-                    LawProof::Missing
-                };
+                let proof = self.proof()?;
                 Ok(Decl::Law { name, vars, clause, proof })
             }
             "admit" => {
                 self.advance();
                 if !self.eat_keyword("law") {
                     return Err(self.unexpected("`law` after `admit`"));
+                }
+                if let Some((rule, half)) = self.promise()? {
+                    self.no_proof("an admitted law has no proof")?;
+                    return Ok(Decl::Promise { rule, half, proof: LawProof::Admitted });
                 }
                 let (name, vars, clause) = self.statement()?;
                 self.no_proof("an admitted law has no proof")?;
@@ -378,6 +382,34 @@ impl Parser {
                 .help("write its effects below, one per line: `+ row`, `- row` or an action"));
         }
         Ok(Change { name, span, items })
+    }
+
+    /// `total is unique`, or nothing when this is the name of an ordinary law.
+    fn promise(&mut self) -> Res<Option<(Name, Half)>> {
+        if !matches!(&self.tokens[self.pos + 1..], [t, ..] if t.tok == Tok::Lower("is".into())) {
+            return Ok(None);
+        }
+        let rule = self.lower("the name of a rule")?;
+        self.advance();
+        let half = match self.peek() {
+            Tok::Lower(w) if w == Half::Defined.word() => Half::Defined,
+            Tok::Lower(w) if w == Half::Unique.word() => Half::Unique,
+            _ => {
+                return Err(self.unexpected("`defined` or `unique`").help(
+                    "a rule `: B` promises that its result is `defined` and `unique`; \
+                     a rule `: B?` only that it is `unique`",
+                ));
+            }
+        };
+        self.advance();
+        Ok(Some((rule, half)))
+    }
+
+    fn proof(&mut self) -> Res<LawProof> {
+        Ok(match self.eat_keyword("proof") {
+            true => LawProof::Script(self.script(0)?),
+            false => LawProof::Missing,
+        })
     }
 
     fn no_proof(&self, message: &str) -> Res<()> {

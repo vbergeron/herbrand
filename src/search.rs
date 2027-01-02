@@ -1032,7 +1032,7 @@ pub(crate) fn immediate(s: &Sequent) -> Option<Step> {
 
 /// The name of the theorem that says that a function has at most one result.
 pub fn one_result(function: &str) -> String {
-    format!("{function}, one result")
+    crate::ast::Half::Unique.law(function)
 }
 
 /// The relation that always has a result, if this is what the statement says.

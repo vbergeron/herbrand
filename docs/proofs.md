@@ -1,6 +1,6 @@
 # Writing proofs
 
-Status: **decided** by the owner, and implemented, except the proofs of promises. The
+Status: **decided** by the owner, and implemented. The
 core is checked in Rocq, in [`formal/Script.v`](../formal/Script.v).
 
 - An agent writes proofs with tactics, instead of a search that keeps growing.
@@ -131,7 +131,7 @@ proof
 - **The conditions of the types and of the induction**: that `n - 1` is a `Nat`, or smaller
   than `n`. These are not goals of the law. Arithmetic is tried, and a refusal is an error.
 - **The cases that `compute` leaves out**, because their conditions contradict the facts.
-- **The promises of the rules**, tried by the search.
+- **The promises of the rules**, tried by the search, unless their proof is written.
 
 `auto` receives no new heuristics, and can shrink later.
 
@@ -195,7 +195,59 @@ UNPROVED  alternate
 ## Promises
 
 `rule total(ls: [Line]): Int` states two laws: there is a result, and only one. The search
-tries them. *Not implemented yet*: when it fails, the proof is written after the rule: `proof total: exists` or `proof total: unique`, then tactics.
+tries them. When it fails, or takes too long, write the law and its proof:
+
+```
+rule gift(n: Nat): Nat
+| pair:  even(n) -> gift(n) = 0
+| other: odd(n)  -> gift(n) = 1
+
+law gift is defined
+proof
+  split even(n)
+  | yes:
+    use gift.pair(n)
+    exact
+  | no:
+    use one_of(n)
+    use gift.other(n)
+    exact
+
+law gift is unique
+proof
+  cases first
+  | pair:
+    use not_both(n)
+    cases second
+    | pair: exact
+    | other: absurd
+  | other:
+    cases second
+    | pair:
+      use not_both(n)
+      absurd
+    | other: exact
+```
+
+`one_of(n): not even(n) -> odd(n)` and `not_both(n): even(n) -> not odd(n)` are laws written before.
+
+- The parameters have the names of the header.
+- In `law gift is unique`, the two results are called `first` and `second`. `cases first` asks which
+  case gave the first one. A parameter of the same name hides them: rename it.
+- After `induction`, `use gift(n - 1)` is the promise itself for a smaller value: the result
+  exists, or the two results among the facts are equal.
+- A rule `: B?` only has `is unique`.
+- **It is a law like the others.** Its proof can use the laws written before it, and those written after
+  can use the promise. Without a proof, it is a warning. `admit law gift is unique` is possible.
+- `auto` can use the laws written before, while the search of the promises runs before all the laws.
+  Here it is enough for both proofs.
+- A rule that calls `gift` waits for these laws, then the search tries its own promises.
+
+`herbrand prove rules.herbrand 'gift is unique'` shows one of them.
+
+**Decided by the owner**: a promise is written as a `law`, such as `law step is unique`, and not as
+`proof step: unique`. The word `defined`, the names `first` and `second`, and the meaning of
+`use gift(n - 1)` in `is unique` are decided too.
 
 ## What Rocq says
 
@@ -222,8 +274,8 @@ can refuse a good proof, not accept a bad one.
 
 1. `proof` blocks, the tactics, and `herbrand prove`. **Done**: `src/script.rs`, with
    the examples in `tests/cases/scripts.herbrand` and random scripts in `tests/fuzz.rs`.
-2. **Next**: proofs of promises, as above.
-3. An agent proves laws about real rules. What it struggles with decides what comes
+2. Proofs of promises, as above. **Done**: `tests/cases/promise_proofs.herbrand`.
+3. **Next**: an agent proves laws about real rules. What it struggles with decides what comes
    next: a tactic, a message, or a type.
 
 The kernel did not change.

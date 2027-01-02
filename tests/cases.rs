@@ -19,10 +19,10 @@ use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use herbrand::core::{Pred, Program, Promise, Statement};
+use herbrand::ast::Half;
+use herbrand::core::{Pred, Program, Promise, Statement, totality, uniqueness};
 use herbrand::diag::Diag;
-use herbrand::search::one_result;
-use herbrand::verify::{Mode, Report, Status, title, totality, uniqueness};
+use herbrand::verify::{Mode, Report, Status, title};
 use herbrand::{analyse, check};
 
 mod worlds;
@@ -79,10 +79,10 @@ fn refuted(report: &Report) -> Vec<String> {
     };
     let mut found = Vec::new();
     for (name, pred) in &program.preds {
-        if pred.promise != Promise::None && !proved(&one_result(name)) {
+        if pred.promise != Promise::None && !proved(&Half::Unique.law(name)) {
             found.extend(two(name, pred));
         }
-        if pred.promise == Promise::ExactlyOne && !proved(&format!("{name}, a result")) {
+        if pred.promise == Promise::ExactlyOne && !proved(&Half::Defined.law(name)) {
             found.extend(none(name, pred));
         }
     }

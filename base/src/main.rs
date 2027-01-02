@@ -139,6 +139,11 @@ fn fail(diags: &[Diag], path: &str, source: &str) -> ExitCode {
 fn prove(report: &Report, name: &str, path: &str, source: &str, json: bool) -> ExitCode {
     let Some(law) = report.laws.iter().find(|l| l.name == name) else {
         eprintln!("error: there is no law `{name}` in {path}");
+        if report.kernel.program().preds.contains_key(name) {
+            eprintln!(
+                "  help: for a promise that is written as a law: `{name} is defined` or `{name} is unique`"
+            );
+        }
         return ExitCode::from(2);
     };
     let proved = matches!(law.status, Status::Proved(_));

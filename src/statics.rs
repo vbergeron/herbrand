@@ -267,6 +267,11 @@ pub fn dependency_order(program: &Program) -> Vec<Vec<String>> {
     groups.into_iter().map(|(_, names)| names).collect()
 }
 
+/// The relations that this one calls, directly or not.
+pub fn below(program: &Program, name: &str) -> BTreeSet<String> {
+    reachable(&calls(program), name).into_iter().map(String::from).collect()
+}
+
 /// The relations that call themselves, directly or not.
 pub fn recursive(program: &Program) -> BTreeSet<String> {
     let graph = calls(program);

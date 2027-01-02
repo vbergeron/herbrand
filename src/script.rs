@@ -10,12 +10,13 @@ mod view;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use crate::ast::{self, Branch, ExprKind, Label, Script, Tactic, TacticKind};
+use crate::ast::{self, Branch, ExprKind, Half, Label, Script, Tactic, TacticKind};
 use crate::core::*;
 use crate::diag::{Diag, Span};
 use crate::kernel::arith::Poly;
 use crate::kernel::*;
 use crate::linear;
+use crate::lower::RESULTS;
 use crate::search::*;
 
 /// Facts opened by one `compute`.
@@ -105,6 +106,11 @@ struct Runner<'a> {
 impl<'a> Runner<'a> {
     fn program(&self) -> &'a Program {
         self.kernel.program()
+    }
+
+    /// Is this `law f is unique`?
+    fn is_unique(&self) -> bool {
+        matches!(self.law.promise, Some((_, Half::Unique)))
     }
 
     fn start(&mut self, script: &Script) -> Option<Proof> {
@@ -638,6 +644,9 @@ impl<'a> Runner<'a> {
     fn fact(&mut self, node: &mut Node, e: &ast::Expr) -> Res<Option<usize>> {
         let is_call =
             matches!(e.kind, ExprKind::Call(_) | ExprKind::Binary(ast::BinOp::Concat, ..));
+        if let ExprKind::Var(name) = &e.kind {
+            return Ok(self.result_fact(name));
+        }
         if !is_call {
             return Ok(None);
         }
@@ -666,9 +675,19 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// The fact that gives `first` or `second`. A step of the kernel never moves a fact.
+    fn result_fact(&self, name: &str) -> Option<usize> {
+        let i = RESULTS.iter().position(|r| *r == name)?;
+        let unique = self.is_unique();
+        let (_, t) = self.law.header.iter().find(|(n, _)| n == name)?;
+        let parameters = self.law.statement.vars.len() - RESULTS.len();
+        let all = self.kernel.start(&self.law.statement).hyps().len();
+        (unique && *t == Term::Var(parameters + i)).then(|| all - RESULTS.len() + i)
+    }
+
     fn induction(&mut self, mut node: Node, e: &ast::Expr) -> Res<(Node, Step, Vec<Child>)> {
         let (measure, next) = match &e.kind {
-            ExprKind::Var(name) => {
+            ExprKind::Var(name) if self.result_fact(name).is_none() => {
                 let (t, ty) = self.term(&mut node, e, None)?;
                 let Term::Var(v) = t else { unreachable!("kept as a variable by `lower`") };
                 if !ty.is_integer() && !self.program().is_inductive(&ty) {
@@ -731,7 +750,12 @@ impl<'a> Runner<'a> {
             Some(c) => format!("{}.{}", name.text, c.text),
             None => name.text.clone(),
         };
-        let (source, header) = self.source(node, name, case)?;
+        let (source, mut header) = self.source(node, name, case)?;
+        // Two results for the same arguments, when the promise is used in its own proof.
+        let one_result = matches!(source, Source::Induction(_)) && self.is_unique();
+        if one_result {
+            header.truncate(self.law.statement.vars.len() - RESULTS.len());
+        }
         let statement =
             self.kernel.statement(&source, &node.sequent).map_err(|m| Diag::new(name.span, m))?;
         if args.len() != header.len() {
@@ -773,6 +797,18 @@ impl<'a> Runner<'a> {
             }
             break holes;
         };
+        let mut holes = holes;
+        if one_result {
+            let inputs: Vec<Term> = (0..header.len()).map(|v| resolve(&hole(v), &holes)).collect();
+            let results = self.two_results(node, &name.text, &inputs).ok_or_else(|| {
+                let call = self.show_call(node, &name.text, &inputs);
+                Diag::new(name.span, format!("there are not two results of {call} here"))
+                    .help("use it when the facts give two: they become equal")
+            })?;
+            for (i, t) in results.into_iter().enumerate() {
+                fill(&hole(header.len() + i), &t, &mut holes, &|v| v >= UNUSED);
+            }
+        }
         let needed: Vec<Lit> = statement.hyps.iter().map(|h| h.map(&hole)).collect();
         // The premises, looked for in order: the first one that fails is reported.
         let mut found = None;
@@ -824,6 +860,24 @@ impl<'a> Runner<'a> {
             *order = self.smaller(node, name.span, &statement, &instance, &mut evidence)?;
         }
         self.push_noted(node, Step::Use { source, instance, evidence }, name.span)
+    }
+
+    /// Two different results of this call among the facts, from the smallest derivations.
+    fn two_results(&self, node: &Node, p: &str, inputs: &[Term]) -> Option<[Term; 2]> {
+        let s = &node.sequent;
+        let mut found: Vec<(bool, &Term)> = Vec::new();
+        for (i, h) in s.hyps().iter().enumerate() {
+            if let Lit::Atom(q, args) = h
+                && q == p
+                && args.starts_with(inputs)
+            {
+                found.push((!s.is_below(i), args.last()?));
+            }
+        }
+        found.sort_by_key(|(above, _)| *above);
+        let (_, first) = *found.first()?;
+        let (_, second) = found.iter().find(|(_, t)| *t != first)?;
+        Some([first.clone(), (*second).clone()])
     }
 
     /// Why the induction hypothesis applies.
@@ -896,7 +950,11 @@ impl<'a> Runner<'a> {
             let header = pred.clauses[i].head[..pred.inputs()].to_vec();
             return Ok((Source::Clause(text.clone(), i), header));
         }
-        let Some(law) = program.givens.iter().chain(&program.laws).find(|l| l.name == *text) else {
+        let own = self.law.promise.as_ref().is_some_and(|(rule, _)| rule == text);
+        let law = if own { Some(self.law) } else { None };
+        let Some(law) =
+            law.or_else(|| program.givens.iter().chain(&program.laws).find(|l| l.name == *text))
+        else {
             let d = Diag::new(name.span, format!("there is no law or `given` called `{text}`"));
             return Err(match program.preds.get(text) {
                 Some(p) if p.kind == Kind::Rule => {
@@ -906,7 +964,7 @@ impl<'a> Runner<'a> {
             });
         };
         let header = law.header.iter().map(|(_, t)| t.clone()).collect();
-        if *text == self.law.name {
+        if own || *text == self.law.name {
             if node.sequent.induction().is_none() {
                 return Err(Diag::new(name.span, format!("`{text}` is used in its own proof"))
                     .help("this is allowed after `induction`, on smaller values"));

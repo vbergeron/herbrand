@@ -16,13 +16,44 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decl {
     Symbol(Name),
-    Type { name: Name, def: TypeDef },
-    Input { name: Name, params: Vec<Param> },
-    Fact { header: Header, cases: Vec<Literal> },
-    Rule { header: Header, cases: Vec<Case> },
-    Given { name: Name, vars: Vec<Name>, clause: Clause },
-    Law { name: Name, vars: Vec<Name>, clause: Clause, proof: LawProof },
-    Action { name: Name, params: Vec<Param>, cases: Vec<ActionCase> },
+    Type {
+        name: Name,
+        def: TypeDef,
+    },
+    Input {
+        name: Name,
+        params: Vec<Param>,
+    },
+    Fact {
+        header: Header,
+        cases: Vec<Literal>,
+    },
+    Rule {
+        header: Header,
+        cases: Vec<Case>,
+    },
+    Given {
+        name: Name,
+        vars: Vec<Name>,
+        clause: Clause,
+    },
+    Law {
+        name: Name,
+        vars: Vec<Name>,
+        clause: Clause,
+        proof: LawProof,
+    },
+    Action {
+        name: Name,
+        params: Vec<Param>,
+        cases: Vec<ActionCase>,
+    },
+    /// `law total is unique`: what the result type of a rule promises.
+    Promise {
+        rule: Name,
+        half: Half,
+        proof: LawProof,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +151,29 @@ pub enum LawProof {
     /// Not written yet.
     Missing,
     Script(Script),
+}
+
+/// What a result type says: `B?` promises the second half only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Half {
+    /// There is a result.
+    Defined,
+    /// There is only one.
+    Unique,
+}
+
+impl Half {
+    pub fn word(self) -> &'static str {
+        match self {
+            Half::Defined => "defined",
+            Half::Unique => "unique",
+        }
+    }
+
+    /// The name of the law: `total is unique`.
+    pub fn law(self, rule: &str) -> String {
+        format!("{rule} is {}", self.word())
+    }
 }
 
 /// Tactics applied in order. If the last one leaves several cases, each has a

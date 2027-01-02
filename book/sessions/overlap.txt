@@ -4,7 +4,7 @@ warning: cannot prove that `shipping` gives at most one result
   |
 1 | rule shipping(t: Nat): Nat
   |      ^^^^^^^^
-  help: make the cases exclude each other, or state a `given` about the inputs
+  help: make the cases exclude each other, state a `given` about the inputs, or write `law shipping is unique`
 
 stuck, knowing
     _4 >= 0
